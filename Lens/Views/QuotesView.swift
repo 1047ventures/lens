@@ -14,6 +14,7 @@ struct QuotesPanel: View {
     @EnvironmentObject private var navigator: Navigator
     @State private var drafting = false
     @State private var draftNote: String?
+    @State private var typing: Quote?
 
     private var list: [Quote] {
         quotes.quotes.filter { q in
@@ -27,7 +28,7 @@ struct QuotesPanel: View {
             if list.isEmpty {
                 Text(dealID == nil
                      ? "Upload the proposal or quote you sent. Lens keeps the file here, reads the price and what it covered, and remembers it for pricing future jobs."
-                     : "Upload your own proposal or quote, or let Lens make one for you from your usual prices. You can change anything before it goes out.")
+                     : "Upload your own proposal or quote, type one in, or let Lens make one for you from your usual prices. You can change anything before it goes out.")
                     .font(Theme.font(size: 13)).foregroundStyle(Theme.text3).fixedSize(horizontal: false, vertical: true)
             }
             ForEach(list) { q in QuoteRow(quote: q) }
@@ -36,6 +37,15 @@ struct QuotesPanel: View {
                     quotes.upload(projectID: projectID, dealID: dealID, client: client, ai: ai, projects: projects, deals: deals)
                 }
                 .buttonStyle(PrimaryButtonStyle())
+                Button("Type in my own quote") {
+                    var q = Quote(date: Date(), client: client, title: "")
+                    q.source = "Typed in"
+                    q.projectID = projectID ?? dealID.flatMap { deals.deal(id: $0)?.projectID }
+                    q.dealID = dealID
+                    typing = q
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .help("Enter the price, lines and options of a quote yourself")
                 if dealID != nil {
                     Button(drafting ? "Lens is writing it…" : "Have Lens make one") { draft() }
                         .buttonStyle(SecondaryButtonStyle())
@@ -59,6 +69,7 @@ struct QuotesPanel: View {
             }
         }
         .panel(padding: 22)
+        .sheet(item: $typing) { QuoteEditor(initial: $0) }
     }
 
     /// Lens writes the proposal, then opens it so she can look it over.
@@ -88,6 +99,7 @@ struct QuoteRow: View {
     @EnvironmentObject private var quotes: QuoteStore
     @EnvironmentObject private var ai: LensAI
     @State private var confirmRemove = false
+    @State private var editing = false
     @EnvironmentObject private var deals: DealStore
     @EnvironmentObject private var projects: ProjectStore
 
@@ -154,6 +166,9 @@ struct QuoteRow: View {
                     .help("The price. Type it in if Lens couldn't read it.")
             }
             if quote.source != "Lens proposal" {
+                Button("Edit details") { editing = true }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .help("Change the price, lines and options on this quote")
                 if quote.isFile {
                     Button("Open") { open() }.buttonStyle(SecondaryButtonStyle())
                     Button("Read again") {
@@ -188,6 +203,7 @@ struct QuoteRow: View {
             }
         }
         .padding(.vertical, 4)
+        .sheet(isPresented: $editing) { QuoteEditor(initial: quote) }
     }
 
     private var details: String {
@@ -276,4 +292,133 @@ struct QuoteHistoryView: View {
             Text(value).font(Theme.font(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
         }
     }
+}
+
+/// Type in a quote by hand, or fix the details Lens read from an uploaded one: what it's for, the date,
+/// each line with its price, the options offered, and the total.
+struct QuoteEditor: View {
+    let initial: Quote
+    @EnvironmentObject private var quotes: QuoteStore
+    @EnvironmentObject private var deals: DealStore
+    @EnvironmentObject private var projects: ProjectStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var q: Quote
+    @State private var lines: [Line] = []
+    @State private var options: [Option] = []
+    @State private var totalText = ""
+
+    struct Line: Identifiable { let id = UUID(); var name: String; var amount: String }
+    struct Option: Identifiable { let id = UUID(); var name: String; var amount: String; var includes: String }
+
+    init(initial: Quote) {
+        self.initial = initial
+        _q = State(initialValue: initial)
+        _lines = State(initialValue: initial.items.map { Line(name: $0.name, amount: $0.amount.map { Self.text($0) } ?? "") })
+        _options = State(initialValue: initial.packages.map { Option(name: $0.name, amount: $0.amount.map { Self.text($0) } ?? "", includes: $0.includes) })
+        _totalText = State(initialValue: initial.amount.map { Self.text($0) } ?? "")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(quotes.quotes.contains { $0.id == initial.id } ? "Quote details" : "Your quote")
+                    .font(Theme.font(size: 22, weight: .bold)).foregroundStyle(Theme.text)
+                Spacer()
+                Button("Cancel") { dismiss() }.buttonStyle(SecondaryButtonStyle())
+                Button("Save") { save() }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
+                    .disabled(q.title.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            .padding(24)
+            Divider().overlay(Theme.line)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(spacing: 12) {
+                        field("What it's for", TextField("Brand film, two shoot days", text: $q.title))
+                        field("Client", TextField("Client", text: $q.client))
+                    }
+                    HStack(spacing: 12) {
+                        field("Date", DatePicker("", selection: $q.date, displayedComponents: .date).labelsHidden())
+                        field("Kind of work", Picker("", selection: $q.kind) {
+                            ForEach(["", "Wedding", "Documentary", "Brand film", "Event", "Music video", "Commercial", "Photos", "Other"], id: \.self) {
+                                Text($0.isEmpty ? "Choose" : $0)
+                            }
+                        }.labelsHidden())
+                        field("Shoot days", TextField("2", text: Binding(
+                            get: { q.shootDays.map { Self.text($0) } ?? "" },
+                            set: { q.shootDays = Double($0.filter { $0.isNumber || $0 == "." }) })).frame(width: 70))
+                    }
+                    field("What's included", TextField("A 3 minute film, 2 social cuts, 20 edited photos", text: $q.deliverables))
+
+                    SectionLabel("Line items")
+                    ForEach($lines) { $line in
+                        HStack(spacing: 8) {
+                            TextField("What", text: $line.name).textFieldStyle(.roundedBorder)
+                            TextField("$", text: $line.amount).textFieldStyle(.roundedBorder).frame(width: 100)
+                            Button { lines.removeAll { $0.id == line.id } } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain)
+                        }
+                    }
+                    Button("Add a line") { lines.append(Line(name: "", amount: "")) }.buttonStyle(SecondaryButtonStyle())
+
+                    SectionLabel("Options (if you offered more than one)")
+                    ForEach($options) { $o in
+                        HStack(spacing: 8) {
+                            TextField("Option A", text: $o.name).textFieldStyle(.roundedBorder).frame(width: 140)
+                            TextField("What it includes", text: $o.includes).textFieldStyle(.roundedBorder)
+                            TextField("$", text: $o.amount).textFieldStyle(.roundedBorder).frame(width: 100)
+                            Button { options.removeAll { $0.id == o.id } } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain)
+                        }
+                    }
+                    Button("Add an option") { options.append(Option(name: "Option \(Character(UnicodeScalar(UInt8(65 + min(options.count, 25)))))", amount: "", includes: "")) }
+                        .buttonStyle(SecondaryButtonStyle())
+
+                    HStack(spacing: 12) {
+                        field("Total", TextField(lineTotal.map { Self.text($0) } ?? "$", text: $totalText).frame(width: 120))
+                        if let lineTotal, totalText.isEmpty {
+                            Text("Lines add up to \(Money.string(lineTotal)).").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                        }
+                        Spacer()
+                        field("Status", Picker("", selection: $q.status) {
+                            ForEach(["", "Sent", "Accepted", "Declined"], id: \.self) { Text($0.isEmpty ? "Not sent yet" : $0) }
+                        }.labelsHidden().frame(width: 150))
+                    }
+                    field("Notes", TextField("Anything else about this quote", text: $q.notes))
+                }
+                .padding(24)
+                .textFieldStyle(.roundedBorder)
+            }
+        }
+        .frame(minWidth: 620, idealWidth: 720, minHeight: 560, idealHeight: 700)
+        .background(Theme.ground)
+    }
+
+    private var lineTotal: Double? {
+        let sum = lines.compactMap { Self.number($0.amount) }.reduce(0, +)
+        return sum > 0 ? sum : nil
+    }
+
+    private func save() {
+        q.items = lines.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }
+            .map { QuoteItem(name: $0.name, amount: Self.number($0.amount)) }
+        q.packages = options.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }
+            .map { QuotePackage(name: $0.name, amount: Self.number($0.amount), includes: $0.includes) }
+        let total = Self.number(totalText) ?? lineTotal
+        quotes.update(q)
+        // The price she typed is the real number: the deal and project use it too.
+        quotes.setPrice(q, total, deals: deals, projects: projects)
+        dismiss()
+    }
+
+    private func field<Content: View>(_ label: String, _ content: Content) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(Theme.font(size: 11, weight: .semibold)).foregroundStyle(Theme.muted)
+            content
+        }
+    }
+
+    static func number(_ s: String) -> Double? {
+        let v = Double(s.filter { $0.isNumber || $0 == "." })
+        return (v ?? 0) > 0 ? v : nil
+    }
+
+    static func text(_ v: Double) -> String { v == v.rounded() ? String(Int(v)) : String(v) }
 }

@@ -327,7 +327,7 @@ final class QuoteStore: ObservableObject {
         var all = quotes
         for deal in deals.deals where deal.stage != .inquiry {
             guard let value = deals.value(of: deal), value > 0,
-                  !quotes.contains(where: { $0.dealID == deal.id && $0.source == "Uploaded" }) else { continue }
+                  !quotes.contains(where: { $0.dealID == deal.id && ($0.source == "Uploaded" || $0.source == "Typed in") }) else { continue }
             var q = Quote(date: deal.events.last { $0.text.localizedCaseInsensitiveContains("proposal sent") }?.date
                             ?? deal.events.first?.date ?? Date(),
                           client: deal.client, title: deal.title)

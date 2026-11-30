@@ -1345,6 +1345,7 @@ final class LensAI: ObservableObject {
                                 "shoot_date": p.shootDate?.formatted(date: .abbreviated, time: .shortened) ?? "", "location": p.location,
                                 "hours_total": (p.totalHours * 10).rounded() / 10]
         if p.isTiming { d["timer_running"] = true }
+        if let end = p.shootEndDate { d["last_shoot_day"] = end.formatted(date: .abbreviated, time: .omitted) }
         if let money, let deals {
             let b = ProjectBooks.make(p, money: money, deals: deals)
             d["spent"] = b.spent
