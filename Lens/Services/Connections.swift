@@ -482,6 +482,8 @@ final class ConnectionStore: ObservableObject {
     @Published var zoomBusy = false
     @Published var zoomError: String?
     @Published var zoomErrorCode: String?
+    /// Set once Zoom's Allow page is open, until she pastes the address back.
+    @Published private(set) var zoomPending: ZoomAuth.Pending?
     /// "143 summaries read · newest Nov 18", kept up to date by ZoomNotes.
     @Published var zoomReport: String?
 
@@ -684,6 +686,7 @@ final class ConnectionStore: ObservableObject {
     }
 
     private func forgetZoomSignIn() {
+        zoomPending = nil
         Keychain.delete("zoom.refreshToken")
         state.zoomEmail = nil
         state.zoomConnectedAt = nil
@@ -692,15 +695,41 @@ final class ConnectionStore: ObservableObject {
         save()
     }
 
+    /// The address the Zoom app must list as its OAuth Redirect URL: a page on her own website.
+    var zoomRedirect: String? { ZoomAuth.redirect(forWebsite: field("website")) }
+
+    /// Opens Zoom's Allow page. Afterwards the card asks her to paste the address Zoom lands on.
     func connectZoom() async {
         importZoomClient()
-        guard hasZoomClient, let secret = Keychain.get("zoom.clientSecret") else { return }
+        zoomError = nil
+        zoomErrorCode = nil
+        guard hasZoomClient else { return }
+        guard let redirect = zoomRedirect else {
+            zoomError = "Type your website in step 5 on the Zoom card first."
+            return
+        }
+        do {
+            zoomPending = try await ZoomAuth.openAllowPage(clientID: zoomClientID, redirect: redirect)
+        } catch {
+            let failure = ZoomAuth.explain(error)
+            zoomError = failure.message
+            zoomErrorCode = failure.code
+        }
+    }
+
+    /// Emma pasted the address of the page Zoom sent her to after she pressed Allow.
+    func finishZoom(pasted: String) async {
+        guard let pending = zoomPending, let secret = Keychain.get("zoom.clientSecret") else {
+            zoomError = "Click Connect Zoom first, then press Allow in Zoom."
+            return
+        }
         zoomBusy = true
         zoomError = nil
         zoomErrorCode = nil
         defer { zoomBusy = false }
         do {
-            let tokens = try await ZoomAuth.signIn(clientID: zoomClientID, clientSecret: secret)
+            let tokens = try await ZoomAuth.finish(pasted: pasted, pending: pending, clientID: zoomClientID, clientSecret: secret)
+            zoomPending = nil
             Keychain.set(tokens.refresh, for: "zoom.refreshToken")
             zoomToken = (tokens.access, tokens.expires)
             let me = try? await ZoomAPI.me(token: tokens.access)
