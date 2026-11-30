@@ -187,6 +187,9 @@ struct Project: Codable, Identifiable, Hashable {
     var summary: String?
     /// What the summary was written from, so Lens only writes it again when something changed.
     var summaryKey: String?
+    /// The last shoot day, for a shoot over more than one day (the first is `shootDate`). Optional so older
+    /// saved projects still load; nil means a one-day shoot.
+    var shootEndDate: Date?
 
     init(name: String, client: String = "", shootDate: Date? = nil, location: String = "",
          folderPath: String? = nil, stage: ProjectStage = .lead) {
