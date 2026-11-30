@@ -13,7 +13,7 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
-        ("2.0.9", [
+        ("2.0.10", [
             Item(icon: "arrow.left.arrow.right", title: "Move a project to any step",
                  detail: "Click any step on a project's bar, like Planning or Deposit paid, and use the big Move the project button to put it there, forward or back."),
             Item(icon: "banknote", title: "See the deposit come in",
@@ -24,6 +24,12 @@ enum WhatsNew {
                  detail: "Next to Upload, click Type in my own quote to enter the lines, options and total yourself. Edit details lets you fix anything on a quote you uploaded."),
             Item(icon: "phone.connection", title: "Easier Zoom setup",
                  detail: "Connecting Zoom is now five short steps, one at a time, each with a button that opens the right page or copies what to paste. Stuck? Click I'm stuck and Ask Lens helps with that step."),
+        ]),
+        ("2.0.9", [
+            Item(icon: "phone.connection", title: "Zoom setup that Zoom accepts",
+                 detail: "The Zoom card now gives you an address on your own website for Zoom's Redirect URL box, which Zoom saves. After you press Allow, copy the address of the page you land on, paste it on the Zoom card and click Finish, just like FreshBooks."),
+            Item(icon: "doc.text", title: "Clearer FreshBooks totals",
+                 detail: "When a client has already paid part of an invoice, the FreshBooks card now shows the full amount billed and what's already paid, next to what's still owed."),
         ]),
         ("2.0.8", [
             Item(icon: "dollarsign.circle", title: "Match Zelle payments to a project",

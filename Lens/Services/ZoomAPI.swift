@@ -4,14 +4,30 @@ import CryptoKit
 
 // MARK: - Zoom sign-in
 
-/// Zoom's own sign-in, the same way as Google: Lens opens Zoom's page in the browser, the user signs in
-/// there and presses Allow, and Zoom hands back a code on a one-time local address. Lens never sees
-/// her password. The Zoom app Lens uses only has read permissions (see ZOOM-SETUP.md).
+/// Zoom's own sign-in: Lens opens Zoom's page in the browser, the user signs in there and presses Allow.
+/// Zoom only sends people back to secure web addresses (it refuses http://127.0.0.1), so the app on
+/// Zoom points at a page on Emma's own website, `https://<her site>/lens/zoom`. That page doesn't need to
+/// exist: she copies the address Zoom lands on and pastes it into Lens, the same way as FreshBooks.
+/// Lens never sees her password. The Zoom app Lens uses only has read permissions (see ZOOM-SETUP.md).
 enum ZoomAuth {
-    /// The address registered on the Zoom app. Zoom ignores the port for 127.0.0.1, but Lens
-    /// tries this exact port first anyway.
-    static let redirectPort: UInt16 = 8765
-    static let redirectPath = "/zoom"
+    static let redirectPath = "/lens/zoom"
+
+    /// "https://yourname.com/lens/zoom" from whatever she typed on the Website card
+    /// ("yourname.com", "https://www.yourname.com/", …). Nil until there's a website.
+    static func redirect(forWebsite website: String) -> String? {
+        var text = website.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        for prefix in ["https://", "http://"] where text.hasPrefix(prefix) { text.removeFirst(prefix.count) }
+        let host = text.split(whereSeparator: { "/?#".contains($0) }).first.map(String.init) ?? ""
+        guard host.contains("."), !host.contains(" "), !host.contains("@"), URL(string: "https://\(host)") != nil else { return nil }
+        return "https://\(host)\(redirectPath)"
+    }
+
+    /// What Lens remembers between opening Zoom's Allow page and Emma pasting the address back.
+    struct Pending {
+        let redirect: String
+        let verifier: String
+        let state: String
+    }
 
     struct Failure: LocalizedError {
         let message: String
@@ -26,10 +42,12 @@ enum ZoomAuth {
             return Failure(message: "Zoom didn't let Lens in. Click Connect Zoom and press Allow.", code: code)
         case "invalid_client", "unauthorized_client":
             return Failure(message: "Zoom didn't accept the keys. Click Use different keys on the Zoom card and paste the Client ID and Client Secret again.", code: code)
-        case "redirect_uri_mismatch", "invalid_request", "state_mismatch":
-            return Failure(message: "Zoom's reply didn't make it back to Lens. Check the address in step 5 on the Zoom card, then click Connect Zoom again.", code: code)
-        case "timeout":
-            return Failure(message: "Lens stopped waiting for Zoom. Click Connect Zoom and finish signing in within a few minutes.", code: code)
+        case "redirect_uri_mismatch", "invalid_request":
+            return Failure(message: "Zoom says the address doesn't match. In your Lens app on Zoom, make sure OAuth Redirect URL and OAuth Allow List both have exactly the address shown on the Zoom card, then click Connect Zoom again.", code: code)
+        case "state_mismatch":
+            return Failure(message: "That address is from an older try. Click Connect Zoom again, press Allow, and paste the new address.", code: code)
+        case "no_code":
+            return Failure(message: "Lens couldn't find Zoom's code in that. Copy the whole address from the top of the browser, the one with code= in it, and paste it again.", code: code)
         case "invalid_grant", "not_connected":
             return Failure(message: "Your Zoom sign-in has expired. Click Connect Zoom to connect again.", code: code)
         case "missing_scope":
@@ -45,7 +63,6 @@ enum ZoomAuth {
 
     static func explain(_ error: Error) -> Failure {
         if let failure = error as? Failure { return failure }
-        if let google = error as? GoogleAuth.Failure, google.code == "timeout" { return explain(code: "timeout") }
         if error is URLError { return explain(code: "network") }
         return explain(code: "unknown")
     }
@@ -57,16 +74,10 @@ enum ZoomAuth {
         let scope: String
     }
 
-    static func signIn(clientID: String, clientSecret: String) async throws -> Tokens {
-        let verifier = randomString(64)
-        let challenge = base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
-        let state = randomString(24)
-
-        let receiver: LoopbackReceiver
-        do {
-            receiver = try await LoopbackReceiver.start(port: redirectPort, timeout: explain(code: "timeout"))
-        } catch { throw explain(code: "redirect_uri_mismatch") }
-        let redirect = "http://127.0.0.1:\(receiver.port)\(redirectPath)"
+    /// Opens Zoom's Allow page. The redirect sent here must match the app's OAuth Redirect URL exactly.
+    static func openAllowPage(clientID: String, redirect: String) async throws -> Pending {
+        let pending = Pending(redirect: redirect, verifier: randomString(64), state: randomString(24))
+        let challenge = base64URL(Data(SHA256.hash(data: Data(pending.verifier.utf8))))
         var components = URLComponents(string: "https://zoom.us/oauth/authorize")!
         components.queryItems = [
             URLQueryItem(name: "response_type", value: "code"),
@@ -74,18 +85,29 @@ enum ZoomAuth {
             URLQueryItem(name: "redirect_uri", value: redirect),
             URLQueryItem(name: "code_challenge", value: challenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
-            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "state", value: pending.state),
         ]
         guard let url = components.url else { throw explain(code: "unknown") }
         _ = await MainActor.run { NSWorkspace.shared.open(url) }
+        return pending
+    }
 
-        let query = try await receiver.waitForRedirect()
-        if let error = query["error"] { throw explain(code: error) }
-        guard query["state"] == state, let code = query["code"] else { throw explain(code: "state_mismatch") }
-
+    /// Emma pasted the address of the page Zoom sent her to (or just the code in it).
+    static func finish(pasted: String, pending: Pending, clientID: String, clientSecret: String) async throws -> Tokens {
+        let text = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+        var code = text
+        if let items = URLComponents(string: text)?.queryItems, !items.isEmpty {
+            if let error = items.first(where: { $0.name == "error" })?.value { throw explain(code: error) }
+            guard let found = items.first(where: { $0.name == "code" })?.value else { throw explain(code: "no_code") }
+            if let state = items.first(where: { $0.name == "state" })?.value, state != pending.state {
+                throw explain(code: "state_mismatch")
+            }
+            code = found
+        }
+        guard !code.isEmpty, !code.contains(" "), !code.contains("/") else { throw explain(code: "no_code") }
         return try await token([
             "grant_type": "authorization_code", "code": code,
-            "redirect_uri": redirect, "code_verifier": verifier,
+            "redirect_uri": pending.redirect, "code_verifier": pending.verifier,
         ], clientID: clientID, clientSecret: clientSecret)
     }
 

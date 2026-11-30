@@ -1448,8 +1448,9 @@ final class LensAI: ObservableObject {
     used when Lens sorts her email, Instagram and Facebook messages. When she says things like "emails from X aren't \
     clients" or "ignore anything about Y", offer to remember it as a short rule.
     - FreshBooks setup, one step at a time: (1) sign in at my.freshbooks.com and open the developer page \
-    (my.freshbooks.com/#/developer); (2) Create an app: name Lens, application type Private app, website \
-    https://localhost, redirect URI exactly https://localhost:8765/freshbooks, scopes user:profile:read, \
+    (my.freshbooks.com/#/developer); (2) Create an app: name Lens, application type Private app; for Website URL and Application settings URL use \
+    her own website (FreshBooks refuses https://localhost there); redirect URI exactly \
+    https://localhost:8765/freshbooks; scopes user:profile:read, \
     user:invoices:read, user:estimates:read, user:clients:read; save; (3) copy the Client ID and Client Secret \
     into Lens, Log-ins, FreshBooks, and click Save keys; (4) click Connect FreshBooks, press Allow; (5) the next \
     page won't load, which is expected: copy its whole address and paste it in Lens, then click Finish. Menus \
@@ -1457,12 +1458,17 @@ final class LensAI: ObservableObject {
     - Zoom setup, so Lens reads every Zoom AI summary (not only the emailed ones), one step at a time: \
     (1) sign in at marketplace.zoom.us with her Zoom account; (2) top right, Develop, then Build App; (3) pick \
     General App, then Create, and name it Lens; (4) under How will the app be managed, pick User-managed; \
-    (5) OAuth Redirect URL exactly http://127.0.0.1:8765/zoom, and the same address in the OAuth Allow List; \
+    (5) OAuth Redirect URL: the address shown in step 5 on the Zoom card, a page on her own website ending in \
+    /lens/zoom (for example https://yourname.com/lens/zoom; Lens makes it from the website she typed, and the page \
+    doesn't need to exist), and exactly the same address in the OAuth Allow List. Zoom refuses http:// and \
+    127.0.0.1 addresses. Leave the IP address allow list empty: it's a different box; \
     (6) Scopes, Add Scopes, tick only meeting:read:list_summaries, meeting:read:summary, \
     meeting:read:list_past_participants, meeting:read:list_meetings and user:read:user (if Zoom only shows names \
     ending in :admin, tick those); (7) Basic Information (or App Credentials): copy the Client ID and Client \
     Secret into Lens, Log-ins, Zoom, and click Save keys. The app doesn't need publishing; (8) click Connect \
-    Zoom, sign in to Zoom and press Allow. The card then says Connected and Lens reads her past summaries in \
+    Zoom, sign in to Zoom and press Allow; the page she lands on may not load, which is fine: she copies its whole \
+    address, pastes it on the Zoom card in Lens and clicks Finish. If Zoom shows error 4700 or says the address \
+    doesn't match, the two boxes in step 5 don't exactly match the address on the card. The card then says Connected and Lens reads her past summaries in \
     the background. The same steps are on the Zoom card. Menus may be named a little differently: ask what she \
     sees. Never ask her to paste the keys into the chat.
     - Quotes come in many sizes: full local days, half days, hours of filming, and either a finished film or \
