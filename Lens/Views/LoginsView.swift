@@ -441,11 +441,10 @@ struct LoginsView: View {
                    "Each one placed on the matching inquiry or project, by the client's name and email",
                    "Ask Lens can read and search them all, so you can ask what someone said on a call"],
             never: "Never sees your Zoom password, never changes or deletes anything in Zoom, never joins your calls.",
-            steps: ["One-time setup, about 5 minutes: make a small private app on your Zoom account. Follow the steps below, or click **Get help** and Claude walks you through it, one click at a time.",
-                    "Copy the app's two keys, the **Client ID** and **Client Secret**, paste them below and click **Save keys**.",
-                    "Click **Connect Zoom**, sign in to Zoom and press **Allow**. The card then says Connected.",
+            steps: ["Follow the five short steps below. Each one has a button that opens the right Zoom page or copies what to paste.",
+                    "On the last step, paste your two keys and click **Save and connect Zoom**, then press **Allow** in Zoom.",
                     "Lens reads all your past summaries in the background, then checks for new ones every hour.",
-                    "Make sure **Meeting summary** is on in Zoom's AI setting (link below), so every call gets one."]),
+                    "Stuck on a step? Click **I'm stuck** and Ask Lens helps with that exact step."]),
         .website: Info(
             name: "Website contact form", icon: "globe",
             covers: "Form inquiries start a project at Quoting on their own",
@@ -531,8 +530,6 @@ private struct ZoomControls: View {
     @EnvironmentObject private var logins: ConnectionStore
     @EnvironmentObject private var zoom: ZoomNotes
     @EnvironmentObject private var navigator: Navigator
-    @State private var clientID = ""
-    @State private var secret = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -594,19 +591,9 @@ private struct ZoomControls: View {
                         .buttonStyle(.link).font(Theme.font(size: 12))
                         .help("Forgets the saved Zoom keys so you can paste new ones.")
                 } else {
+                    Text("One-time setup, about 5 minutes. You make a small private app on your own Zoom account that can only read. Lens walks you through it one step at a time.")
+                        .font(Theme.font(size: 13)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                     ZoomSetupSteps()
-                    HStack(spacing: 8) {
-                        TextField("Client ID", text: $clientID).textFieldStyle(.roundedBorder).frame(maxWidth: 220)
-                        SecureField("Client Secret", text: $secret).textFieldStyle(.roundedBorder).frame(maxWidth: 220)
-                        Button("Save keys") { logins.saveZoomClient(id: clientID, secret: secret); clientID = ""; secret = "" }
-                            .buttonStyle(SecondaryButtonStyle())
-                            .disabled(clientID.trimmingCharacters(in: .whitespaces).isEmpty || secret.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                    HStack(spacing: 10) {
-                        Button("Get help") { ask("Walk me through making my private Zoom app for Lens, one click at a time.") }
-                            .buttonStyle(SecondaryButtonStyle())
-                        settingLink
-                    }
                 }
                 if let error = logins.zoomError {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -638,7 +625,9 @@ private struct ZoomControls: View {
     }
 }
 
-/// The one-time Zoom setup, step by step: a private app on Emma's own Zoom account that can only read.
+/// The one-time Zoom setup, one step at a time: a private app on Emma's own Zoom account that can only
+/// read. Each step has a button that opens the right Zoom page or copies what to paste, and the last
+/// step takes the two keys and connects straight away.
 private struct ZoomSetupSteps: View {
     static let redirect = "http://127.0.0.1:8765/zoom"
     /// Zoom's names for the read-only permissions Lens needs.
@@ -649,56 +638,114 @@ private struct ZoomSetupSteps: View {
         ("meeting:read:list_meetings", "list your past meetings, a backup way to find summaries"),
         ("user:read:user", "see which Zoom account is connected"),
     ]
+    @EnvironmentObject private var logins: ConnectionStore
+    @EnvironmentObject private var navigator: Navigator
+    @State private var step = 0
     @State private var copied: String?
+    @State private var clientID = ""
+    @State private var secret = ""
+
+    private struct Step { let title: String; let text: String }
+    private let steps = [
+        Step(title: "Open Zoom's app page",
+             text: "Click the button. Sign in with your usual Zoom account if it asks. Then pick **General App** and click **Create**."),
+        Step(title: "Name it and pick who manages it",
+             text: "Name the app **Lens**. Where it asks **How will the app be managed?**, pick **User-managed**."),
+        Step(title: "Paste the return address",
+             text: "Click **Copy**, then paste into the **OAuth Redirect URL** box. Paste the same thing into **OAuth Allow List** too, and click **Add**."),
+        Step(title: "Tick five read-only permissions",
+             text: "On the left in Zoom, click **Scopes**, then **Add Scopes**. For each name below, click **Copy**, paste it into Zoom's search box, and tick it. Then click **Done**."),
+        Step(title: "Copy your two keys into Lens",
+             text: "On the left in Zoom, click **Basic Information** (or **App Credentials**). Copy the **Client ID** and paste it below, then the **Client Secret**. You don't need to publish the app."),
+    ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("One-time setup, about 5 minutes. You make a small private app on your own Zoom account that can only read.")
-                .font(Theme.font(size: 13)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
-            step(1, "Go to **marketplace.zoom.us** and sign in with your Zoom account.") {
-                Link("Open Zoom Marketplace ↗", destination: URL(string: "https://marketplace.zoom.us")!).font(Theme.font(size: 12))
-            }
-            step(2, "Top right, click **Develop**, then **Build App**.")
-            step(3, "Pick **General App**, then **Create**. Name it **Lens**.")
-            step(4, "Under **How will the app be managed?**, pick **User-managed**.")
-            step(5, "Paste this address into **OAuth Redirect URL**, and add the same address to the **OAuth Allow List**:") {
-                copyRow(Self.redirect)
-            }
-            step(6, "On the left, click **Scopes**, then **Add Scopes**. Tick only these. They all only read:") {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(Self.scopes, id: \.name) { scope in
-                        HStack(spacing: 8) {
-                            Text(scope.name).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.text).textSelection(.enabled)
-                            Text(scope.what).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
-                        }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("Step \(step + 1) of \(steps.count)").font(Theme.font(size: 12, weight: .semibold)).foregroundStyle(Palette.violet)
+                HStack(spacing: 4) {
+                    ForEach(0..<steps.count, id: \.self) { i in
+                        Capsule().fill(i <= step ? Palette.violet : Theme.raised).frame(width: 22, height: 4)
                     }
-                    Text("If Zoom only shows names ending in **:admin**, tick those instead. They're the same permissions.")
-                        .font(Theme.font(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            step(7, "On the left, click **Basic Information** (or **App Credentials**). Copy the **Client ID** and **Client Secret** and paste them below. Only paste them here, nowhere else. You don't need to publish the app.")
-            step(8, "Click **Save keys**, then **Connect Zoom**. Sign in to Zoom and press **Allow**.")
-        }
-        .padding(.bottom, 4)
-    }
-
-    private func step(_ n: Int, _ text: String) -> some View {
-        step(n, text) { EmptyView() }
-    }
-
-    private func step<Extra: View>(_ n: Int, _ text: String, @ViewBuilder extra: () -> Extra) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("\(n).").font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Palette.violet).frame(width: 18, alignment: .trailing)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(.init(text)).font(Theme.font(size: 13)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
-                extra()
+            Text(steps[step].title).font(Theme.font(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
+            Text(.init(steps[step].text)).font(Theme.font(size: 13)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+            extra
+            HStack(spacing: 10) {
+                if step > 0 { Button("Back") { step -= 1 }.buttonStyle(SecondaryButtonStyle()) }
+                if step < steps.count - 1 { Button("Done, next step") { step += 1 }.buttonStyle(PrimaryButtonStyle()) }
+                Button("I'm stuck") {
+                    navigator.askDraft = "I'm setting up Zoom for Lens and I'm stuck on step \(step + 1): \"\(steps[step].title)\". What I see in Zoom is: "
+                    navigator.askOpen = true
+                }
+                .buttonStyle(.link).font(Theme.font(size: 12))
             }
+            .padding(.top, 4)
+        }
+        .padding(14)
+        .background(Theme.raised.opacity(0.5))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder private var extra: some View {
+        switch step {
+        case 0:
+            Link(destination: URL(string: "https://marketplace.zoom.us/develop/create")!) {
+                Label("Open Zoom's app page", systemImage: "arrow.up.right.square")
+            }
+            .font(Theme.font(size: 13, weight: .semibold))
+        case 2:
+            copyRow(Self.redirect, label: Self.redirect)
+        case 3:
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Self.scopes, id: \.name) { scope in
+                    HStack(spacing: 8) {
+                        Image(systemName: copied == scope.name ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(copied == scope.name ? Theme.teal : Theme.muted)
+                        copyRow(scope.name, label: scope.name)
+                        Text(scope.what).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                    }
+                }
+                Text("If Zoom only shows names ending in **:admin**, tick those instead. They're the same permissions.")
+                    .font(Theme.font(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        case 4:
+            VStack(alignment: .leading, spacing: 8) {
+                keyRow("Client ID", text: $clientID, secure: false)
+                keyRow("Client Secret", text: $secret, secure: true)
+                Button(logins.zoomBusy ? "Waiting for Zoom…" : "Save and connect Zoom") {
+                    logins.saveZoomClient(id: clientID, secret: secret)
+                    clientID = ""; secret = ""
+                    Task { await logins.connectZoom() }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(logins.zoomBusy || clientID.trimmingCharacters(in: .whitespaces).isEmpty || secret.trimmingCharacters(in: .whitespaces).isEmpty)
+                Text("Zoom then opens in your browser. Sign in if it asks and press **Allow**. Your keys stay in your Mac's password store.")
+                    .font(Theme.font(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        default:
+            EmptyView()
         }
     }
 
-    private func copyRow(_ value: String) -> some View {
+    private func keyRow(_ label: String, text: Binding<String>, secure: Bool) -> some View {
         HStack(spacing: 8) {
-            Text(value).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.text).textSelection(.enabled)
+            Group {
+                if secure { SecureField(label, text: text) } else { TextField(label, text: text) }
+            }
+            .textFieldStyle(.roundedBorder).frame(maxWidth: 320)
+            Button("Paste") {
+                text.wrappedValue = (NSPasteboard.general.string(forType: .string) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            .help("Paste what you just copied in Zoom")
+        }
+    }
+
+    private func copyRow(_ value: String, label: String) -> some View {
+        HStack(spacing: 8) {
+            Text(label).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.text).textSelection(.enabled)
             Button(copied == value ? "Copied" : "Copy") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(value, forType: .string)

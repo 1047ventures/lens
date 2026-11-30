@@ -72,6 +72,7 @@ struct ProjectStageView<Footage: View>: View {
     let open: (ProjectTab) -> Void
 
     @EnvironmentObject private var deals: DealStore
+    @EnvironmentObject private var projects: ProjectStore
     @EnvironmentObject private var navigator: Navigator
 
     private var windows: StageWindows { StageWindows(project) }
@@ -81,6 +82,8 @@ struct ProjectStageView<Footage: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             brief
+            // Deposit and shoot dates, whether or not the project has got to this step yet.
+            if !briefOnly && !reached && [.booked, .deposit, .shoot].contains(stage) { moneyAndDates }
             if reached && !briefOnly {
                 main
                 let cards = smallCards
@@ -120,6 +123,14 @@ struct ProjectStageView<Footage: View>: View {
             Text(briefSentence)
                 .font(Theme.font(size: 15)).foregroundStyle(Theme.text2)
                 .fixedSize(horizontal: false, vertical: true)
+            if !isNow {
+                Button(stage.order < project.stage.order ? "Move the project back to \(stage.label)" : "Move the project to \(stage.label)") {
+                    ProjectMoves.move(project, to: stage, projects: projects, deals: deals)
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .padding(.top, 4)
+                .help("Put this project at \(stage.label). You can move it again any time.")
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .panel(padding: 20)
@@ -152,13 +163,24 @@ struct ProjectStageView<Footage: View>: View {
 
     // MARK: The big panel for each step
 
-    private var hasMain: Bool { [.lead, .shoot, .edit, .delivered, .paid, .archived].contains(stage) }
+    private var hasMain: Bool { [.lead, .booked, .deposit, .shoot, .edit, .delivered, .paid, .archived].contains(stage) }
+
+    /// The deposit and the shoot days, for Planning, Deposit paid and Shooting.
+    @ViewBuilder private var moneyAndDates: some View {
+        if stage == .shoot {
+            ShootDatesCard(project: project)
+        } else {
+            DepositCard(project: project, books: books)
+            ShootDatesCard(project: project)
+        }
+    }
 
     @ViewBuilder private var main: some View {
         switch stage {
         case .lead: quoteCard
-        case .booked, .deposit: EmptyView()
+        case .booked, .deposit: moneyAndDates
         case .shoot, .edit:
+            if stage == .shoot { moneyAndDates }
             footage
             if stage == .edit { ProjectTimePanel(project: project, books: books) }
         case .delivered: ProjectMoneyPanel(project: project, books: books)

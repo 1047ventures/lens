@@ -13,6 +13,18 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.9", [
+            Item(icon: "arrow.left.arrow.right", title: "Move a project to any step",
+                 detail: "Click any step on a project's bar, like Planning or Deposit paid, and use the big Move the project button to put it there, forward or back."),
+            Item(icon: "banknote", title: "See the deposit come in",
+                 detail: "Planning and Deposit paid now show the price, the deposit, what's been paid and what's still owed. Zelle payments that look like they're for the project, or that landed on another project for the same client, are right there with one click to put them on this one. You can add a payment by hand too."),
+            Item(icon: "calendar", title: "Shoot days, start to finish",
+                 detail: "Set the first and last shoot day right on the project. When your calendar has the shoot on it, Lens offers those dates."),
+            Item(icon: "square.and.pencil", title: "Type in your own quote",
+                 detail: "Next to Upload, click Type in my own quote to enter the lines, options and total yourself. Edit details lets you fix anything on a quote you uploaded."),
+            Item(icon: "phone.connection", title: "Easier Zoom setup",
+                 detail: "Connecting Zoom is now five short steps, one at a time, each with a button that opens the right page or copies what to paste. Stuck? Click I'm stuck and Ask Lens helps with that step."),
+        ]),
         ("2.0.8", [
             Item(icon: "dollarsign.circle", title: "Match Zelle payments to a project",
                  detail: "In Helper, each Zelle payment now asks what it was for. Pick an unpaid invoice or any of your projects, and the money counts toward what that client has paid and what's still owed. A project can take more than one payment, like a deposit and the balance, and Lens suggests the likely project when the sender's name fits."),

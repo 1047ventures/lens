@@ -221,7 +221,10 @@ struct ProjectDetailView: View {
                 if let price = headerPrice { HeadlineNumber(text: price, size: 26) }
             }
             let meta = [project.client,
-                        project.shootDate?.formatted(date: .complete, time: .shortened) ?? "",
+                        project.shootDate.map { start in
+                            project.shootEndDate.map { "\(start.formatted(date: .abbreviated, time: .omitted)) to \($0.formatted(date: .abbreviated, time: .omitted))" }
+                                ?? start.formatted(date: .complete, time: .shortened)
+                        } ?? "",
                         project.location,
                         project.stage == .lead && !(quote?.source ?? "").isEmpty ? "came in by \(quote!.source.lowercased())" : ""]
                 .filter { !$0.isEmpty }
