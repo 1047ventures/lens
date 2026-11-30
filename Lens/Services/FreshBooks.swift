@@ -103,7 +103,7 @@ final class FreshBooksSync: ObservableObject {
         do {
             let invoices = try await list("https://api.freshbooks.com/accounting/account/\(account)/invoices/invoices", key: "invoices")
             var map = UserDefaults.standard.dictionary(forKey: "freshbooks.invoiceMap") as? [String: String] ?? [:]
-            var owed = 0.0, open = 0
+            var owed = 0.0, billed = 0.0, open = 0
             for inv in invoices {
                 let status = ((inv["v3_status"] as? String) ?? "").lowercased()
                 guard status != "draft", (inv["vis_state"] as? Int ?? 0) == 0, let id = inv["invoiceid"].map({ "\($0)" }) else { continue }
@@ -123,7 +123,7 @@ final class FreshBooksSync: ObservableObject {
                     money.addReceivable(receivable)
                     map[id] = receivable.id.uuidString
                 }
-                if !paid { owed += outstanding > 0 ? outstanding : total; open += 1 }
+                if !paid { owed += outstanding > 0 ? outstanding : total; billed += total; open += 1 }
             }
             UserDefaults.standard.set(map, forKey: "freshbooks.invoiceMap")
 
@@ -156,6 +156,7 @@ final class FreshBooksSync: ObservableObject {
             }
             report = open == 0 ? "\(invoices.count) invoices read, nothing owed"
                                : "\(open) unpaid invoice\(open == 1 ? "" : "s"), \(Money.string(owed)) owed"
+                                 + (billed - owed > 0.5 ? " (\(Money.string(billed)) billed, \(Money.string(billed - owed)) already paid)" : "")
             lastSync = Date()
             problem = nil
         } catch {

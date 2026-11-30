@@ -407,6 +407,7 @@ struct LoginsView: View {
                    "Checked every hour"],
             never: "Read only: Lens never creates, changes or sends anything in FreshBooks.",
             steps: ["One-time setup: make a small private app in FreshBooks. Click **Get help** and Claude walks you through it, one click at a time.",
+                    "For **Website URL** and **Application settings URL**, use your own website. FreshBooks doesn't accept localhost there.",
                     "Paste its two keys below, click **Connect FreshBooks** and press **Allow**.",
                     "The page after Allow won't load. That's expected: copy its address from the top of the browser and paste it below."]),
         .google: Info(
@@ -443,7 +444,7 @@ struct LoginsView: View {
             never: "Never sees your Zoom password, never changes or deletes anything in Zoom, never joins your calls.",
             steps: ["One-time setup, about 5 minutes: make a small private app on your Zoom account. Follow the steps below, or click **Get help** and Claude walks you through it, one click at a time.",
                     "Copy the app's two keys, the **Client ID** and **Client Secret**, paste them below and click **Save keys**.",
-                    "Click **Connect Zoom**, sign in to Zoom and press **Allow**. The card then says Connected.",
+                    "Click **Connect Zoom**, sign in to Zoom and press **Allow**. Copy the address of the page you land on, paste it below and click **Finish**. The card then says Connected.",
                     "Lens reads all your past summaries in the background, then checks for new ones every hour.",
                     "Make sure **Meeting summary** is on in Zoom's AI setting (link below), so every call gets one."]),
         .website: Info(
@@ -533,6 +534,7 @@ private struct ZoomControls: View {
     @EnvironmentObject private var navigator: Navigator
     @State private var clientID = ""
     @State private var secret = ""
+    @State private var pasted = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -582,13 +584,29 @@ private struct ZoomControls: View {
                 }
             } else {
                 if logins.hasZoomClient {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Your Lens app on Zoom needs this address in both **OAuth Redirect URL** and **OAuth Allow List**:")
+                            .font(Theme.font(size: 12)).foregroundStyle(Theme.text3).fixedSize(horizontal: false, vertical: true)
+                        ZoomRedirectRow()
+                    }
                     HStack(spacing: 10) {
-                        Button(logins.zoomBusy ? "Waiting for Zoom…" : "Connect Zoom") {
-                            Task { await logins.connectZoom() }
-                        }
-                        .buttonStyle(PrimaryButtonStyle())
-                        .disabled(logins.zoomBusy)
+                        Button("Connect Zoom") { Task { await logins.connectZoom() } }
+                            .buttonStyle(PrimaryButtonStyle())
+                            .disabled(logins.zoomBusy || logins.zoomRedirect == nil)
                         settingLink
+                    }
+                    if logins.zoomPending != nil {
+                        Text("After you press Allow, Zoom sends you to a page on your website. It's fine if that page doesn't load or says it isn't found. Copy its address from the top of the browser and paste it here:")
+                            .font(Theme.font(size: 12)).foregroundStyle(Theme.text3).fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            TextField((logins.zoomRedirect ?? "https://yourname.com/lens/zoom") + "?code=…", text: $pasted)
+                                .textFieldStyle(.roundedBorder).frame(maxWidth: 420)
+                            Button(logins.zoomBusy ? "Connecting…" : "Finish") {
+                                Task { await logins.finishZoom(pasted: pasted); if logins.zoomConnected { pasted = "" } }
+                            }
+                            .buttonStyle(PrimaryButtonStyle())
+                            .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || logins.zoomBusy)
+                        }
                     }
                     Button("Use different keys") { logins.forgetZoomClient() }
                         .buttonStyle(.link).font(Theme.font(size: 12))
@@ -640,7 +658,6 @@ private struct ZoomControls: View {
 
 /// The one-time Zoom setup, step by step: a private app on Emma's own Zoom account that can only read.
 private struct ZoomSetupSteps: View {
-    static let redirect = "http://127.0.0.1:8765/zoom"
     /// Zoom's names for the read-only permissions Lens needs.
     static let scopes: [(name: String, what: String)] = [
         ("meeting:read:list_summaries", "list your meeting summaries"),
@@ -649,7 +666,6 @@ private struct ZoomSetupSteps: View {
         ("meeting:read:list_meetings", "list your past meetings, a backup way to find summaries"),
         ("user:read:user", "see which Zoom account is connected"),
     ]
-    @State private var copied: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -661,8 +677,8 @@ private struct ZoomSetupSteps: View {
             step(2, "Top right, click **Develop**, then **Build App**.")
             step(3, "Pick **General App**, then **Create**. Name it **Lens**.")
             step(4, "Under **How will the app be managed?**, pick **User-managed**.")
-            step(5, "Paste this address into **OAuth Redirect URL**, and add the same address to the **OAuth Allow List**:") {
-                copyRow(Self.redirect)
+            step(5, "Paste this address into **OAuth Redirect URL**, and add the same address to the **OAuth Allow List**. It's a page on your own website, and the page doesn't need to exist. Leave the **IP address allow list** empty. That's a different box.") {
+                ZoomRedirectRow()
             }
             step(6, "On the left, click **Scopes**, then **Add Scopes**. Tick only these. They all only read:") {
                 VStack(alignment: .leading, spacing: 4) {
@@ -677,7 +693,7 @@ private struct ZoomSetupSteps: View {
                 }
             }
             step(7, "On the left, click **Basic Information** (or **App Credentials**). Copy the **Client ID** and **Client Secret** and paste them below. Only paste them here, nowhere else. You don't need to publish the app.")
-            step(8, "Click **Save keys**, then **Connect Zoom**. Sign in to Zoom and press **Allow**.")
+            step(8, "Click **Save keys**, then **Connect Zoom**. Sign in to Zoom and press **Allow**. Copy the address of the page you land on, paste it in Lens and click **Finish**.")
         }
         .padding(.bottom, 4)
     }
@@ -696,15 +712,39 @@ private struct ZoomSetupSteps: View {
         }
     }
 
-    private func copyRow(_ value: String) -> some View {
-        HStack(spacing: 8) {
-            Text(value).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.text).textSelection(.enabled)
-            Button(copied == value ? "Copied" : "Copy") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(value, forType: .string)
-                copied = value
+}
+
+/// The address the Zoom app sends Emma back to: a page on her own website. Until Lens knows her
+/// website, a box to type it (the same one as on the Website card).
+private struct ZoomRedirectRow: View {
+    @EnvironmentObject private var logins: ConnectionStore
+    @State private var copied = false
+    @State private var editing = false
+
+    var body: some View {
+        if let address = logins.zoomRedirect, !editing {
+            HStack(spacing: 8) {
+                Text(address).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.text).textSelection(.enabled)
+                Button(copied ? "Copied" : "Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(address, forType: .string)
+                    copied = true
+                }
+                .buttonStyle(.link).font(Theme.font(size: 12))
+                Button("Change website") { editing = true; copied = false }
+                    .buttonStyle(.link).font(Theme.font(size: 12))
             }
-            .buttonStyle(.link).font(Theme.font(size: 12))
+        } else {
+            HStack(spacing: 8) {
+                // Typing keeps the box open, so it doesn't turn into the address halfway through.
+                TextField("Your website, e.g. yourname.com", text: Binding(get: { logins.field("website") },
+                                                                          set: { logins.setField("website", $0); editing = true }))
+                    .textFieldStyle(.roundedBorder).frame(maxWidth: 260)
+                    .onSubmit { if logins.zoomRedirect != nil { editing = false } }
+                Button("Done") { editing = false }.buttonStyle(SecondaryButtonStyle()).disabled(logins.zoomRedirect == nil)
+            }
+            Text("Type your website, then click Done. Lens shows the address to paste into Zoom.")
+                .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
         }
     }
 }
