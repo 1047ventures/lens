@@ -1721,3 +1721,112 @@ extension LensAI {
         "additionalProperties": false,
     ]
 }
+
+// MARK: - Talk pricing with Lens
+
+extension LensAI {
+    /// One price option from the pricing chat.
+    struct PriceOption: Identifiable, Hashable {
+        let id = UUID()
+        let tier: String
+        let price: Double
+        let includes: String
+        let why: String
+    }
+
+    /// A chat about what one job is worth. Claude looks up going rates for this kind of work in the job's city
+    /// (web search), weighs Emma's own rates and past quotes, and answers in plain words. When it suggests
+    /// prices, it also returns three options (Low, Medium, High) she can put on the proposal.
+    /// `turns` is the conversation so far, oldest first, ending with her newest message.
+    func pricingTalk(_ deal: Deal, history: [Quote], turns: [(fromHer: Bool, text: String)]) async throws -> (reply: String, options: [PriceOption]) {
+        guard let key = Keychain.get("anthropic.apiKey"), !key.isEmpty else { throw AIError("Connect Claude in Log-ins first.") }
+        guard let deals else { throw AIError("Lens isn't ready yet. Try again in a moment.") }
+        let past: [[String: Any]] = history.filter { ($0.amount ?? 0) > 0 && $0.dealID != deal.id }.prefix(40).map { q -> [String: Any] in
+            ["client": q.client, "title": q.title, "kind": q.kind, "price": q.amount ?? 0, "status": q.status,
+             "what_it_covered": q.deliverables, "date": q.date.formatted(.iso8601.year().month().day())]
+        }
+        let facts: [String: Any] = ["this_job": dealDetail(deal), "her_past_quotes": past, "her_rates": rateValues(deals.rates)]
+        let factsText = String(decoding: (try? JSONSerialization.data(withJSONObject: facts, options: [.sortedKeys])) ?? Data(), as: UTF8.self)
+
+        var messages: [[String: Any]] = []
+        for (i, turn) in turns.enumerated() {
+            let text = i == 0 ? "Here is what Lens knows about this job, my rates and my past quotes:\n\(factsText)\n\n\(turn.text)" : turn.text
+            messages.append(["role": turn.fromHer ? "user" : "assistant", "content": text])
+        }
+
+        var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 300
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(key, forHTTPHeaderField: "x-api-key")
+        request.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
+        request.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
+
+        var text = ""
+        // Web search can pause a long turn; send it back to carry on, a few times at most.
+        for _ in 0..<4 {
+            let body: [String: Any] = [
+                "model": Self.model,
+                "max_tokens": 16000,
+                "system": [["type": "text", "text": Self.pricingPrompt, "cache_control": ["type": "ephemeral"]]],
+                "messages": messages,
+                "tools": [["type": "web_search_20260209", "name": "web_search", "max_uses": 5]],
+                "output_config": ["effort": "medium"],
+                "fallbacks": "default",
+            ]
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 else { throw failure(status: status, json: json) }
+            if let usage = json["usage"] as? [String: Any] { record(usage) }
+            let content = json["content"] as? [[String: Any]] ?? []
+            text += content.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
+            if (json["stop_reason"] as? String) == "refusal" && text.isEmpty {
+                throw AIError("Claude couldn't help with that one. Try asking another way.")
+            }
+            guard (json["stop_reason"] as? String) == "pause_turn" else { break }
+            messages.append(["role": "assistant", "content": content])
+        }
+
+        // The options come at the end as a small JSON block; the rest is what she reads.
+        var options: [PriceOption] = []
+        var reply = text
+        if let start = text.range(of: "```json"), let end = text.range(of: "```", range: start.upperBound..<text.endIndex) {
+            let block = String(text[start.upperBound..<end.lowerBound])
+            if let obj = try? JSONSerialization.jsonObject(with: Data(block.utf8)) as? [String: Any] {
+                options = (obj["options"] as? [[String: Any]] ?? []).compactMap { o in
+                    guard let price = (o["price"] as? Double) ?? (o["price"] as? Int).map(Double.init), price > 0 else { return nil }
+                    return PriceOption(tier: (o["tier"] as? String) ?? "", price: price,
+                                       includes: (o["includes"] as? String) ?? "", why: (o["why"] as? String) ?? "")
+                }
+            }
+            reply = (String(text[..<start.lowerBound]) + String(text[end.upperBound...])).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return (reply.isEmpty ? "Here are three options." : reply, options)
+    }
+
+    private static let pricingPrompt = """
+    You help Emma, a freelance photographer and filmmaker, work out what a job is worth: brand photography, \
+    brand films, documentaries, events, weddings and other production work. You get what her business app knows \
+    about the job, her rate card and her past quotes, then her questions.
+
+    Use the web_search tool to check going rates for this kind of work in the job's city or region (day rates, \
+    typical package prices, what similar studios charge) whenever the market matters to the answer, and say \
+    briefly where the numbers came from. Weigh three things: the market there, what Emma usually charges \
+    (her rates and past quotes), and this job's real size (shoot days, crew, editing, usage rights, travel, \
+    deadline, how big the client is). Be direct about what you would charge and why. Never invent facts \
+    about the client.
+
+    Write in short, plain English for a non-technical person. No jargon, no em dashes, no tables. Keep \
+    replies under about 200 words unless she asks for more.
+
+    Whenever you suggest prices, end your reply with a fenced json block exactly like this, with three \
+    options from lowest to highest:
+    ```json
+    {"options": [{"tier": "Low", "price": 2500, "includes": "one sentence on what this price covers", "why": "one short reason"}, {"tier": "Medium", ...}, {"tier": "High", ...}]}
+    ```
+    Prices are whole US dollars unless the job is clearly in another currency. Leave the block out when \
+    you aren't suggesting prices.
+    """
+}

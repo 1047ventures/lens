@@ -13,6 +13,18 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.11", [
+            Item(icon: "bubble.left.and.text.bubble.right", title: "Talk pricing with Lens",
+                 detail: "On any quote, click Talk pricing with Lens and ask what the job is worth. Lens checks going rates where the job is, compares them with your own prices and past jobs, and gives you Low, Medium and High options you can put straight on the proposal."),
+            Item(icon: "plus.rectangle.on.rectangle", title: "A new project right from a payment",
+                 detail: "When a Zelle payment is for work that isn't in Lens yet, pick A new project, say what it was and whether it's done. Done ones go straight into Past projects with the payment on them."),
+            Item(icon: "pencil", title: "Change any amount",
+                 detail: "Click the pencil next to a Zelle payment, or next to a payment on a project, to change the amount."),
+            Item(icon: "arrow.uturn.backward", title: "Revisions and past projects",
+                 detail: "Projects have a new Revisions step for when a client comes back for changes. Put away is now Past projects, so all your finished work is in one place, and Didn't go through marks a project that didn't happen."),
+            Item(icon: "pencil.line", title: "Rename a project",
+                 detail: "Click the pencil next to a project's name to change its name, client, place or price."),
+        ]),
         ("2.0.10", [
             Item(icon: "arrow.left.arrow.right", title: "Move a project to any step",
                  detail: "Click any step on a project's bar, like Planning or Deposit paid, and use the big Move the project button to put it there, forward or back."),

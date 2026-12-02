@@ -15,6 +15,7 @@ struct QuotesPanel: View {
     @State private var drafting = false
     @State private var draftNote: String?
     @State private var typing: Quote?
+    @State private var pricing = false
 
     private var list: [Quote] {
         quotes.quotes.filter { q in
@@ -47,6 +48,10 @@ struct QuotesPanel: View {
                 .buttonStyle(SecondaryButtonStyle())
                 .help("Enter the price, lines and options of a quote yourself")
                 if dealID != nil {
+                    Button("Talk pricing with Lens") { pricing = true }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .disabled(!ai.hasKey)
+                        .help(ai.hasKey ? "Ask what this job is worth: going rates where it's happening, your own prices, and Low, Medium and High options" : "Connect Claude in Log-ins first")
                     Button(drafting ? "Lens is writing it…" : "Have Lens make one") { draft() }
                         .buttonStyle(SecondaryButtonStyle())
                         .disabled(drafting || !ai.hasKey)
@@ -70,6 +75,7 @@ struct QuotesPanel: View {
         }
         .panel(padding: 22)
         .sheet(item: $typing) { QuoteEditor(initial: $0) }
+        .sheet(isPresented: $pricing) { if let dealID { PricingChatSheet(dealID: dealID) } }
     }
 
     /// Lens writes the proposal, then opens it so she can look it over.
@@ -421,4 +427,164 @@ struct QuoteEditor: View {
     }
 
     static func text(_ v: Double) -> String { v == v.rounded() ? String(Int(v)) : String(v) }
+}
+
+/// Talk pricing with Lens: ask what a job is worth, what the going rate is where it's happening, or for
+/// three options. Lens checks the market, her rates and her past quotes, and its Low, Medium and High
+/// options can go straight onto the proposal.
+struct PricingChatSheet: View {
+    let dealID: UUID
+    @EnvironmentObject private var ai: LensAI
+    @EnvironmentObject private var deals: DealStore
+    @EnvironmentObject private var quotes: QuoteStore
+    @Environment(\.dismiss) private var dismiss
+
+    struct Turn: Identifiable {
+        let id = UUID()
+        let fromHer: Bool
+        let text: String
+        var options: [LensAI.PriceOption] = []
+    }
+
+    @State private var turns: [Turn] = []
+    @State private var draft = ""
+    @State private var thinking = false
+    @State private var problem: String?
+    @State private var used: UUID?
+
+    private var deal: Deal? { deals.deal(id: dealID) }
+
+    private let starters = [
+        "Give me 3 options for this job, low, medium and high. What would you charge?",
+        "What's the going rate for this kind of work where this job is?",
+        "Am I charging enough compared to my past jobs?",
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Talk pricing with Lens").font(Theme.font(size: 22, weight: .bold)).foregroundStyle(Theme.text)
+                    Text(deal.map { "\($0.client)\($0.title.isEmpty ? "" : " · \($0.title)")\($0.location.isEmpty ? "" : " · \($0.location)")" } ?? "")
+                        .font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
+                }
+                Spacer()
+                Button("Done") { dismiss() }.buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
+            }
+            .padding(24)
+            Divider().overlay(Theme.line)
+            ScrollViewReader { scroller in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if turns.isEmpty {
+                            Text("Ask what this job is worth. Lens looks up going rates where it's happening, compares them with your own prices and past jobs, and can give you Low, Medium and High options to put on the proposal.")
+                                .font(Theme.font(size: 14)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                            ForEach(starters, id: \.self) { s in
+                                Button(s) { send(s) }.buttonStyle(SecondaryButtonStyle())
+                            }
+                        }
+                        ForEach(turns) { turn in bubble(turn).id(turn.id) }
+                        if thinking {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("Checking the market and your past jobs…").font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
+                            }
+                        }
+                        if let problem {
+                            Text(problem).font(Theme.font(size: 13)).foregroundStyle(Theme.coral)
+                        }
+                    }
+                    .padding(24)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .onChange(of: turns.count) { _, _ in
+                    if let last = turns.last { withAnimation { scroller.scrollTo(last.id, anchor: .bottom) } }
+                }
+            }
+            Divider().overlay(Theme.line)
+            HStack(spacing: 10) {
+                TextField("Ask about this job's price…", text: $draft, axis: .vertical)
+                    .textFieldStyle(.roundedBorder).lineLimit(1...4)
+                    .onSubmit { send(draft) }
+                Button("Send") { send(draft) }.buttonStyle(PrimaryButtonStyle())
+                    .disabled(thinking || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(16)
+        }
+        .frame(minWidth: 640, idealWidth: 760, minHeight: 560, idealHeight: 720)
+        .background(Theme.ground)
+    }
+
+    @ViewBuilder private func bubble(_ turn: Turn) -> some View {
+        VStack(alignment: turn.fromHer ? .trailing : .leading, spacing: 10) {
+            Text(.init(turn.text))
+                .font(Theme.font(size: 14)).foregroundStyle(Theme.text)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
+                .background(turn.fromHer ? Palette.violet.opacity(0.18) : Theme.raised)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            if !turn.options.isEmpty {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(turn.options) { o in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(o.tier.uppercased()).font(Theme.font(size: 11, weight: .bold)).foregroundStyle(Palette.violet)
+                            Text(Money.string(o.price)).font(Theme.font(size: 20, weight: .bold)).foregroundStyle(Theme.text)
+                            Text(o.includes).font(Theme.font(size: 13)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                            Text(o.why).font(Theme.font(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .panel(padding: 14)
+                    }
+                }
+                HStack(spacing: 10) {
+                    Button(used == turn.id ? "On your proposal" : "Use these on my proposal") { use(turn) }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .disabled(used == turn.id)
+                    Text("They become Option A, B and C. You can change anything in the proposal.")
+                        .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: turn.fromHer ? .trailing : .leading)
+    }
+
+    private func send(_ raw: String) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !thinking, let deal else { return }
+        turns.append(Turn(fromHer: true, text: text))
+        draft = ""
+        problem = nil
+        thinking = true
+        let sofar = turns.map { (fromHer: $0.fromHer, text: $0.text) }
+        Task {
+            do {
+                let answer = try await ai.pricingTalk(deal, history: quotes.history(deals: deals), turns: sofar)
+                turns.append(Turn(fromHer: false, text: answer.reply, options: answer.options))
+            } catch {
+                problem = error.localizedDescription
+            }
+            thinking = false
+        }
+    }
+
+    /// The three options become the proposal's options, each at Lens's suggested price.
+    private func use(_ turn: Turn) {
+        guard var d = deal else { return }
+        let letters = ["A", "B", "C", "D"]
+        let base = d.options.first ?? ScopeOption.starter()
+        // Highest first, so Option A is the full version, like her usual proposals.
+        d.options = turn.options.sorted { $0.price > $1.price }.prefix(4).enumerated().map { i, o -> ScopeOption in
+            var opt = base
+            opt.id = UUID()
+            opt.name = "Option \(letters[i])"
+            opt.tagline = o.tier
+            opt.pitch = o.includes
+            opt.quote = o.price
+            return opt
+        }
+        d.chosenOptionID = nil
+        deals.update(d)
+        used = turn.id
+    }
 }

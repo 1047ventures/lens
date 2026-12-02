@@ -399,8 +399,9 @@ enum SimpleProject {
         case .edit:
             return p.folderPath == nil ? "Finish the edit. Pick the footage folder to find it fast." : "Finish the edit and deliver it."
         case .delivered: return "Delivered. Waiting for the final payment."
+        case .revisions: return "They asked for changes. Make the edits and send it back."
         case .paid: return p.folderPath != nil && !p.isOnServer ? "Paid. Move the footage to the server when you're ready." : "All paid. Nicely done."
-        case .archived: return "Finished and put away."
+        case .archived: return p.didntHappen == true ? "This one didn't go through." : "Done. One of your past projects."
         }
     }
 }

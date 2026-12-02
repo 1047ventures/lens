@@ -163,7 +163,7 @@ struct ProjectStageView<Footage: View>: View {
 
     // MARK: The big panel for each step
 
-    private var hasMain: Bool { [.lead, .booked, .deposit, .shoot, .edit, .delivered, .paid, .archived].contains(stage) }
+    private var hasMain: Bool { [.lead, .booked, .deposit, .shoot, .edit, .delivered, .revisions, .paid, .archived].contains(stage) }
 
     /// The deposit and the shoot days, for Planning, Deposit paid and Shooting.
     @ViewBuilder private var moneyAndDates: some View {
@@ -184,6 +184,9 @@ struct ProjectStageView<Footage: View>: View {
             footage
             if stage == .edit { ProjectTimePanel(project: project, books: books) }
         case .delivered: ProjectMoneyPanel(project: project, books: books)
+        case .revisions:
+            ProjectTimePanel(project: project, books: books)
+            DepositCard(project: project, books: books)
         case .paid, .archived:
             ProjectMoneyPanel(project: project, books: books)
             wrapCard

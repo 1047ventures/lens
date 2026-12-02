@@ -336,17 +336,36 @@ private struct ZelleRow: View {
     @EnvironmentObject private var navigator: Navigator
     @State private var choice: Target?
     @State private var picked = false
+    @State private var editingAmount = false
+    @State private var amountText = ""
+    // A new project for this payment.
+    @State private var newName = ""
+    @State private var newWhat = ""
+    @State private var newPrice = ""
+    @State private var newDone = true
 
-    /// What a payment was for: an unpaid invoice, or one of her projects.
-    enum Target: Hashable { case invoice(UUID), project(UUID) }
+    /// What a payment was for: an unpaid invoice, one of her projects, or a new project made right here.
+    enum Target: Hashable { case invoice(UUID), project(UUID), newProject }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Image(systemName: "dollarsign.circle.fill")
                     .foregroundStyle(payment.status == .markedPaid ? Theme.teal : Theme.amber)
-                Text("\(Money.string(payment.amount)) from \(payment.payer.isEmpty ? "someone" : BackOffice.pretty(payment.payer))")
-                    .font(Theme.font(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                if editingAmount {
+                    TextField("Amount", text: $amountText).textFieldStyle(.roundedBorder).frame(width: 100)
+                        .onSubmit { saveAmount() }
+                    Button("Save") { saveAmount() }.buttonStyle(PrimaryButtonStyle())
+                    Button("Cancel") { editingAmount = false }.buttonStyle(SecondaryButtonStyle())
+                } else {
+                    Text("\(Money.string(payment.amount)) from \(payment.payer.isEmpty ? "someone" : BackOffice.pretty(payment.payer))")
+                        .font(Theme.font(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                    Button { amountText = String(format: "%.2f", payment.amount); editingAmount = true } label: {
+                        Image(systemName: "pencil").foregroundStyle(Theme.muted)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Change the amount")
+                }
                 Text(payment.date.formatted(date: .abbreviated, time: .omitted))
                     .font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
                 Spacer()
@@ -407,21 +426,27 @@ private struct ZelleRow: View {
                         }
                     }
                 }
+                Section("Something else") {
+                    Text("A new project…").tag(Target?.some(.newProject))
+                }
             }
             .font(Theme.font(size: 13))
             .frame(maxWidth: 520)
-            Button("Mark paid") {
-                switch choice {
-                case .invoice(let id): office.match(payment, to: id)
-                case .project(let id): office.match(payment, toProject: id)
-                case nil: break
+            if choice != .newProject {
+                Button("Mark paid") {
+                    switch choice {
+                    case .invoice(let id): office.match(payment, to: id)
+                    case .project(let id): office.match(payment, toProject: id)
+                    case .newProject, nil: break
+                    }
                 }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(choice == nil)
             }
-            .buttonStyle(PrimaryButtonStyle())
-            .disabled(choice == nil)
             Button("Not a client payment") { office.dismiss(payment) }.buttonStyle(SecondaryButtonStyle())
             Spacer()
         }
+        if choice == .newProject { newProjectForm }
         if let suggested, choice == .project(suggested.id), !picked {
             Text("Lens thinks this is for \(suggested.name). Pick something else if it isn't.")
                 .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
@@ -430,6 +455,43 @@ private struct ZelleRow: View {
                 .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
         }
         senderLine
+    }
+
+    /// A project for work that isn't in Lens yet, made right here: what it was, whether it's done, the price.
+    private var newProjectForm: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                TextField("Project name", text: $newName, prompt: Text(BackOffice.pretty(payment.payer) + " shoot"))
+                    .textFieldStyle(.roundedBorder).frame(maxWidth: 240)
+                TextField("What it was", text: $newWhat, prompt: Text("Filming only, no editing"))
+                    .textFieldStyle(.roundedBorder).frame(maxWidth: 240)
+                TextField("Price", text: $newPrice, prompt: Text(String(Int(payment.amount))))
+                    .textFieldStyle(.roundedBorder).frame(width: 90)
+            }
+            HStack(spacing: 12) {
+                Picker("", selection: $newDone) {
+                    Text("It's done").tag(true)
+                    Text("Still going").tag(false)
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 220)
+                Button("Make the project and mark paid") {
+                    let name = newName.trimmingCharacters(in: .whitespaces)
+                    office.newProject(for: payment,
+                                      name: name.isEmpty ? BackOffice.pretty(payment.payer) + " shoot" : name,
+                                      what: newWhat,
+                                      price: Double(newPrice.filter { $0.isNumber || $0 == "." }),
+                                      stage: newDone ? .archived : .edit)
+                }
+                .buttonStyle(PrimaryButtonStyle())
+            }
+            Text(newDone ? "It goes straight into Past projects, with this payment on it." : "It starts at Editing. Move it to any step later.")
+                .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+        }
+    }
+
+    private func saveAmount() {
+        if let v = Double(amountText.filter { $0.isNumber || $0 == "." }), v > 0 { office.setAmount(payment, v) }
+        editingAmount = false
     }
 
     /// Who sent it: someone in People, or a way to say who it is or add them.

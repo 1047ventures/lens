@@ -5,7 +5,7 @@ import Foundation
 /// Each step is saved in projects.json by its number, so the numbers never change: a new step gets
 /// a new number. The order the cases are written in is the order of the steps (use `order`, not the number).
 enum ProjectStage: Int, Codable, CaseIterable, Identifiable {
-    case lead = 0, booked = 1, deposit = 7, shoot = 2, edit = 3, delivered = 4, paid = 5, archived = 6
+    case lead = 0, booked = 1, deposit = 7, shoot = 2, edit = 3, delivered = 4, revisions = 8, paid = 5, archived = 6
 
     var id: Int { rawValue }
 
@@ -23,8 +23,9 @@ enum ProjectStage: Int, Codable, CaseIterable, Identifiable {
         case .shoot: return "Shooting"
         case .edit: return "Editing"
         case .delivered: return "Getting paid"
+        case .revisions: return "Revisions"
         case .paid: return "Wrapping up"
-        case .archived: return "Put away"
+        case .archived: return "Past projects"
         }
     }
 
@@ -37,8 +38,9 @@ enum ProjectStage: Int, Codable, CaseIterable, Identifiable {
         case .shoot: return "Being filmed or photographed now."
         case .edit: return "Shot, and you're editing it."
         case .delivered: return "They have it, and you're waiting to be paid."
+        case .revisions: return "The client came back for changes or extra edits."
         case .paid: return "Paid, and not put away on the server yet."
-        case .archived: return "Finished and put away on the server."
+        case .archived: return "Done. Kept here so you can see all your past work."
         }
     }
 
@@ -51,6 +53,7 @@ enum ProjectStage: Int, Codable, CaseIterable, Identifiable {
         case .shoot: return "Shoot day: the photos and videos, and the hours you spend shooting."
         case .edit: return "The footage sorted by scene, camera or person, and the hours you spend editing."
         case .delivered: return "What you delivered, the invoice, and anything still owed."
+        case .revisions: return "The changes they asked for, the extra editing hours, and any extra payment."
         case .paid: return "Payments in, what you kept, a testimonial, and moving the footage to the server."
         case .archived: return "Where the footage went, and the final numbers."
         }
@@ -65,8 +68,9 @@ enum ProjectStage: Int, Codable, CaseIterable, Identifiable {
         case .shoot: return "Start shooting"
         case .edit: return "Start editing"
         case .delivered: return "Mark as delivered"
+        case .revisions: return "They want changes"
         case .paid: return "Mark as paid"
-        case .archived: return "Put it away"
+        case .archived: return "Move to past projects"
         }
     }
 
@@ -79,7 +83,8 @@ enum ProjectStage: Int, Codable, CaseIterable, Identifiable {
         let starts: [(String, ProjectStage)] = [
             ("deposit", .deposit), ("paid", .paid), ("deliver", .delivered), ("shot", .shoot), ("shoot", .shoot),
             ("edit", .edit), ("booked", .booked), ("lead", .lead), ("inquiry", .lead), ("archiv", .archived),
-            ("quoting", .lead), ("planning", .booked), ("getting paid", .delivered), ("wrapping up", .paid), ("put away", .archived)
+            ("quoting", .lead), ("planning", .booked), ("getting paid", .delivered), ("wrapping up", .paid), ("put away", .archived),
+            ("revision", .revisions), ("past project", .archived), ("didn't go through", .archived)
         ]
         return starts.first { t.hasPrefix($0.0) }?.1
     }
@@ -190,6 +195,8 @@ struct Project: Codable, Identifiable, Hashable {
     /// The last shoot day, for a shoot over more than one day (the first is `shootDate`). Optional so older
     /// saved projects still load; nil means a one-day shoot.
     var shootEndDate: Date?
+    /// She said this one didn't go through (it sits with past projects). Optional so older saved projects still load.
+    var didntHappen: Bool?
 
     init(name: String, client: String = "", shootDate: Date? = nil, location: String = "",
          folderPath: String? = nil, stage: ProjectStage = .lead) {

@@ -1151,8 +1151,9 @@ struct ShootFilesView: View {
         case .shoot: now = past ? "The shoot's done and the edit is next." : "The shoot is coming up."
         case .edit: now = "It's in the edit now."
         case .delivered: now = "It's delivered and waiting on payment."
+        case .revisions: now = "The client asked for changes, so it's back in the edit."
         case .paid: now = "It's delivered and paid."
-        case .archived: now = "It's finished and put away."
+        case .archived: now = p.didntHappen == true ? "It didn't go through." : "It's finished, one of your past projects."
         }
         return first + now
     }

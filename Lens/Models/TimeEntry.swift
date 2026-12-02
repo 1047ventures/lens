@@ -21,7 +21,7 @@ enum TimeKind: String, Codable, CaseIterable, Identifiable {
     static func guess(for stage: ProjectStage) -> TimeKind {
         switch stage {
         case .shoot: return .shoot
-        case .edit, .delivered: return .edit
+        case .edit, .delivered, .revisions: return .edit
         case .paid, .archived: return .admin
         case .lead, .booked, .deposit: return .planning
         }

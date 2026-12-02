@@ -170,6 +170,13 @@ final class MoneyStore: ObservableObject {
         }
     }
 
+    /// She changed what a payment or charge was for: keeps its sign (money in stays money in).
+    func setAmount(_ id: UUID, _ amount: Double) {
+        guard let i = data.txns.firstIndex(where: { $0.id == id }), amount > 0 else { return }
+        data.txns[i].amount = data.txns[i].amount < 0 ? -amount : amount
+        save()
+    }
+
     func setProject(_ txn: Txn, _ projectID: UUID?) {
         guard let i = data.txns.firstIndex(where: { $0.id == txn.id }) else { return }
         data.txns[i].projectID = projectID
