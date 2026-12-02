@@ -356,6 +356,13 @@ struct ContentView: View {
             if ready { Task { await gmail.check(); await zoom.check() } }
         }
         // Zoom just got connected: start reading every summary in the background.
+        // Coming back to Lens: look for new FreshBooks payments and Zelle emails right away.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task {
+                await freshbooks.syncSoon()
+                await BackOffice.shared.checkZelleSoon()
+            }
+        }
         .onChange(of: logins.zoomConnected) { _, connected in
             if connected { Task { await zoom.check() } }
         }

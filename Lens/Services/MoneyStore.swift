@@ -170,6 +170,44 @@ final class MoneyStore: ObservableObject {
         }
     }
 
+    /// Money in that she typed in (no project). When the bank download already has a line for the same amount
+    /// within a few days that isn't on a project, that line gets her description instead of adding a second one.
+    func addIncome(amount: Double, date: Date, description: String, note: String?) {
+        if let i = data.txns.firstIndex(where: { t in
+            t.amount > 0 && abs(t.amount - amount) < 0.005 && abs(t.date.timeIntervalSince(date)) < 4 * 86400
+                && t.projectID == nil && [.income, .unsorted].contains(t.category.group)
+        }) {
+            data.txns[i].note = [data.txns[i].note, description].compactMap { $0 }.joined(separator: " · ")
+            if data.txns[i].category.group != .income { data.txns[i].category = .otherIncome }
+            save()
+            return
+        }
+        var t = Txn(date: date, amount: abs(amount), description: description, account: .checking,
+                    category: .otherIncome, note: note)
+        t.addedByHand = true
+        data.txns.append(t)
+        save()
+    }
+
+    /// An outside payment (a FreshBooks invoice marked paid) that isn't in the books yet. Skipped when the bank
+    /// download already has it (same amount within a few days) or it was added before. True when added.
+    @discardableResult
+    func addOutsideIncome(amount: Double, date: Date, description: String, projectID: UUID?, note: String) -> Bool {
+        guard amount > 0, !data.txns.contains(where: { $0.note == note }) else { return false }
+        if let i = data.txns.firstIndex(where: { t in
+            t.amount > 0 && abs(t.amount - amount) < 0.005 && abs(t.date.timeIntervalSince(date)) < 5 * 86400
+        }) {
+            if data.txns[i].projectID == nil, let projectID { data.txns[i].projectID = projectID; save() }
+            return false
+        }
+        var t = Txn(date: date, amount: amount, description: description, account: .checking,
+                    category: .otherIncome, projectID: projectID, note: note)
+        t.addedByHand = true
+        data.txns.append(t)
+        save()
+        return true
+    }
+
     /// An expense from somewhere other than a bank download (FreshBooks). Skipped when the bank line for it is
     /// already in the books (same amount, within a few days), so nothing is counted twice. True when added.
     @discardableResult

@@ -165,6 +165,8 @@ private struct SuggestionRow: View {
 /// The Gmail conversations linked to a deal or project, newest first, each opening in Gmail.
 struct EmailThreadsList: View {
     let threads: [EmailThread]
+    /// On a project: take an email off because it isn't about this project. Lens learns from it.
+    var onRemove: ((EmailThread) -> Void)? = nil
     @EnvironmentObject private var history: EmailHistory
 
     var body: some View {
@@ -191,8 +193,15 @@ struct EmailThreadsList: View {
                     } else if !thread.snippet.isEmpty {
                         Text(thread.snippet).font(Theme.font(size: 12)).foregroundStyle(Theme.text3).lineLimit(2)
                     }
-                    if let url = URL(string: thread.link) {
-                        Link("Open in Gmail ↗", destination: url).font(Theme.font(size: 12))
+                    HStack(spacing: 14) {
+                        if let url = URL(string: thread.link) {
+                            Link("Open in Gmail ↗", destination: url).font(Theme.font(size: 12))
+                        }
+                        if let onRemove {
+                            Button("Not this project") { onRemove(thread) }
+                                .buttonStyle(.plain).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                                .help("Take this email off. Lens won't put it here again.")
+                        }
                     }
                 }
             }
