@@ -13,6 +13,20 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.16", [
+            Item(icon: "plus.circle", title: "Add a payment yourself",
+                 detail: "On Money, click Add a payment for Zelle, cash, a check or a transfer Lens didn't pick up: who paid you, how much, the date, and a project if it was for one."),
+            Item(icon: "arrow.left.and.right", title: "Money fits any window",
+                 detail: "Money now measures the window and lays itself out to fit, so nothing runs off the side."),
+            Item(icon: "arrow.clockwise", title: "FreshBooks and Zelle, sooner",
+                 detail: "Lens checks FreshBooks every 15 minutes and again whenever you come back to it, and a paid FreshBooks invoice now counts as money in right away."),
+            Item(icon: "sparkles", title: "Talk to Claude about a project",
+                 detail: "Every project has a Talk to Claude button at the top. Ask Lens, top right, works on every page and knows what you're looking at."),
+            Item(icon: "envelope.badge", title: "Only the right emails on projects",
+                 detail: "Projects only keep emails with someone on their People list, and every email has Not this project to take it off."),
+            Item(icon: "bubble.left.and.bubble.right", title: "Social messages as inquiries",
+                 detail: "Messages from Instagram, Facebook and LinkedIn that reach your email now show up with your inquiries, so you can answer them or turn them into work."),
+        ]),
         ("2.0.15", [
             Item(icon: "moon.stars", title: "Midnight and Lagoon",
                  detail: "Two new looks with more blue and turquoise: Midnight is near black and glowing, Lagoon is bright and fresh. Click your picture, then Dark mode or Light mode to switch in one click, or Style to pick any look."),

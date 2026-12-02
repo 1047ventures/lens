@@ -290,7 +290,7 @@ final class GmailSync: ObservableObject {
             }
             // Instagram and Facebook email the user when someone messages her. Those land in Social, so look for them too.
             for extra in try await GmailAPI.threadIDs(
-                matching: "newer_than:21d \(skip) {from:facebookmail.com from:instagram.com from:mail.instagram.com} {subject:message subject:messaged subject:messages}",
+                matching: "newer_than:21d \(skip) {from:facebookmail.com from:instagram.com from:mail.instagram.com from:linkedin.com} {subject:message subject:messaged subject:messages}",
                 max: 15, token: token) where !found.contains(where: { $0.id == extra.id }) {
                 found.append(extra)
             }
@@ -303,6 +303,11 @@ final class GmailSync: ObservableObject {
                 // Someone messaged the user on Instagram or Facebook: they go in People.
                 if Self.isSocial(thread) {
                     people?.noteSocial(thread)
+                    // And the message itself waits under inquiries, so she can answer it or turn it into work.
+                    if !ignored.contains(item.id), !suggestions.contains(where: { $0.id == item.id }),
+                       let s = socialInquiry(thread, me: me) {
+                        suggestions.insert(s, at: 0)
+                    }
                     seen[item.id] = item.history
                     continue
                 }
@@ -445,6 +450,23 @@ final class GmailSync: ObservableObject {
         let domain = GmailAPI.parseAddress(first.from).email.split(separator: "@").last.map { String($0).lowercased() } ?? ""
         return domain == "facebookmail.com" || domain.hasSuffix(".facebookmail.com")
             || domain == "instagram.com" || domain.hasSuffix(".instagram.com")
+            || ((domain == "linkedin.com" || domain.hasSuffix(".linkedin.com"))
+                && first.subject.lowercased().contains("message"))
+    }
+
+    /// A message someone sent her on Instagram, Facebook or LinkedIn, as an inquiry to look at (Lens can't
+    /// tell from the notification alone whether it's work, so she decides). Nil when it isn't a message.
+    private func socialInquiry(_ thread: GmailAPI.Thread, me: String) -> EmailSuggestion? {
+        guard let first = thread.messages.first else { return nil }
+        let from = GmailAPI.parseAddress(first.from)
+        let domain = from.email.split(separator: "@").last.map { String($0).lowercased() } ?? ""
+        let site = domain.contains("instagram") ? "Instagram" : domain.contains("linkedin") ? "LinkedIn" : "Facebook"
+        guard let found = PeopleStore.socialSender(subject: first.subject, fromName: from.name == from.email ? "" : from.name)
+        else { return nil }
+        let link = threadLink(thread, me: me)
+        return EmailSuggestion(kind: .inquiry, person: found.name, email: "", client: found.name,
+                               title: "\(site) message from \(found.name)", wants: String(thread.snippet.prefix(300)),
+                               eventDate: nil, location: "", budget: "", source: site, thread: link)
     }
 
     func threadLink(_ thread: GmailAPI.Thread, me: String) -> EmailThread {
@@ -830,6 +852,13 @@ final class GmailSync: ObservableObject {
             suggestions.insert(EmailSuggestion(kind: .attach, person: thread.from, email: "", client: "", title: "", wants: "",
                                                eventDate: nil, location: "", budget: "", source: "Email", thread: thread), at: 0)
         }
+        save()
+    }
+
+    /// On the project's Emails tab: this conversation isn't about the project. Take it off and never file it there again.
+    func removeFromProject(_ threadID: String, projectID: UUID) {
+        _ = unfile(threadID, from: projectID)
+        notFor[threadID, default: []].append(projectID)
         save()
     }
 

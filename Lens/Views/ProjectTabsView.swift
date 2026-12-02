@@ -291,6 +291,7 @@ struct ProjectNotesTab: View {
 
 struct ProjectEmailsTab: View {
     let project: Project
+    @EnvironmentObject private var gmail: GmailSync
     @State private var search = ""
 
     private var threads: [EmailThread] {
@@ -314,11 +315,11 @@ struct ProjectEmailsTab: View {
             }
             if threads.isEmpty {
                 Text(search.isEmpty
-                     ? "No emails yet. Conversations with the people on this project show up here."
+                     ? "No emails yet. Only conversations with the people on this project's People list show up here."
                      : "No emails mention \"\(search)\".")
                     .font(Theme.font(size: 14)).foregroundStyle(Theme.muted)
             } else {
-                EmailThreadsList(threads: threads)
+                EmailThreadsList(threads: threads) { gmail.removeFromProject($0.id, projectID: project.id) }
             }
         }
         .panel(padding: 22)

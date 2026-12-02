@@ -357,11 +357,15 @@ enum ProjectRelevance {
     /// Emma's own address, so she never counts as "someone on the project".
     static var me = ""
 
-    /// The email addresses of the people on the project's People list (not Emma's).
+    /// Every address that is Emma's own (her main one and any others Lens has seen her send from).
+    static var mine: Set<String> = []
+
+    /// The email addresses of the people on the project's People list: not Emma's, and not a newsletter,
+    /// a no-reply or a service, which would pull in every email from that sender.
     static func personEmails(_ p: Project) -> Set<String> {
-        let mine = me.lowercased()
+        let own = mine.union([me.lowercased()])
         return Set((p.people ?? []).map { $0.email.lowercased().trimmingCharacters(in: .whitespaces) }
-            .filter { $0.contains("@") && $0 != mine })
+            .filter { $0.contains("@") && !own.contains($0) && !PeopleStore.isAutomated($0) })
     }
 
     /// The email addresses in a conversation.
@@ -373,20 +377,25 @@ enum ProjectRelevance {
     static func belongs(_ t: EmailThread, to p: Project) -> Bool {
         let people = personEmails(p)
         guard !people.isEmpty else { return false }
-        return addresses(t).contains { people.contains($0) }
+        let all = addresses(t)
+        // A mass email (a big group, a newsletter list) isn't about one project.
+        guard all.count <= 12 else { return false }
+        return all.contains { people.contains($0) }
     }
 
     /// Takes off a project every email that has none of its people in it. Projects with no one on
     /// People yet are left alone, so nothing disappears before Emma has added anyone.
     static func tidy(_ projects: ProjectStore, projectID: UUID) {
         guard let p = projects.project(id: projectID), !personEmails(p).isEmpty else { return }
-        for t in p.emails ?? [] where !addresses(t).isEmpty && !belongs(t, to: p) {
+        for t in p.emails ?? [] where !belongs(t, to: p) {
             projects.removeEmail(t.id, from: p.id)
         }
     }
 
     /// Once: the new rule for every project, and people Lens added by itself come off again.
     static func tidy(_ projects: ProjectStore) {
+        // Every launch: emails that don't involve anyone on the project come off.
+        for p in projects.projects { tidy(projects, projectID: p.id) }
         for p in projects.projects {
             let key = "projectTidy.v2.\(p.id.uuidString)"
             guard !UserDefaults.standard.bool(forKey: key) else { continue }
