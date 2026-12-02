@@ -1097,3 +1097,84 @@ struct GoalTile: View {
         }
     }
 }
+
+/// A little encouragement at the top of Home: what she did this week (money in, new inquiries, projects
+/// moved forward, work finished) and one line that's about more than money, different each day.
+struct CheerCard: View {
+    @EnvironmentObject private var money: MoneyStore
+    @EnvironmentObject private var projects: ProjectStore
+    @EnvironmentObject private var deals: DealStore
+
+    private static let lines = [
+        "Your worth isn't measured in invoices. Showing up and making beautiful work counts.",
+        "Every client who trusts you with their story is proof you're good at this.",
+        "Rest is part of the work. A rested eye sees the best frame.",
+        "You built this business yourself. That's a big deal.",
+        "Slow weeks don't undo the good work you've already done.",
+        "You make people feel seen on camera. Few people can do that.",
+        "Progress over perfect. Every edit you finish is a win.",
+        "Saying no to the wrong job is a success too.",
+        "The people you've filmed will keep those stories for years.",
+        "You're allowed to be proud of yourself today.",
+        "Learning something new this week counts as winning.",
+        "Your eye for light and story is a gift. Keep trusting it.",
+        "Kindness to clients, crew and yourself is part of how you succeed.",
+        "Small steady steps build a big career.",
+    ]
+
+    private var weekStart: Date { Date().addingTimeInterval(-7 * 86400) }
+
+    private var cameIn: Double {
+        money.txns.filter { $0.date >= weekStart && $0.amount > 0 && $0.category.group == .income }.reduce(0) { $0 + $1.amount }
+    }
+    private var newInquiries: Int { deals.deals.filter { $0.createdAt >= weekStart }.count }
+    private var movedForward: Int {
+        projects.projects.filter { p in p.events.contains { $0.date >= weekStart && $0.text.hasPrefix("Moved to") } }.count
+    }
+    private var finished: Int {
+        projects.projects.filter { [.delivered, .paid, .archived].contains($0.stage) && $0.didntHappen != true }.count
+    }
+
+    /// Up to three wins from this week, in plain words.
+    private var wins: [String] {
+        var out: [String] = []
+        if cameIn > 0 { out.append("You brought in \(Money.string(cameIn)) this week.") }
+        if newInquiries > 0 { out.append(newInquiries == 1 ? "A new client reached out this week." : "\(newInquiries) new clients reached out this week.") }
+        if movedForward > 0 { out.append(movedForward == 1 ? "You moved a project forward this week." : "You moved \(movedForward) projects forward this week.") }
+        if out.isEmpty && finished > 0 { out.append("You've finished \(finished) project\(finished == 1 ? "" : "s"). That's a body of work to be proud of.") }
+        return Array(out.prefix(3))
+    }
+
+    private var headline: String {
+        if cameIn > 0 && (newInquiries > 0 || movedForward > 0) { return "You're killing it this week." }
+        if !wins.isEmpty { return "Look at you go." }
+        return "You're doing better than you think."
+    }
+
+    private var todaysLine: String {
+        let day = Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 0
+        return Self.lines[day % Self.lines.count]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles").foregroundStyle(Palette.mint)
+                Text(headline).font(Theme.font(size: 20, weight: .semibold)).foregroundStyle(Theme.text)
+            }
+            ForEach(wins, id: \.self) { win in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill").font(Theme.font(size: 12)).foregroundStyle(Theme.teal)
+                    Text(win).font(Theme.font(size: 14)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Text(todaysLine)
+                .font(Theme.script(size: 22)).foregroundStyle(Palette.violet)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .panel(padding: 20)
+        .accentBar(Palette.mint)
+    }
+}

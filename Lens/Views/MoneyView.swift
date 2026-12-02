@@ -62,6 +62,7 @@ struct MoneyView: View {
         boxes += [
             PageBox("books", "The books", color: Palette.violet) { books },
             PageBox("numbers", "The numbers that matter", color: Palette.lime) { numbers },
+            PageBox("expenses", "Where your money went", color: Theme.coral) { expenses },
             PageBox("comingIn", "Coming in", color: Theme.amber, half: true) { comingIn },
             PageBox("accounts", "Accounts", color: Palette.mint, half: true) { accounts },
             PageBox("transactions", "All transactions", color: Palette.blue) { transactions },
@@ -307,16 +308,22 @@ struct MoneyView: View {
         let rev = inc.totalRevenue
         func pct(_ v: Double) -> String? { rev > 0 ? "\(Int((100 * v / rev).rounded()))%" : nil }
         return VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                ColorLabel("The books", Palette.lime)
-                Spacer()
-                spanTabs
-                Button(openGroups.isEmpty ? "Show every line" : "Main numbers only") {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        openGroupsRaw = openGroups.isEmpty ? Self.allGroups.joined(separator: ",") : ""
-                    }
+            // On a narrow window the date controls drop under the title instead of running off the edge.
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    ColorLabel("The books", Palette.lime)
+                    Spacer()
+                    spanTabs
+                    linesButton
                 }
-                .buttonStyle(SecondaryButtonStyle())
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        ColorLabel("The books", Palette.lime)
+                        Spacer()
+                        linesButton
+                    }
+                    spanTabs
+                }
             }
             ViewThatFits(in: .horizontal) {
                 // All three as tall as the tallest, so their bottom lines sit level.
@@ -338,6 +345,58 @@ struct MoneyView: View {
         }
         .panel()
         .accentBar(Palette.lime)
+    }
+
+    private var linesButton: some View {
+        Button(openGroups.isEmpty ? "Show every line" : "Main numbers only") {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                openGroupsRaw = openGroups.isEmpty ? Self.allGroups.joined(separator: ",") : ""
+            }
+        }
+        .buttonStyle(SecondaryButtonStyle())
+    }
+
+    /// Where the money went: every kind of cost in this stretch of time, biggest first, as bars.
+    private var expenses: some View {
+        let inc = money.income(range)
+        let lines = (inc.direct + inc.overhead).filter { $0.amount > 0.005 }.sorted { $0.amount > $1.amount }
+        let total = lines.reduce(0) { $0 + $1.amount }
+        let biggest = lines.first?.amount ?? 1
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                ColorLabel("Where your money went", Theme.coral)
+                Text(rangeTitle).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                Spacer()
+                Text(Money.string(total)).font(Theme.font(size: 15, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.text)
+            }
+            if lines.isEmpty {
+                Text("No costs in this stretch yet. Expenses come in with your bank and card downloads, and Lens sorts them into kinds like gear, crew, software and travel.")
+                    .font(Theme.font(size: 13)).foregroundStyle(Theme.text3).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(lines, id: \.label) { line in
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text(line.label).font(Theme.font(size: 13)).foregroundStyle(Theme.text2)
+                        Spacer()
+                        Text(Money.string(line.amount)).font(Theme.font(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.text2)
+                        if inc.totalRevenue > 0 {
+                            Text("\(Int((100 * line.amount / inc.totalRevenue).rounded()))% of income")
+                                .font(Theme.font(size: 11)).foregroundStyle(Theme.muted).frame(width: 96, alignment: .trailing)
+                        }
+                    }
+                    GeometryReader { g in
+                        Capsule().fill(Theme.coral.opacity(0.7)).frame(width: max(4, g.size.width * line.amount / biggest), height: 6)
+                    }
+                    .frame(height: 6)
+                }
+            }
+            if money.unsortedCount > 0 {
+                Text("\(money.unsortedCount) transaction\(money.unsortedCount == 1 ? " still needs" : "s still need") a kind. Sort them in All transactions so this is complete.")
+                    .font(Theme.font(size: 12)).foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .panel()
+        .accentBar(Theme.coral)
     }
 
     private func column<Content: View>(_ question: String, _ formal: String, color: Color, @ViewBuilder _ content: () -> Content) -> some View {
@@ -723,15 +782,20 @@ struct MoneyView: View {
                 Spacer()
                 Toggle("Only unsorted", isOn: $onlyUnsorted).toggleStyle(.checkbox).font(Theme.font(size: 12))
             }
-            HStack {
-                Text("Date").frame(width: 64, alignment: .leading)
-                Text("Description").frame(maxWidth: .infinity, alignment: .leading)
-                Text("Account").frame(width: 90, alignment: .leading)
-                Text("Category").frame(width: 190, alignment: .leading)
-                Text("Amount").frame(width: 96, alignment: .trailing)
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text("Date").frame(width: 64, alignment: .leading)
+                    Text("Description").frame(minWidth: 160, maxWidth: .infinity, alignment: .leading)
+                    Text("Account").frame(width: 90, alignment: .leading)
+                    Text("Category").frame(width: 170, alignment: .leading)
+                    Text("Amount").frame(width: 96, alignment: .trailing)
+                }
+                EmptyView()
             }
             .font(Theme.font(size: 10, weight: .bold)).tracking(0.6).foregroundStyle(Theme.muted)
             ForEach(list.prefix(300)) { t in
+              // Wide: one line per transaction. Narrow: the description on top, the rest underneath.
+              ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center) {
                     Text(t.date.formatted(.dateTime.month(.abbreviated).day())).font(Theme.font(size: 12)).monospacedDigit()
                         .foregroundStyle(Theme.muted).frame(width: 64, alignment: .leading)
@@ -753,10 +817,26 @@ struct MoneyView: View {
                             .foregroundStyle(t.category == .uncategorized ? Theme.amber : Theme.text2)
                     }
                     .menuStyle(.borderlessButton)
-                    .frame(width: 190, alignment: .leading)
+                    .frame(width: 170, alignment: .leading)
                     Text(cents(t.amount)).font(Theme.font(size: 13, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(t.amount > 0 ? Theme.teal : Theme.text2).frame(width: 96, alignment: .trailing)
                 }
+                .frame(minWidth: 640)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text(t.description).font(Theme.font(size: 13)).foregroundStyle(Theme.text).lineLimit(1)
+                        Spacer()
+                        Text(cents(t.amount)).font(Theme.font(size: 13, weight: .semibold)).monospacedDigit()
+                            .foregroundStyle(t.amount > 0 ? Theme.teal : Theme.text2)
+                    }
+                    HStack(spacing: 10) {
+                        Text(t.date.formatted(.dateTime.month(.abbreviated).day())).font(Theme.font(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
+                        Text(t.account.label).font(Theme.font(size: 12)).foregroundStyle(Theme.text3)
+                        categoryMenu(t)
+                        projectTag(t)
+                    }
+                }
+              }
                 .padding(.vertical, 5)
                 .overlay(alignment: .bottom) { Rectangle().fill(Theme.lineSoft).frame(height: 1) }
             }
@@ -771,6 +851,22 @@ struct MoneyView: View {
         }
         .panel()
         .accentBar(Palette.blue)
+    }
+
+    private func categoryMenu(_ t: Txn) -> some View {
+        Menu {
+            ForEach(MoneyCategory.pickable) { cat in
+                Button(cat.label) {
+                    let n = money.setCategory(t, cat)
+                    show(n > 0 ? "Sorted, plus \(n) like it. Lens will remember." : "Sorted. Lens will remember \(MoneyStore.ruleKey(t.description).map { "\"\($0)\"" } ?? "this").")
+                }
+            }
+        } label: {
+            Text(t.category.label).font(Theme.font(size: 12))
+                .foregroundStyle(t.category == .uncategorized ? Theme.amber : Theme.text2)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
     }
 
     /// The project a transaction belongs to, picked in one click from the open projects.

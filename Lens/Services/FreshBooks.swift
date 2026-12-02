@@ -154,9 +154,26 @@ final class FreshBooksSync: ObservableObject {
                     estimateCount += 1
                 }
             }
+            // Expenses logged in FreshBooks go into Money too (unless the bank download already has them).
+            // Best effort: an app without the expenses permission just skips this.
+            var expensesAdded = 0
+            if let expenses = try? await list("https://api.freshbooks.com/accounting/account/\(account)/expenses/expenses", key: "expenses") {
+                for e in expenses {
+                    guard (e["vis_state"] as? Int ?? 0) == 0, let id = e["expenseid"].map({ "\($0)" }) else { continue }
+                    let amount = Self.money(e["amount"])
+                    guard amount > 0 else { continue }
+                    let vendor = ((e["vendor"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
+                    let notes = ((e["notes"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
+                    let description = [vendor, notes].filter { !$0.isEmpty }.joined(separator: " · ")
+                    if money.addOutsideExpense(amount: amount, date: Self.day(e["date"]) ?? Date(),
+                                               description: description.isEmpty ? "FreshBooks expense" : description,
+                                               note: "freshbooks:expense:\(id)") { expensesAdded += 1 }
+                }
+            }
             report = open == 0 ? "\(invoices.count) invoices read, nothing owed"
                                : "\(open) unpaid invoice\(open == 1 ? "" : "s"), \(Money.string(owed)) owed"
                                  + (billed - owed > 0.5 ? " (\(Money.string(billed)) billed, \(Money.string(billed - owed)) already paid)" : "")
+            if expensesAdded > 0 { report = (report ?? "") + ", \(expensesAdded) new expense\(expensesAdded == 1 ? "" : "s")" }
             lastSync = Date()
             problem = nil
         } catch {

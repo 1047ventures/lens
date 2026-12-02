@@ -10,6 +10,7 @@ struct RecentlyAddedPanel: View {
     @EnvironmentObject private var navigator: Navigator
     @State private var showAll = false
     @State private var editing: Person?
+    @State private var junkNote: String?
 
     var body: some View {
         let recent = people.recentlyAdded
@@ -24,7 +25,7 @@ struct RecentlyAddedPanel: View {
                         .font(Theme.font(size: 12, weight: .semibold))
                         .foregroundStyle(Theme.teal)
                 }
-                Text("People Lens added by itself in the last two weeks. They stay unless you remove them.")
+                Text("People Lens added by itself in the last two weeks. Keep the real ones and mark the rest as junk. Lens learns from every one, so it stops adding people like that.")
                     .font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
                 ForEach(shown) { p in
                     HStack(alignment: .center, spacing: 12) {
@@ -40,10 +41,18 @@ struct RecentlyAddedPanel: View {
                         }
                         .buttonStyle(.plain)
                         Spacer()
-                        Button("Remove") { people.delete(p) }.buttonStyle(SecondaryButtonStyle())
+                        Button("Junk") {
+                            let n = people.markJunk(p)
+                            junkNote = n > 1 ? "Removed \(n) people from \(PeopleStore.companyDomain(p) ?? "there"). Lens won't add anyone from there again." : "Removed. Lens won't add them again."
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .help(PeopleStore.companyDomain(p).map { "Not a real contact. Removes everyone Lens added from @\($0) and never adds anyone from there again." } ?? "Not a real contact. Lens won't add them again.")
                         Button("Edit") { editing = p }.buttonStyle(SecondaryButtonStyle())
                         Button("Keep") { people.keep(p) }.buttonStyle(PrimaryButtonStyle())
                     }
+                }
+                if let junkNote {
+                    Text(junkNote).font(Theme.font(size: 12)).foregroundStyle(Theme.teal)
                 }
                 if recent.count > 5 {
                     Button(showAll ? "Show fewer" : "Show all \(recent.count)") { showAll.toggle() }
