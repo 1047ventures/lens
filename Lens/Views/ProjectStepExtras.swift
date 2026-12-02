@@ -14,6 +14,8 @@ struct DepositCard: View {
     @State private var amount = ""
     @State private var date = Date()
     @State private var how = "Zelle"
+    @State private var editingTxn: UUID?
+    @State private var editText = ""
 
     private var deal: Deal? { deals.deals.first { $0.projectID == project.id } }
     private var percent: Double { deal?.terms?.depositPercent ?? 50 }
@@ -66,7 +68,25 @@ struct DepositCard: View {
                     .font(Theme.font(size: 13)).foregroundStyle(Theme.text3).fixedSize(horizontal: false, vertical: true)
             } else {
                 ForEach(payments) { t in
-                    row(t.date, t.amount, t.description.isEmpty ? (t.note ?? "Payment") : t.description) { EmptyView() }
+                    if editingTxn == t.id {
+                        HStack(spacing: 8) {
+                            TextField("Amount", text: $editText).textFieldStyle(.roundedBorder).frame(width: 100)
+                                .onSubmit { saveEdit(t) }
+                            Button("Save") { saveEdit(t) }.buttonStyle(PrimaryButtonStyle())
+                            Button("Cancel") { editingTxn = nil }.buttonStyle(SecondaryButtonStyle())
+                            if t.addedByHand == true {
+                                Button("Remove") { money.deleteHandAdded(t); editingTxn = nil }.buttonStyle(SecondaryButtonStyle())
+                            }
+                        }
+                    } else {
+                        row(t.date, t.amount, t.description.isEmpty ? (t.note ?? "Payment") : t.description) {
+                            Button { editText = String(format: "%.2f", t.amount); editingTxn = t.id } label: {
+                                Image(systemName: "pencil").foregroundStyle(Theme.muted)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Change the amount")
+                        }
+                    }
                 }
             }
             ForEach(waiting) { p in
@@ -100,6 +120,11 @@ struct DepositCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .panel(padding: 22)
+    }
+
+    private func saveEdit(_ t: Txn) {
+        if let v = Double(editText.filter { $0.isNumber || $0 == "." }), v > 0 { money.setAmount(t.id, v) }
+        editingTxn = nil
     }
 
     private func add() {

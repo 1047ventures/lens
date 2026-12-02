@@ -217,6 +217,11 @@ struct ProjectDetailView: View {
                     .font(Theme.font(size: 30, weight: .bold))
                     .foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
+                Button { editing = true } label: {
+                    Image(systemName: "pencil").font(Theme.font(size: 15)).foregroundStyle(Theme.muted)
+                }
+                .buttonStyle(.plain)
+                .help("Change the name, client, place or price")
                 Spacer(minLength: 20)
                 if let price = headerPrice { HeadlineNumber(text: price, size: 26) }
             }
@@ -253,7 +258,7 @@ struct ProjectDetailView: View {
             HStack(alignment: .top, spacing: 4) {
                 ForEach(ProjectStage.allCases) { step in
                     StageStep(step: step, current: project.stage, selected: place == .stage(step),
-                              name: step == .archived && deals.didntBook(project) ? "Didn't book" : step.label) {
+                              name: step == .archived && (deals.didntBook(project) || project.didntHappen == true) ? "Didn't go through" : step.label) {
                         place = .stage(step)
                     }
                 }
@@ -512,7 +517,7 @@ enum ServerFolder {
 
 extension ProjectDetailView {
     /// The steps on the simple page. Put away folds into Wrapping up.
-    private var chips: [ProjectStage] { [.lead, .booked, .deposit, .shoot, .edit, .delivered, .paid] }
+    private var chips: [ProjectStage] { [.lead, .booked, .deposit, .shoot, .edit, .delivered, .revisions, .paid] }
 
     /// The chip that lights up as where the project is now.
     private var currentChip: ProjectStage { project.stage == .archived ? .paid : project.stage }
@@ -525,8 +530,9 @@ extension ProjectDetailView {
         case .shoot: return "You're shooting"
         case .edit: return "You're editing"
         case .delivered: return "You're getting paid"
+        case .revisions: return "You're making their changes"
         case .paid: return "You're wrapping up"
-        case .archived: return deals.didntBook(project) ? "This one didn't book" : "This one's put away"
+        case .archived: return deals.didntBook(project) || project.didntHappen == true ? "This one didn't go through" : "One of your past projects"
         }
     }
 
@@ -676,7 +682,12 @@ extension ProjectDetailView {
                 }
             }
         case .delivered:
-            Button("Mark as paid") { projects.setStage(.paid, for: project) }.buttonStyle(PrimaryButtonStyle())
+            HStack(spacing: 10) {
+                Button("Mark as paid") { projects.setStage(.paid, for: project) }.buttonStyle(PrimaryButtonStyle())
+                Button("They want changes") { projects.setStage(.revisions, for: project) }.buttonStyle(SecondaryButtonStyle())
+            }
+        case .revisions:
+            Button("Changes sent, mark as paid") { projects.setStage(.paid, for: project) }.buttonStyle(PrimaryButtonStyle())
         case .paid:
             if project.folderPath != nil, !project.isOnServer {
                 Button(moving ? "Moving…" : "Move footage to the server") { moveToServer() }

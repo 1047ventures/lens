@@ -247,6 +247,7 @@ extension ProjectStage {
         case .shoot: return Palette.violet
         case .edit: return Palette.orchid
         case .delivered: return Palette.gold
+        case .revisions: return Palette.orchid
         case .paid: return Palette.lime
         case .archived: return Theme.muted
         }

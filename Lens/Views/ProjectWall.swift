@@ -116,7 +116,7 @@ struct ProjectWall: View {
             case .didntBook:
                 shown(lost, empty: "Nothing here.")
             case .putAway:
-                shown(away, empty: "Nothing put away yet.")
+                shown(away, empty: "No past projects yet.")
             }
     }
 
@@ -155,7 +155,7 @@ struct ProjectWall: View {
                     if n > 0 { chip(step.label, count: n, .step(step)) }
                 }
                 if !lost.isEmpty { chip("Didn't book", count: lost.count, .didntBook) }
-                if !away.isEmpty { chip("Put away", count: away.count, .putAway) }
+                if !away.isEmpty { chip("Past projects", count: away.count, .putAway) }
             }
             .padding(.vertical, 2)
         }

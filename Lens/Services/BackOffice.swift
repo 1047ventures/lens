@@ -555,6 +555,31 @@ final class BackOffice: ObservableObject {
         }.joined(separator: " ")
     }
 
+    /// She corrected the amount. The line in Money follows when the payment is already on a project.
+    func setAmount(_ payment: ZellePayment, _ amount: Double) {
+        guard amount > 0, let i = zelle.firstIndex(where: { $0.id == payment.id }) else { return }
+        zelle[i].amount = amount
+        if let txn = zelle[i].txnID { money?.setAmount(txn, amount) }
+        save()
+    }
+
+    /// A payment for work that isn't in Lens yet: makes the project (already done, or still going), then
+    /// puts the payment on it. Returns the new project.
+    @discardableResult
+    func newProject(for payment: ZellePayment, name: String, what: String, price: Double?, stage: ProjectStage) -> Project? {
+        guard let projects else { return nil }
+        var p = Project(name: name, client: sender(of: payment)?.name ?? Self.pretty(payment.payer), stage: stage)
+        p.price = price ?? payment.amount
+        p.shootDate = payment.date
+        if !what.trimmingCharacters(in: .whitespaces).isEmpty {
+            p.keywords = [what.trimmingCharacters(in: .whitespaces)]
+            p.events.append(ProjectEvent(date: payment.date, text: what.trimmingCharacters(in: .whitespaces)))
+        }
+        projects.add(p)
+        match(payment, toProject: p.id)
+        return projects.project(id: p.id)
+    }
+
     func dismiss(_ payment: ZellePayment) {
         guard let i = zelle.firstIndex(where: { $0.id == payment.id }) else { return }
         zelle[i].status = .dismissed
