@@ -444,6 +444,7 @@ struct PricingChatSheet: View {
         let fromHer: Bool
         let text: String
         var options: [LensAI.PriceOption] = []
+        var sources: [LensAI.Source] = []
     }
 
     @State private var turns: [Turn] = []
@@ -455,6 +456,7 @@ struct PricingChatSheet: View {
     private var deal: Deal? { deals.deal(id: dealID) }
 
     private let starters = [
+        "Interview me about this job, then tell me what to charge.",
         "Give me 3 options for this job, low, medium and high. What would you charge?",
         "What's the going rate for this kind of work where this job is?",
         "Am I charging enough compared to my past jobs?",
@@ -477,7 +479,7 @@ struct PricingChatSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if turns.isEmpty {
-                            Text("Ask what this job is worth. Lens looks up going rates where it's happening, compares them with your own prices and past jobs, and can give you Low, Medium and High options to put on the proposal.")
+                            Text("This is Claude, researching on the web. Tell it about the job, or let it interview you. It looks up going rates where the job is (or in any cities you name), shows where the numbers came from, compares them with your own prices and past jobs, and gives you Low, Medium and High options to put on the proposal.")
                                 .font(Theme.font(size: 14)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                             ForEach(starters, id: \.self) { s in
                                 Button(s) { send(s) }.buttonStyle(SecondaryButtonStyle())
@@ -487,7 +489,7 @@ struct PricingChatSheet: View {
                         if thinking {
                             HStack(spacing: 8) {
                                 ProgressView().controlSize(.small)
-                                Text("Checking the market and your past jobs…").font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
+                                Text("Claude is researching going rates and your past jobs. This can take a minute…").font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
                             }
                         }
                         if let problem {
@@ -503,7 +505,7 @@ struct PricingChatSheet: View {
             }
             Divider().overlay(Theme.line)
             HStack(spacing: 10) {
-                TextField("Ask about this job's price…", text: $draft, axis: .vertical)
+                TextField("Describe the job, answer its questions, or ask about the price…", text: $draft, axis: .vertical)
                     .textFieldStyle(.roundedBorder).lineLimit(1...4)
                     .onSubmit { send(draft) }
                 Button("Send") { send(draft) }.buttonStyle(PrimaryButtonStyle())
@@ -524,6 +526,16 @@ struct PricingChatSheet: View {
                 .padding(12)
                 .background(turn.fromHer ? Palette.violet.opacity(0.18) : Theme.raised)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+            if !turn.sources.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("WHERE THE NUMBERS CAME FROM").font(Theme.font(size: 10, weight: .bold)).foregroundStyle(Theme.muted)
+                    ForEach(turn.sources, id: \.url) { s in
+                        if let url = URL(string: s.url) {
+                            Link(s.title, destination: url).font(Theme.font(size: 12)).lineLimit(1)
+                        }
+                    }
+                }
+            }
             if !turn.options.isEmpty {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(turn.options) { o in
@@ -560,7 +572,7 @@ struct PricingChatSheet: View {
         Task {
             do {
                 let answer = try await ai.pricingTalk(deal, history: quotes.history(deals: deals), turns: sofar)
-                turns.append(Turn(fromHer: false, text: answer.reply, options: answer.options))
+                turns.append(Turn(fromHer: false, text: answer.reply, options: answer.options, sources: answer.sources))
             } catch {
                 problem = error.localizedDescription
             }

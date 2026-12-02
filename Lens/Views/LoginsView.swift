@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Every account Lens needs, what it gets from each, and the exact steps to connect it.
 /// Lens never sees or stores passwords: each connection uses the service's own sign-in,
@@ -378,6 +379,7 @@ struct LoginsView: View {
                     Text("Last updated \(last.formatted(.dateTime.month().day()))").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
                 }
             }
+            StatementFilesImport(id: id)
             HStack(spacing: 8) {
                 Text("Keep copies of statements in:").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
                 Text((logins.state.statementsFolder ?? BankSite.defaultFolder.path).replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~"))
@@ -477,11 +479,12 @@ struct LoginsView: View {
             covers: "Income, expenses and balances for the Money tab",
             gets: ["Checking and credit card transactions, straight into Money",
                    "Deposit and payment alert emails, once Google is connected"],
-            never: "Lens never sees or saves your password. You log in on the bank's own page; Lens only reads the statements you download.",
-            steps: ["Type your bank's website below and tap **Log in and get transactions**.",
-                    "Log in like normal (including the text-message code).",
-                    "Find Statements or Download transactions, pick **CSV**, and download. Lens adds it to Money and skips anything already there.",
-                    "Do it again whenever you want fresh numbers. The bank may ask you to log in again each time."]),
+            never: "Lens never sees or saves your password. You log in on the bank's own page. Your transactions stay on this Mac.",
+            steps: ["Type your bank's website below and tap **Log in and get transactions**. Log in like normal.",
+                    "Skip the monthly statements. Look for **Download account activity** or **Download transactions** instead (often next to the search or print button on your account page).",
+                    "Pick **CSV** (or Excel/CSV) and the widest dates it offers, like **Last 12 months** or **Year to date**. One file brings in everything, and Lens skips anything already there.",
+                    "Already downloaded files? Click **Bring in downloaded files** and pick them all at once.",
+                    "Next time, download just the new dates the same way."]),
         .paypal: Info(
             name: "PayPal", icon: "p.circle.fill",
             covers: "Client payments and fees",
@@ -771,6 +774,66 @@ private struct ZoomSetupSteps: View {
             }
             .buttonStyle(.link).font(Theme.font(size: 12))
         }
+    }
+}
+
+/// Several downloaded CSV files at once (bank, card, PayPal or Venmo), into Money. Lens skips anything already there.
+private struct StatementFilesImport: View {
+    let id: LoginID
+    @EnvironmentObject private var money: MoneyStore
+    @EnvironmentObject private var logins: ConnectionStore
+    @State private var account: MoneyAccount = .checking
+    @State private var chargesPositive = false
+    @State private var result: String?
+
+    private var accounts: [MoneyAccount] { id == .paypal ? [.paypal] : id == .venmo ? [.venmo] : [.checking, .card] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                if accounts.count > 1 {
+                    Picker("", selection: $account) { ForEach(accounts) { Text($0.label).tag($0) } }
+                        .labelsHidden().frame(width: 150)
+                }
+                Button("Bring in downloaded files…") { pick() }.buttonStyle(SecondaryButtonStyle())
+                    .help("Pick one or more CSV files you downloaded from this account. Lens adds them all to Money.")
+            }
+            if account == .card {
+                Toggle("Charges show as positive numbers in these files", isOn: $chargesPositive).toggleStyle(.checkbox)
+                    .font(Theme.font(size: 12))
+            }
+            if let result {
+                Text(result).font(Theme.font(size: 12)).foregroundStyle(Theme.text3).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onAppear { if !accounts.contains(account) { account = accounts[0] } }
+    }
+
+    private func pick() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.commaSeparatedText, .plainText]
+        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        panel.message = "Pick the CSV files you downloaded. You can pick several at once."
+        panel.prompt = "Bring in"
+        guard panel.runModal() == .OK else { return }
+        var added = 0, skipped = 0
+        var failed: [String] = []
+        for url in panel.urls {
+            do {
+                let r = try money.importCSV(url, account: account, chargesArePositive: chargesPositive)
+                added += r.0; skipped += r.1
+            } catch {
+                failed.append(url.lastPathComponent)
+            }
+        }
+        if added > 0 { logins.setField("lastImport.\(id.rawValue)", ISO8601DateFormatter().string(from: Date())) }
+        var text = "Brought in \(added) transaction\(added == 1 ? "" : "s")"
+        if skipped > 0 { text += ", skipped \(skipped) already in Money" }
+        text += "."
+        if !failed.isEmpty { text += " Couldn't read \(failed.joined(separator: ", ")). Make sure it's the CSV download, not a PDF statement." }
+        result = text
     }
 }
 

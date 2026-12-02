@@ -1725,6 +1725,9 @@ extension LensAI {
 // MARK: - Talk pricing with Lens
 
 extension LensAI {
+    /// A web page Claude read while researching prices.
+    struct Source: Hashable { let title: String; let url: String }
+
     /// One price option from the pricing chat.
     struct PriceOption: Identifiable, Hashable {
         let id = UUID()
@@ -1738,7 +1741,7 @@ extension LensAI {
     /// (web search), weighs Emma's own rates and past quotes, and answers in plain words. When it suggests
     /// prices, it also returns three options (Low, Medium, High) she can put on the proposal.
     /// `turns` is the conversation so far, oldest first, ending with her newest message.
-    func pricingTalk(_ deal: Deal, history: [Quote], turns: [(fromHer: Bool, text: String)]) async throws -> (reply: String, options: [PriceOption]) {
+    func pricingTalk(_ deal: Deal, history: [Quote], turns: [(fromHer: Bool, text: String)]) async throws -> (reply: String, options: [PriceOption], sources: [Source]) {
         guard let key = Keychain.get("anthropic.apiKey"), !key.isEmpty else { throw AIError("Connect Claude in Log-ins first.") }
         guard let deals else { throw AIError("Lens isn't ready yet. Try again in a moment.") }
         let past: [[String: Any]] = history.filter { ($0.amount ?? 0) > 0 && $0.dealID != deal.id }.prefix(40).map { q -> [String: Any] in
@@ -1763,6 +1766,7 @@ extension LensAI {
         request.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
 
         var text = ""
+        var sources: [Source] = []
         // Web search can pause a long turn; send it back to carry on, a few times at most.
         for _ in 0..<4 {
             let body: [String: Any] = [
@@ -1770,8 +1774,8 @@ extension LensAI {
                 "max_tokens": 16000,
                 "system": [["type": "text", "text": Self.pricingPrompt, "cache_control": ["type": "ephemeral"]]],
                 "messages": messages,
-                "tools": [["type": "web_search_20260209", "name": "web_search", "max_uses": 5]],
-                "output_config": ["effort": "medium"],
+                "tools": [["type": "web_search_20260209", "name": "web_search", "max_uses": 10]],
+                "output_config": ["effort": "high"],
                 "fallbacks": "default",
             ]
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -1782,6 +1786,13 @@ extension LensAI {
             if let usage = json["usage"] as? [String: Any] { record(usage) }
             let content = json["content"] as? [[String: Any]] ?? []
             text += content.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
+            // The pages Claude read, so she can see where the market numbers came from.
+            for block in content where block["type"] as? String == "web_search_tool_result" {
+                for r in block["content"] as? [[String: Any]] ?? [] {
+                    guard let url = r["url"] as? String, !sources.contains(where: { $0.url == url }) else { continue }
+                    sources.append(Source(title: (r["title"] as? String) ?? url, url: url))
+                }
+            }
             if (json["stop_reason"] as? String) == "refusal" && text.isEmpty {
                 throw AIError("Claude couldn't help with that one. Try asking another way.")
             }
@@ -1803,7 +1814,9 @@ extension LensAI {
             }
             reply = (String(text[..<start.lowerBound]) + String(text[end.upperBound...])).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        return (reply.isEmpty ? "Here are three options." : reply, options)
+        // Only the pages it actually cited, when it cited any; otherwise the first few it searched.
+        let cited = sources.filter { text.contains($0.url) }
+        return (reply.isEmpty ? "Here are three options." : reply, options, Array((cited.isEmpty ? sources : cited).prefix(8)))
     }
 
     private static let pricingPrompt = """
@@ -1811,15 +1824,22 @@ extension LensAI {
     brand films, documentaries, events, weddings and other production work. You get what her business app knows \
     about the job, her rate card and her past quotes, then her questions.
 
-    Use the web_search tool to check going rates for this kind of work in the job's city or region (day rates, \
-    typical package prices, what similar studios charge) whenever the market matters to the answer, and say \
-    briefly where the numbers came from. Weigh three things: the market there, what Emma usually charges \
+    Work like a pricing consultant. If you don't yet know enough to price the job well (what's being made, \
+    how many shoot days or hours, how much editing and how many final pieces, where the work will be used and \
+    for how long, the client's size and budget, travel, deadline), interview her first: ask up to three short \
+    questions at a time, then price it once you have what you need. If she asks for numbers straight away, \
+    give a first estimate and say what would change it.
+
+    Research the market properly. Use the web_search tool to check going rates for this kind of work in the \
+    job's city or region (day rates, typical package prices, what similar studios and freelancers charge, \
+    usage and licensing fees), and compare cities when she asks (for example Denver, Boulder, Los Angeles). \
+    Look at several sources, prefer recent ones, and name them briefly in your reply with their web addresses. Weigh three things: the market there, what Emma usually charges \
     (her rates and past quotes), and this job's real size (shoot days, crew, editing, usage rights, travel, \
     deadline, how big the client is). Be direct about what you would charge and why. Never invent facts \
     about the client.
 
     Write in short, plain English for a non-technical person. No jargon, no em dashes, no tables. Keep \
-    replies under about 200 words unless she asks for more.
+    replies under about 250 words unless she asks for more.
 
     Whenever you suggest prices, end your reply with a fenced json block exactly like this, with three \
     options from lowest to highest:
