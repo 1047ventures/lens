@@ -46,25 +46,38 @@ final class Updater: ObservableObject {
         var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(Self.releasesRepo)/releases/latest")!)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("Lens-Updater", forHTTPHeaderField: "User-Agent")
+        // Always ask GitHub fresh, never an answer the Mac kept from earlier.
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
-            guard (response as? HTTPURLResponse)?.statusCode == 200,
-                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let tag = json["tag_name"] as? String,
-                  let assets = json["assets"] as? [[String: Any]],
-                  let zip = assets.first(where: { ($0["name"] as? String) == "Lens.zip" }),
-                  let link = zip["browser_download_url"] as? String, let url = URL(string: link)
-            else {
-                if !silent { phase = .upToDate }
+            var found: Release?
+            if (response as? HTTPURLResponse)?.statusCode == 200,
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let tag = json["tag_name"] as? String,
+               let assets = json["assets"] as? [[String: Any]],
+               let zip = assets.first(where: { ($0["name"] as? String) == "Lens.zip" }),
+               let link = zip["browser_download_url"] as? String, let url = URL(string: link) {
+                found = Release(version: tag.hasPrefix("v") ? String(tag.dropFirst()) : tag,
+                                notes: (json["body"] as? String) ?? "", zipURL: url)
+            } else {
+                // GitHub's API limits how often one internet connection may ask. The releases page
+                // itself has no such limit: it forwards to the newest version's page.
+                found = try await Self.latestFromPage()
+            }
+            guard let release = found else {
+                if !silent { phase = .failed("Couldn't find the newest version on GitHub. Try again in a few minutes.") }
                 return
             }
-            let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
-            if Self.isNewer(version, than: currentVersion) {
-                available = Release(version: version, notes: (json["body"] as? String) ?? "", zipURL: url)
+            if Self.isNewer(release.version, than: currentVersion) {
+                available = release
                 phase = .idle
             } else {
                 available = nil
-                if !silent { phase = .upToDate }
+                if !silent {
+                    phase = .upToDate
+                    // The "newest" note fades after a few seconds.
+                    Task { try? await Task.sleep(for: .seconds(6)); if self.phase == .upToDate { self.phase = .idle } }
+                }
             }
         } catch {
             if !silent { phase = .failed("Couldn't reach GitHub: \(error.localizedDescription)") }
@@ -162,6 +175,18 @@ final class Updater: ObservableObject {
         try p.run()
         p.waitUntilExit()
         guard p.terminationStatus == 0 else { throw UpdateError("\(URL(fileURLWithPath: tool).lastPathComponent) failed") }
+    }
+
+    /// The newest version from the public releases page (…/releases/latest forwards to …/tag/vX.Y.Z).
+    private static func latestFromPage() async throws -> Release? {
+        var request = URLRequest(url: URL(string: "https://github.com/\(releasesRepo)/releases/latest")!)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("Lens-Updater", forHTTPHeaderField: "User-Agent")
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard let final = response.url?.absoluteString, let range = final.range(of: "/releases/tag/") else { return nil }
+        let tag = String(final[range.upperBound...]).components(separatedBy: CharacterSet(charactersIn: "/?#")).first ?? ""
+        guard !tag.isEmpty, let zip = URL(string: "https://github.com/\(releasesRepo)/releases/download/\(tag)/Lens.zip") else { return nil }
+        return Release(version: tag.hasPrefix("v") ? String(tag.dropFirst()) : tag, notes: "", zipURL: zip)
     }
 
     static func isNewer(_ a: String, than b: String) -> Bool {

@@ -229,6 +229,18 @@ struct UpdatePill: View {
             .buttonStyle(.plain)
             .disabled(busy)
             .help("Lens \(release.version) is ready. Click to install it and restart. \(release.notes)")
+        } else {
+            // What happened when she clicked Check for updates.
+            switch updater.phase {
+            case .checking:
+                Text("Checking for updates…").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+            case .upToDate:
+                Text("Lens \(updater.currentVersion) is the newest").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+            case .failed(let why):
+                Text(why).font(Theme.font(size: 12)).foregroundStyle(Theme.amber).lineLimit(1).help(why)
+            default:
+                EmptyView()
+            }
         }
     }
 
