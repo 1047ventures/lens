@@ -170,6 +170,22 @@ final class MoneyStore: ObservableObject {
         }
     }
 
+    /// An expense from somewhere other than a bank download (FreshBooks). Skipped when the bank line for it is
+    /// already in the books (same amount, within a few days), so nothing is counted twice. True when added.
+    @discardableResult
+    func addOutsideExpense(amount: Double, date: Date, description: String, note: String) -> Bool {
+        let value = -abs(amount)
+        guard value < 0 else { return false }
+        if data.txns.contains(where: { $0.note == note }) { return false }
+        if data.txns.contains(where: { abs($0.amount - value) < 0.005 && abs($0.date.timeIntervalSince(date)) < 4 * 86400 }) { return false }
+        var t = Txn(date: date, amount: value, description: description, account: .checking,
+                    category: categorize(description, amount: value), note: note)
+        t.addedByHand = true
+        data.txns.append(t)
+        save()
+        return true
+    }
+
     /// She changed what a payment or charge was for: keeps its sign (money in stays money in).
     func setAmount(_ id: UUID, _ amount: Double) {
         guard let i = data.txns.firstIndex(where: { $0.id == id }), amount > 0 else { return }

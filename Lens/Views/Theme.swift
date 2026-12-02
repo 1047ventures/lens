@@ -13,11 +13,13 @@ extension Color {
 
 /// How Lens looks. Daylight and Evening use the owner's own brand colours; Studio is the original dark look.
 enum Look: String, CaseIterable, Identifiable {
-    case daylight, evening, studio
+    case daylight, lagoon, midnight, evening, studio
     var id: String { rawValue }
     var name: String {
         switch self {
         case .daylight: return "Daylight"
+        case .lagoon: return "Lagoon"
+        case .midnight: return "Midnight"
         case .evening: return "Evening"
         case .studio: return "Studio"
         }
@@ -25,11 +27,13 @@ enum Look: String, CaseIterable, Identifiable {
     var blurb: String {
         switch self {
         case .daylight: return "Cream and deep teal, soft and bright."
+        case .lagoon: return "Bright white with ocean blue and turquoise."
+        case .midnight: return "Near black with glowing blue and turquoise, like the Lens icon."
         case .evening: return "Deep teal and seafoam, easy on the eyes at night."
         case .studio: return "Dark and detailed, the way Lens first looked."
         }
     }
-    var isDark: Bool { self != .daylight }
+    var isDark: Bool { self != .daylight && self != .lagoon }
 }
 
 /// How much each screen shows. Simple keeps only what's needed today; Everything shows every number and option.
@@ -59,6 +63,21 @@ final class Appearance: ObservableObject {
         didSet { UserDefaults.standard.set(detail.rawValue, forKey: Self.detailKey) }
     }
     var simple: Bool { detail == .simple }
+
+    /// The light and dark looks she likes best, for the one-click switch between them.
+    var lightLook: Look { UserDefaults.standard.string(forKey: "lens.lightLook").flatMap(Look.init) ?? .lagoon }
+    var darkLook: Look { UserDefaults.standard.string(forKey: "lens.darkLook").flatMap(Look.init) ?? .midnight }
+
+    /// Light to dark or back, remembering which light and which dark look she chose last.
+    func toggleDark() {
+        if look.isDark {
+            UserDefaults.standard.set(look.rawValue, forKey: "lens.darkLook")
+            look = lightLook
+        } else {
+            UserDefaults.standard.set(look.rawValue, forKey: "lens.lightLook")
+            look = darkLook
+        }
+    }
 
     private static let lookKey = "lens.look"
     private static let detailKey = "lens.detail"
@@ -157,6 +176,38 @@ enum Theme {
                 gold: Color(hex: 0x86650A), mint: Color(hex: 0x1E6B57), sand: Color(hex: 0x7A5F3E), rose: Color(hex: 0x9E3A5A),
                 slate: Color(hex: 0x4D6172),
                 buttonBorder: Color(hex: 0xB9C9C4))
+        case .midnight:
+            return ThemeColors(
+                ground: Color(hex: 0x070B12), sidebar: Color(hex: 0x050810), panel: Color(hex: 0x0D1420),
+                raised: Color(hex: 0x131C2B), line: Color(hex: 0x1C2838), lineSoft: Color(hex: 0x162130),
+                track: Color(hex: 0x24344A),
+                text: Color(hex: 0xE8F1F7), text2: Color(hex: 0xD6E4EE), text3: Color(hex: 0xAFC3D1), muted: Color(hex: 0x8FA6B6),
+                teal: Color(hex: 0x2FE0C8), tealDim: Color(hex: 0x1FA99A), onTeal: Color(hex: 0x04201C),
+                amber: Color(hex: 0xF5B25B), coral: Color(hex: 0xFF7E6B),
+                chartActive: Color(hex: 0x2FE0C8), chartReady: Color(hex: 0x4C9BFF), chartDuplicates: Color(hex: 0xE064A0),
+                chartCache: Color(hex: 0xE0A12E), chartOther: Color(hex: 0x3B4B5E),
+                sideText: Color(hex: 0xE8F1F7), sideMuted: Color(hex: 0x9FB3C3), sideTrack: Color(hex: 0x1C2838),
+                sideAccent: Color(hex: 0x2FE0C8),
+                blue: Color(hex: 0x4C9BFF), violet: Color(hex: 0x8F8CFF), orchid: Color(hex: 0xD98BE8), lime: Color(hex: 0x9FE08A),
+                gold: Color(hex: 0xF2CF5B), mint: Color(hex: 0x5FE0B8), sand: Color(hex: 0xCDB592), rose: Color(hex: 0xF28CA8),
+                slate: Color(hex: 0x93A8BF),
+                buttonBorder: Color(hex: 0x26364A))
+        case .lagoon:
+            return ThemeColors(
+                ground: Color(hex: 0xF3F8FB), sidebar: Color(hex: 0x0A1F33), panel: Color(hex: 0xFFFFFF),
+                raised: Color(hex: 0xE7F0F5), line: Color(hex: 0xD3E0E8), lineSoft: Color(hex: 0xDDE8EE),
+                track: Color(hex: 0xD3E0E8),
+                text: Color(hex: 0x0B2236), text2: Color(hex: 0x173048), text3: Color(hex: 0x274059), muted: Color(hex: 0x4D6478),
+                teal: Color(hex: 0x0B6E7A), tealDim: Color(hex: 0x2C9AA6), onTeal: Color(hex: 0xF3F8FB),
+                amber: Color(hex: 0x9A5A0E), coral: Color(hex: 0xA8391F),
+                chartActive: Color(hex: 0x14958A), chartReady: Color(hex: 0x2F6FC0), chartDuplicates: Color(hex: 0xB0467A),
+                chartCache: Color(hex: 0xB07A12), chartOther: Color(hex: 0xA3B1BC),
+                sideText: Color(hex: 0xEAF3F8), sideMuted: Color(hex: 0xA9C2D3), sideTrack: Color(hex: 0x1C3A56),
+                sideAccent: Color(hex: 0x3FD6C6),
+                blue: Color(hex: 0x1F5FA8), violet: Color(hex: 0x51479A), orchid: Color(hex: 0x8A3C7C), lime: Color(hex: 0x3B6644),
+                gold: Color(hex: 0x86650A), mint: Color(hex: 0x16706A), sand: Color(hex: 0x7A5F3E), rose: Color(hex: 0x9E3A5A),
+                slate: Color(hex: 0x4A6278),
+                buttonBorder: Color(hex: 0xB3CBD8))
         case .evening:
             return ThemeColors(
                 ground: Color(hex: 0x003631), sidebar: Color(hex: 0x002A26), panel: Color(hex: 0x08433D),
