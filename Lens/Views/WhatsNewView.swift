@@ -13,6 +13,20 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.15", [
+            Item(icon: "moon.stars", title: "Midnight and Lagoon",
+                 detail: "Two new looks with more blue and turquoise: Midnight is near black and glowing, Lagoon is bright and fresh. Click your picture, then Dark mode or Light mode to switch in one click, or Style to pick any look."),
+            Item(icon: "sparkles", title: "A little cheer on Home",
+                 detail: "Home now opens with your wins this week and a kind word that's about more than money."),
+            Item(icon: "rectangle.3.group", title: "Money fits the window",
+                 detail: "Nothing on Money gets cut off now. Rows stack neatly when the window is narrow."),
+            Item(icon: "chart.bar.xaxis", title: "Where your money went",
+                 detail: "A new box on Money shows every kind of cost, biggest first, next to what came in. Expenses you log in FreshBooks come in too, without double counting your bank."),
+            Item(icon: "externaldrive.badge.checkmark", title: "Tidy up your drives",
+                 detail: "Library has a Tidy up box at the top: scan your drives, then review duplicates, old caches, loose files and finished projects to move to the server."),
+            Item(icon: "person.crop.circle.badge.xmark", title: "Teach People what's junk",
+                 detail: "Mark anyone in Added recently as Junk. When it's a company or service address, Lens removes everyone from there and never adds them again."),
+        ]),
         ("2.0.14", [
             Item(icon: "mic.fill", title: "Talk, attach and send links in pricing",
                  detail: "Talk pricing with Lens now has a microphone button so you can just speak, a paperclip for photos, screenshots and PDFs, and it opens any website you paste in. Answers appear as Claude writes them."),

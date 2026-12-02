@@ -545,6 +545,10 @@ struct PersonDetailView: View {
                             navigator.askOpen = true
                         }
                         Divider()
+                        Button(PeopleStore.companyDomain(person).map { "Junk: block everyone from @\($0)" } ?? "Junk: not a real contact") {
+                            people.markJunk(person)
+                            navigator.personID = nil
+                        }
                         Button("Remove from People", role: .destructive) { confirmDelete = true }
                     }
                     .menuStyle(.borderlessButton)

@@ -254,6 +254,7 @@ struct ProfileMenu: View {
     @EnvironmentObject private var navigator: Navigator
     @EnvironmentObject private var logins: ConnectionStore
     @ObservedObject private var updater = Updater.shared
+    @ObservedObject private var appearance = Appearance.shared
     @State private var open = false
 
     private var initial: String {
@@ -290,6 +291,9 @@ struct ProfileMenu: View {
                 row("Log-ins", "key", note: loginsToDo > 0 ? "\(loginsToDo) to set up" : nil) { navigator.open(.logins) }
                 row("Settings", "gearshape") { navigator.open(.settings) }
                 row("Style", "paintpalette") { navigator.choosingStyle = true }
+                row(appearance.look.isDark ? "Light mode" : "Dark mode", appearance.look.isDark ? "sun.max" : "moon.stars") {
+                    appearance.toggleDark()
+                }
                 Divider().padding(.vertical, 4)
                 row("Take the tour", "figure.walk") { navigator.startTour() }
                 row("Check for updates", "arrow.triangle.2.circlepath", note: "Lens \(updater.currentVersion)") {

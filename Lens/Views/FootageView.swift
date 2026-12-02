@@ -28,6 +28,8 @@ struct FootageView: View {
                 VStack(alignment: .leading, spacing: 28) {
                     header
                     ArrangeablePage("library", spacing: 28, boxes: [
+                        PageBox("tidy", "Tidy up and save space", color: Palette.mint,
+                                about: "Duplicates, old caches, loose files to sort and finished projects to move off your drives.") { tidyUp },
                         PageBox("search", "Find footage", color: Theme.teal) { LibraryDrivesView(part: .search, query: $query) },
                         PageBox("shoots", "Shoots", color: Palette.blue) { LibraryShootsView(query: query) { navigator.libraryPath.append($0) } },
                         PageBox("drives", "Drives", color: Palette.violet) { drivesSection },
@@ -112,6 +114,75 @@ struct FootageView: View {
 
     /// The drives themselves. Simple shows them and what's happening; Everything adds the space
     /// on each drive and the ways to get it back.
+    /// One place for the clean-up: scan the drives, then review duplicates, caches, loose files and
+    /// projects ready for the server. Nothing is deleted or moved until she reviews it.
+    private var tidyUp: some View {
+        let dupBytes = viewModel.overview.duplicateWastedBytes
+        let cacheBytes = viewModel.overview.cacheBytes
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                SectionLabel("Tidy up and save space")
+                Spacer()
+                if viewModel.hasScanned && !viewModel.isScanning {
+                    Button("Scan again") { viewModel.scan(runAutoApply: false) }
+                        .buttonStyle(.link).font(Theme.font(size: 13))
+                        .disabled(viewModel.roots.isEmpty)
+                }
+            }
+            if viewModel.isScanning {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(viewModel.scanStatusText.isEmpty ? "Looking through your drives…" : viewModel.scanStatusText)
+                        .font(Theme.font(size: 13)).foregroundStyle(Theme.text3).lineLimit(1)
+                }
+            } else if !viewModel.hasScanned {
+                Text("Lens looks through your drives for duplicate photos and videos, old editing caches you can clear, loose files to sort into the right folders, and finished projects ready to move to the server. Nothing is deleted or moved until you say so.")
+                    .font(Theme.font(size: 14)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Button("Scan my drives") { viewModel.scan(runAutoApply: false) }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .disabled(viewModel.roots.isEmpty)
+                    if viewModel.roots.isEmpty {
+                        Text("Plug in a drive and add it under Drives first.").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                    }
+                }
+            } else {
+                Text(dupBytes + cacheBytes > 0
+                     ? "You could free up \(ByteFormat.string(dupBytes + cacheBytes)) right away. Review each one before anything is removed."
+                     : "Your drives look tidy. Nothing to clear right now.")
+                    .font(Theme.font(size: 14)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                tidyRow("doc.on.doc", "Duplicate photos and videos",
+                        dupBytes > 0 ? "\(viewModel.duplicateGroups.count) sets, \(ByteFormat.string(dupBytes)) of extra copies" : "None found",
+                        enabled: !viewModel.duplicateGroups.isEmpty) { navigator.libraryPath.append(.duplicates) }
+                tidyRow("trash", "Old editing caches",
+                        cacheBytes > 0 ? "\(ByteFormat.string(cacheBytes)) Premiere and render files that rebuild themselves" : "None found",
+                        enabled: !viewModel.cacheItems.isEmpty) { navigator.libraryPath.append(.cache) }
+                tidyRow("folder.badge.gearshape", "Loose files to sort",
+                        viewModel.organizeProposals.isEmpty ? "Everything's in a folder" : "\(viewModel.organizeProposals.count) files Lens can put in the right folders",
+                        enabled: !viewModel.organizeProposals.isEmpty) { navigator.libraryPath.append(.organize) }
+                tidyRow("externaldrive.badge.checkmark", "Finished projects for the server",
+                        viewModel.archiveCandidates.isEmpty ? "None waiting" : "\(viewModel.archiveCandidates.count) ready to move off this drive",
+                        enabled: !viewModel.archiveCandidates.isEmpty) { navigator.libraryPath.append(.retirees) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .panel(padding: 22)
+        .accentBar(Palette.mint)
+    }
+
+    private func tidyRow(_ icon: String, _ title: String, _ detail: String, enabled: Bool, go: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).foregroundStyle(enabled ? Palette.mint : Theme.muted).frame(width: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(Theme.font(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(detail).font(Theme.font(size: 12)).foregroundStyle(Theme.text3)
+            }
+            Spacer()
+            Button("Review") { go() }.buttonStyle(SecondaryButtonStyle()).disabled(!enabled)
+        }
+        .padding(.vertical, 4)
+    }
+
     private var drivesSection: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline) {

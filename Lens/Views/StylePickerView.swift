@@ -40,7 +40,7 @@ struct StylePickerView: View {
         let on = appearance.look == look
         return VStack(alignment: .leading, spacing: 6) {
             VStack(alignment: .leading, spacing: 8) {
-                Capsule().fill(look == .daylight ? c.sidebar : c.teal).frame(width: 70, height: 8)
+                Capsule().fill(!look.isDark ? c.sidebar : c.teal).frame(width: 70, height: 8)
                 RoundedRectangle(cornerRadius: 6).fill(c.panel)
             }
             .padding(10)

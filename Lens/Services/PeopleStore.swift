@@ -87,6 +87,47 @@ final class PeopleStore: ObservableObject {
         return removed
     }
 
+    /// Free email services: blocking one would block real people, so only the address is blocked there.
+    static let sharedDomains: Set<String> = ["gmail.com", "googlemail.com", "yahoo.com", "hotmail.com", "outlook.com",
+        "live.com", "msn.com", "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "comcast.net"]
+
+    /// An address she removed, or one from a whole sender she marked as junk.
+    func isBlocked(_ email: String) -> Bool {
+        let e = email.lowercased()
+        if hidden.contains(e) { return true }
+        guard let domain = e.split(separator: "@").last.map(String.init) else { return false }
+        return hidden.contains("domain:" + domain)
+    }
+
+    /// The company part of someone's address, when it isn't a free email service.
+    static func companyDomain(_ person: Person) -> String? {
+        for email in person.emails {
+            guard let d = email.lowercased().split(separator: "@").last.map(String.init), d.contains("."),
+                  !sharedDomains.contains(d) else { continue }
+            return d
+        }
+        return nil
+    }
+
+    /// Not a real contact: removes them, and when they came from a company or service address, everyone
+    /// Lens added by itself from that same place, and never adds anyone from there again. Returns how many went.
+    @discardableResult
+    func markJunk(_ person: Person) -> Int {
+        delete(person)
+        var removed = 1
+        if let domain = Self.companyDomain(person) {
+            hidden.insert("domain:" + domain)
+            let before = people.count
+            people.removeAll { p in
+                p.automatic && p.dealIDs.isEmpty && p.projectIDs.isEmpty && p.reviewed != true
+                    && p.emails.contains { $0.lowercased().hasSuffix("@" + domain) }
+            }
+            removed += before - people.count
+            save()
+        }
+        return removed
+    }
+
     func delete(_ person: Person) {
         people.removeAll { $0.id == person.id }
         hidden.formUnion(person.emails)
@@ -190,7 +231,7 @@ final class PeopleStore: ObservableObject {
     }
 
     private func isHidden(_ p: Person) -> Bool {
-        if !p.emails.isEmpty { return p.emails.contains(where: hidden.contains) }
+        if !p.emails.isEmpty { return p.emails.contains(where: isBlocked) }
         let key = Person.nameKey(p.name)
         return !key.isEmpty && hidden.contains("name:" + key)
     }
@@ -296,7 +337,7 @@ final class PeopleStore: ObservableObject {
                 }
                 people[i].threads = Array(list.sorted { $0.lastDate > $1.lastDate }.prefix(40))
                 changed = true
-            } else if !autoReply, senders.contains(email), !hidden.contains(email),
+            } else if !autoReply, senders.contains(email), !isBlocked(email),
                       // A real conversation: Emma wrote and they wrote back. Or a website or booking form.
                       (emmaWrote && wrote.contains(email.lowercased())) || formSource != nil {
                 let clean = name == email ? "" : name
@@ -388,7 +429,7 @@ final class PeopleStore: ObservableObject {
         for n in notes {
             var found: [(name: String, email: String)] = (n.people ?? []).map { ($0.name, $0.email.lowercased()) }
             found += (n.attendees ?? []).map { ("", $0.lowercased()) }
-            for (name, email) in found where email.contains("@") && !isMine(email) && !Self.isAutomated(email) && !hidden.contains(email) {
+            for (name, email) in found where email.contains("@") && !isMine(email) && !Self.isAutomated(email) && !isBlocked(email) {
                 if people.contains(where: { $0.emails.contains(email) }) { continue }
                 let clean = name.trimmingCharacters(in: .whitespaces)
                 var p = Person(name: clean.isEmpty ? email : clean, emails: [email], automatic: true)
@@ -453,7 +494,7 @@ final class PeopleStore: ObservableObject {
         }
 
         func hide(email: String, name: String) -> Bool {
-            if !email.isEmpty { return hidden.contains(email) }
+            if !email.isEmpty { return isBlocked(email) }
             return hidden.contains("name:" + Person.nameKey(name))
         }
 

@@ -45,6 +45,8 @@ struct TodayView: View {
     /// Today's boxes in their usual order; she can rearrange, resize or hide them.
     private func everythingBoxes(_ numbers: TodayNumbers, _ all: [Item]) -> [PageBox] {
         var boxes: [PageBox] = []
+        boxes.append(PageBox("cheer", "You're doing great", color: Palette.mint,
+                             about: "Your wins this week and a little encouragement.") { CheerCard() })
         if logins.googleCalendarReady {
             boxes.append(PageBox("calendar", "Today's calendar", color: Palette.blue) {
                 DashCard(title: "Today", color: Palette.blue) {
@@ -339,7 +341,7 @@ struct TodayView: View {
                 .font(.system(size: compact ? 14 : 16, weight: .medium))
                 .foregroundStyle(tint)
                 .frame(width: compact ? 34 : 40, height: compact ? 34 : 40)
-                .background(tint.opacity(Theme.look == .daylight ? 0.14 : 0.22))
+                .background(tint.opacity(!Theme.look.isDark ? 0.14 : 0.22))
                 .clipShape(Circle())
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.title).font(Theme.font(size: compact ? 14.5 : 16, weight: .bold)).foregroundStyle(Theme.text)
@@ -460,6 +462,8 @@ struct TodayView: View {
 
     private func simpleBoxes(_ all: [Item]) -> [PageBox] {
         var boxes: [PageBox] = []
+        boxes.append(PageBox("cheer", "You're doing great", color: Palette.mint,
+                             about: "Your wins this week and a little encouragement.") { CheerCard() })
         if logins.googleCalendarReady { boxes.append(PageBox("yourDay", "Your day", color: Palette.blue, half: true) { yourDay }) }
         boxes.append(PageBox("things", "A few things for you", color: Theme.coral, half: logins.googleCalendarReady) { thingsForYou(all) })
         boxes.append(PageBox("week", "Your week", color: Theme.teal) { restOfWeek })
@@ -574,9 +578,9 @@ struct TodayView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 74, alignment: .topLeading)
                     .padding(14)
-                    .background(shoot ? Palette.mint.opacity(Theme.look == .daylight ? 0.12 : 0.18) : Theme.panel)
+                    .background(shoot ? Palette.mint.opacity(!Theme.look.isDark ? 0.12 : 0.18) : Theme.panel)
                     .clipShape(RoundedRectangle(cornerRadius: 16))
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.look == .daylight || shoot ? Color.clear : Theme.line))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(!Theme.look.isDark || shoot ? Color.clear : Theme.line))
         }
     }
 
