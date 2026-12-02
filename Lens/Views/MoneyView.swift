@@ -18,6 +18,9 @@ struct MoneyView: View {
     @State private var onlyUnsorted = false
     @State private var toast: String?
     @State private var importURL: URL?
+    /// How wide the page is right now, so every box can lay itself out to fit the window.
+    @State private var pageWidth: CGFloat = 1200
+    @State private var addingPayment = false
     /// Which groups in the books are open. Closed by default so only the main numbers show.
     @AppStorage("moneyOpenGroups") private var openGroupsRaw = ""
 
@@ -29,15 +32,24 @@ struct MoneyView: View {
         if appearance.simple { simpleMoney } else { everything }
     }
 
+    /// Narrow windows stack the books' three columns and the transaction rows.
+    private var narrow: Bool { pageWidth < 980 }
+
     private var everything: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
                 ArrangeablePage("money", columns: true, spacing: 20, boxes: everythingBoxes)
             }
-            .padding(36)
+            .padding(pageWidth < 800 ? 20 : 36)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .background(GeometryReader { g in
+            Color.clear
+                .onAppear { pageWidth = g.size.width }
+                .onChange(of: g.size.width) { _, w in pageWidth = w }
+        })
+        .sheet(isPresented: $addingPayment) { AddPaymentSheet { show($0) } }
         .overlay(alignment: .bottom) {
             if let toast {
                 Text(toast).font(Theme.font(size: 13, weight: .semibold))
@@ -203,10 +215,14 @@ struct MoneyView: View {
     private var simpleMoney: some View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Money").font(Theme.display(size: 34)).foregroundStyle(Theme.text)
-                    Text("A quick look at how this month is going.")
-                        .font(Theme.font(size: 15)).foregroundStyle(Theme.muted)
+                HStack(alignment: .bottom) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Money").font(Theme.display(size: 34)).foregroundStyle(Theme.text)
+                        Text("A quick look at how this month is going.")
+                            .font(Theme.font(size: 15)).foregroundStyle(Theme.muted)
+                    }
+                    Spacer()
+                    Button("Add a payment") { addingPayment = true }.buttonStyle(PrimaryButtonStyle())
                 }
 
                 ArrangeablePage("money", columns: true, spacing: 22, boxes: simpleBoxes)
@@ -225,6 +241,7 @@ struct MoneyView: View {
             .padding(.vertical, 40)
             .frame(maxWidth: .infinity)
         }
+        .sheet(isPresented: $addingPayment) { AddPaymentSheet { show($0) } }
     }
 
     private func show(_ message: String) {
@@ -241,6 +258,9 @@ struct MoneyView: View {
                 Text(subtitle).font(Theme.font(size: 14)).foregroundStyle(Theme.muted)
             }
             Spacer()
+            Button("Add a payment") { addingPayment = true }
+                .buttonStyle(PrimaryButtonStyle())
+                .help("Zelle, cash, a check or a transfer Lens didn't pick up: who paid, how much, when, and which project if any")
             Menu {
                 Button("Bank + credit card") { navigator.bankLogin = .bank }
                 Button("Venmo") { navigator.bankLogin = .venmo }
@@ -309,13 +329,14 @@ struct MoneyView: View {
         func pct(_ v: Double) -> String? { rev > 0 ? "\(Int((100 * v / rev).rounded()))%" : nil }
         return VStack(alignment: .leading, spacing: 14) {
             // On a narrow window the date controls drop under the title instead of running off the edge.
-            ViewThatFits(in: .horizontal) {
+            if pageWidth >= 1100 {
                 HStack {
                     ColorLabel("The books", Palette.lime)
                     Spacer()
                     spanTabs
                     linesButton
                 }
+            } else {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         ColorLabel("The books", Palette.lime)
@@ -325,7 +346,7 @@ struct MoneyView: View {
                     spanTabs
                 }
             }
-            ViewThatFits(in: .horizontal) {
+            if !narrow {
                 // All three as tall as the tallest, so their bottom lines sit level.
                 HStack(alignment: .top, spacing: 14) {
                     incomeColumn(inc, pct: pct)
@@ -333,6 +354,7 @@ struct MoneyView: View {
                     balanceColumn(bal)
                 }
                 .fixedSize(horizontal: false, vertical: true)
+            } else {
                 VStack(alignment: .leading, spacing: 14) {
                     incomeColumn(inc, pct: pct)
                     cashColumn(cash)
@@ -406,7 +428,7 @@ struct MoneyView: View {
             content()
         }
         .padding(18)
-        .frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.raised.opacity(0.5))
         .overlay(alignment: .top) { Rectangle().fill(color.opacity(0.8)).frame(height: 3) }
         .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -782,7 +804,7 @@ struct MoneyView: View {
                 Spacer()
                 Toggle("Only unsorted", isOn: $onlyUnsorted).toggleStyle(.checkbox).font(Theme.font(size: 12))
             }
-            ViewThatFits(in: .horizontal) {
+            if !narrow {
                 HStack {
                     Text("Date").frame(width: 64, alignment: .leading)
                     Text("Description").frame(minWidth: 160, maxWidth: .infinity, alignment: .leading)
@@ -790,12 +812,12 @@ struct MoneyView: View {
                     Text("Category").frame(width: 170, alignment: .leading)
                     Text("Amount").frame(width: 96, alignment: .trailing)
                 }
-                EmptyView()
+                .font(Theme.font(size: 10, weight: .bold)).tracking(0.6).foregroundStyle(Theme.muted)
             }
-            .font(Theme.font(size: 10, weight: .bold)).tracking(0.6).foregroundStyle(Theme.muted)
             ForEach(list.prefix(300)) { t in
               // Wide: one line per transaction. Narrow: the description on top, the rest underneath.
-              ViewThatFits(in: .horizontal) {
+              Group {
+                if !narrow {
                 HStack(alignment: .center) {
                     Text(t.date.formatted(.dateTime.month(.abbreviated).day())).font(Theme.font(size: 12)).monospacedDigit()
                         .foregroundStyle(Theme.muted).frame(width: 64, alignment: .leading)
@@ -821,7 +843,7 @@ struct MoneyView: View {
                     Text(cents(t.amount)).font(Theme.font(size: 13, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(t.amount > 0 ? Theme.teal : Theme.text2).frame(width: 96, alignment: .trailing)
                 }
-                .frame(minWidth: 640)
+                } else {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {
                         Text(t.description).font(Theme.font(size: 13)).foregroundStyle(Theme.text).lineLimit(1)
@@ -835,6 +857,7 @@ struct MoneyView: View {
                         categoryMenu(t)
                         projectTag(t)
                     }
+                }
                 }
               }
                 .padding(.vertical, 5)
@@ -993,6 +1016,103 @@ enum BooksSpan: String, CaseIterable, Identifiable {
                 ? r.start.formatted(.dateTime.month(.wide)) : r.start.formatted(.dateTime.month(.wide).year())
         case .year:
             return r.start.formatted(.dateTime.year())
+        }
+    }
+}
+
+
+/// A payment Lens didn't pick up by itself: Zelle, cash, a check, a transfer. Who paid, how much, when,
+/// how, and (if it was for one) which project. When the same amount is already in the books from a bank
+/// download, that line is used instead of adding a second one.
+struct AddPaymentSheet: View {
+    let done: (String) -> Void
+    @EnvironmentObject private var money: MoneyStore
+    @EnvironmentObject private var projects: ProjectStore
+    @EnvironmentObject private var people: PeopleStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var who = ""
+    @State private var amount = ""
+    @State private var date = Date()
+    @State private var how = "Zelle"
+    @State private var projectID: UUID?
+    @State private var note = ""
+
+    private static let ways = ["Zelle", "Cash", "Bank transfer", "Check", "Venmo", "PayPal", "Card", "Other"]
+
+    private var value: Double? {
+        let v = Double(amount.filter { $0.isNumber || $0 == "." })
+        return (v ?? 0) > 0 ? v : nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Add a payment").font(Theme.font(size: 20, weight: .bold)).foregroundStyle(Theme.text)
+            Text("For money Lens didn't pick up by itself.").font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
+            HStack(spacing: 10) {
+                field("Who paid you") {
+                    HStack(spacing: 6) {
+                        TextField("Name or company", text: $who).textFieldStyle(.roundedBorder)
+                        Menu {
+                            ForEach(people.sorted.prefix(200)) { p in
+                                Button(p.company.isEmpty || p.company == p.name ? p.name : "\(p.name), \(p.company)") { who = p.name }
+                            }
+                        } label: { Image(systemName: "person.crop.circle") }
+                        .menuStyle(.borderlessButton).fixedSize()
+                        .help("Pick someone from People")
+                    }
+                }
+                field("Amount") { TextField("$", text: $amount).textFieldStyle(.roundedBorder).frame(width: 110) }
+            }
+            HStack(spacing: 10) {
+                field("Date") { DatePicker("", selection: $date, displayedComponents: .date).labelsHidden() }
+                field("How") {
+                    Picker("", selection: $how) { ForEach(Self.ways, id: \.self) { Text($0) } }.labelsHidden().frame(width: 150)
+                }
+                field("For a project? (optional)") {
+                    Picker("", selection: $projectID) {
+                        Text("Not for a project").tag(UUID?.none)
+                        ForEach(projects.projects.sorted { $0.name < $1.name }) { p in
+                            Text(p.client.isEmpty ? p.name : "\(p.name) · \(p.client)").tag(UUID?.some(p.id))
+                        }
+                    }
+                    .labelsHidden().frame(maxWidth: 260)
+                }
+            }
+            field("Note (optional)") { TextField("Deposit, final payment, tip…", text: $note).textFieldStyle(.roundedBorder) }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.buttonStyle(SecondaryButtonStyle())
+                Button("Add payment") { save() }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
+                    .disabled(value == nil || who.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(width: 620)
+        .background(Theme.ground)
+    }
+
+    private func save() {
+        guard let value else { return }
+        let name = who.trimmingCharacters(in: .whitespaces)
+        let description = "\(how) from \(name)"
+        let extra = note.trimmingCharacters(in: .whitespaces)
+        if let projectID, let p = projects.project(id: projectID) {
+            let category = money.txns.first { $0.projectID == p.id && $0.amount > 0 && $0.category.group == .income }?.category ?? .otherIncome
+            _ = money.bookPayment(amount: value, date: date, description: description, projectID: p.id,
+                                  category: category, note: extra.isEmpty ? how : "\(how) · \(extra)")
+            projects.addEvent("Paid \(Money.string(value)) by \(how) from \(name)", to: p)
+            done("Added \(Money.string(value)) from \(name) to \(p.name).")
+        } else {
+            money.addIncome(amount: value, date: date, description: description, note: extra.isEmpty ? how : "\(how) · \(extra)")
+            done("Added \(Money.string(value)) from \(name).")
+        }
+        dismiss()
+    }
+
+    private func field<C: View>(_ label: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(Theme.font(size: 11, weight: .semibold)).foregroundStyle(Theme.muted)
+            content()
         }
     }
 }

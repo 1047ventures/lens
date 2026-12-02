@@ -145,6 +145,15 @@ final class BackOffice: ObservableObject {
         }
     }
 
+    private var lastQuickCheck: Date?
+
+    /// When Lens comes to the front: look for new Zelle payments if it's been a few minutes.
+    func checkZelleSoon() async {
+        guard (lastQuickCheck ?? .distantPast) < Date().addingTimeInterval(-300) else { return }
+        lastQuickCheck = Date()
+        await checkZelle()
+    }
+
     func runOnce() async {
         await checkZelle()
         await draftReplies()

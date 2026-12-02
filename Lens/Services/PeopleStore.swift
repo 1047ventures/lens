@@ -363,6 +363,7 @@ final class PeopleStore: ObservableObject {
             let site: String
             if domain.contains("instagram") { site = "Instagram" }
             else if domain == "facebookmail.com" || domain.hasSuffix(".facebookmail.com") || domain.contains("facebook") { site = "Facebook" }
+            else if domain == "linkedin.com" || domain.hasSuffix(".linkedin.com") { site = "LinkedIn" }
             else { continue }
             guard let found = Self.socialSender(subject: m.subject, fromName: from.name == from.email ? "" : from.name) else { continue }
             var p = Person(name: found.name, automatic: true)
@@ -394,7 +395,7 @@ final class PeopleStore: ObservableObject {
     /// Who wrote, from an Instagram or Facebook message email. Nil when it isn't about a message.
     static func socialSender(subject: String, fromName: String) -> (name: String, handle: String?)? {
         let s = subject.trimmingCharacters(in: .whitespacesAndNewlines)
-        let patterns = ["^(.+?) (?:sent you a message|sent you messages|wants to send you a message|messaged you|replied to your story|sent you a photo|sent you a video)",
+        let patterns = ["^(.+?) (?:sent you a message|sent you a new message|sent you messages|wants to send you a message|just messaged you|messaged you|replied to your story|sent you a photo|sent you a video)",
                         "^(?:new message from|message from|you have a new message from) (.+?)$",
                         "^(.+?) \\(@[A-Za-z0-9._]+\\) (?:sent|wants|messaged)"]
         var raw: String?
@@ -405,7 +406,7 @@ final class PeopleStore: ObservableObject {
             raw = String(s[r])
             break
         }
-        let generic = ["facebook", "instagram", "messenger", "meta", "someone", "a friend", "you"]
+        let generic = ["facebook", "instagram", "messenger", "meta", "linkedin", "someone", "a friend", "you"]
         if raw == nil, !fromName.isEmpty, !generic.contains(fromName.lowercased()), s.lowercased().contains("message") {
             raw = fromName
         }

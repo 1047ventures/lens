@@ -37,9 +37,16 @@ final class FreshBooksSync: ObservableObject {
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 if self?.isConnected == true { await self?.sync() }
-                try? await Task.sleep(for: .seconds(3600))
+                // Every 15 minutes, so a payment she just marked in FreshBooks shows up soon.
+                try? await Task.sleep(for: .seconds(900))
             }
         }
+    }
+
+    /// When Lens comes to the front: check again if it's been a few minutes.
+    func syncSoon() async {
+        guard isConnected, !busy, (lastSync ?? .distantPast) < Date().addingTimeInterval(-180) else { return }
+        await sync()
     }
 
     func saveKeys(id: String, secret: String) {
@@ -113,6 +120,12 @@ final class FreshBooksSync: ObservableObject {
                 let paidOn = Self.day(inv["date_paid"]) ?? Date()
                 if let rid = map[id].flatMap(UUID.init(uuidString:)), let r = money.receivables.first(where: { $0.id == rid }) {
                     if paid && r.paidOn == nil { money.markPaid(r, on: paidOn) }
+                    // A paid invoice is money in, even before the bank download shows it.
+                    if paid && total > 0 && paidOn > Date().addingTimeInterval(-60 * 86400) {
+                        money.addOutsideIncome(amount: total, date: paidOn,
+                                               description: "\(Self.client(inv)) paid invoice \((inv["invoice_number"] as? String) ?? id) (FreshBooks)",
+                                               projectID: r.projectID, note: "freshbooks:invoice:\(id)")
+                    }
                 } else if total > 0 {
                     let client = Self.client(inv)
                     let number = (inv["invoice_number"] as? String) ?? id
@@ -122,6 +135,10 @@ final class FreshBooksSync: ObservableObject {
                                                 paidOn: paid ? paidOn : nil)
                     money.addReceivable(receivable)
                     map[id] = receivable.id.uuidString
+                    if paid && paidOn > Date().addingTimeInterval(-60 * 86400) {
+                        money.addOutsideIncome(amount: total, date: paidOn, description: "\(client) paid invoice \(number) (FreshBooks)",
+                                               projectID: receivable.projectID, note: "freshbooks:invoice:\(id)")
+                    }
                 }
                 if !paid { owed += outstanding > 0 ? outstanding : total; billed += total; open += 1 }
             }

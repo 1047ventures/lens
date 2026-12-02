@@ -222,6 +222,15 @@ struct ProjectDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Change the name, client, place or price")
+                Button {
+                    navigator.askDraft = "How's \(project.name) going? What should I do next?"
+                    navigator.askOpen = true
+                } label: {
+                    Label("Talk to Claude about this project", systemImage: "sparkles")
+                        .font(Theme.font(size: 13, weight: .semibold))
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .help("Ask Claude anything about this project: how it's going, what's next, what the client said")
                 Spacer(minLength: 20)
                 if let price = headerPrice { HeadlineNumber(text: price, size: 26) }
             }
