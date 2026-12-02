@@ -17,7 +17,23 @@ enum ProjectMoves {
             deals.link(quote, to: project.id, option: nil, projects: projects)
         }
         let back = stage.order < project.stage.order
+        // Moving it anywhere means it's happening after all.
+        if project.didntHappen == true, var p = projects.project(id: project.id) {
+            p.didntHappen = nil
+            projects.update(p)
+        }
         projects.setStage(stage, for: project, note: back ? "Moved back to \(stage.label)" : nil)
+    }
+
+    /// It isn't going ahead: it goes to past projects marked "didn't go through", and an open quote is closed.
+    @MainActor static func didntHappen(_ project: Project, projects: ProjectStore, deals: DealStore) {
+        if let quote = deals.quote(for: project), quote.stage.isOpen {
+            deals.markLost(quote, reason: "Didn't go through")
+        }
+        guard var p = projects.project(id: project.id) else { return }
+        p.didntHappen = true
+        projects.update(p)
+        projects.setStage(.archived, for: p, note: "Didn't go through")
     }
 
     /// Asks first, then removes the project (and a quote that never booked). Footage, emails and invoices stay put.
@@ -54,6 +70,9 @@ struct ProjectMoveItems: View {
                 }
                 .disabled(step == project.stage)
             }
+            Divider()
+            Button("Didn't go through") { ProjectMoves.didntHappen(project, projects: projects, deals: deals) }
+                .disabled(project.didntHappen == true)
         }
         if includeDelete {
             Button("Delete project…", role: .destructive) {
@@ -79,6 +98,9 @@ struct ProjectMoveButton: View {
                 }
                 .disabled(step == project.stage)
             }
+            Divider()
+            Button("Didn't go through") { ProjectMoves.didntHappen(project, projects: projects, deals: deals) }
+                .disabled(project.didntHappen == true)
         } label: {
             Label("Move to any step", systemImage: "arrow.left.arrow.right")
                 .font(Theme.font(size: 13))
