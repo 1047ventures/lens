@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 /// The quotes and proposals on one project or deal, with an Upload button. Uploaded files are read by
 /// Claude so the price and what it covered go into Emma's quote history.
@@ -442,9 +443,10 @@ struct PricingChatSheet: View {
     struct Turn: Identifiable {
         let id = UUID()
         let fromHer: Bool
-        let text: String
+        var text: String
         var options: [LensAI.PriceOption] = []
         var sources: [LensAI.Source] = []
+        var files: [URL] = []
     }
 
     @State private var turns: [Turn] = []
@@ -452,6 +454,10 @@ struct PricingChatSheet: View {
     @State private var thinking = false
     @State private var problem: String?
     @State private var used: UUID?
+    @State private var attached: [URL] = []
+    @State private var status: String?
+    @StateObject private var voice = VoiceInput()
+    @State private var voiceBase = ""
 
     private var deal: Deal? { deals.deal(id: dealID) }
 
@@ -485,11 +491,11 @@ struct PricingChatSheet: View {
                                 Button(s) { send(s) }.buttonStyle(SecondaryButtonStyle())
                             }
                         }
-                        ForEach(turns) { turn in bubble(turn).id(turn.id) }
+                        ForEach(turns.filter { $0.fromHer || !$0.text.isEmpty }) { turn in bubble(turn).id(turn.id) }
                         if thinking {
                             HStack(spacing: 8) {
                                 ProgressView().controlSize(.small)
-                                Text("Claude is researching going rates and your past jobs. This can take a minute…").font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
+                                Text(status ?? "Thinking…").font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
                             }
                         }
                         if let problem {
@@ -504,14 +510,60 @@ struct PricingChatSheet: View {
                 }
             }
             Divider().overlay(Theme.line)
-            HStack(spacing: 10) {
-                TextField("Describe the job, answer its questions, or ask about the price…", text: $draft, axis: .vertical)
-                    .textFieldStyle(.roundedBorder).lineLimit(1...4)
-                    .onSubmit { send(draft) }
-                Button("Send") { send(draft) }.buttonStyle(PrimaryButtonStyle())
-                    .disabled(thinking || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            VStack(alignment: .leading, spacing: 6) {
+                if !attached.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(attached, id: \.self) { url in
+                            HStack(spacing: 4) {
+                                Image(systemName: "paperclip")
+                                Text(url.lastPathComponent).lineLimit(1)
+                                Button { attached.removeAll { $0 == url } } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
+                            }
+                            .font(Theme.font(size: 11)).foregroundStyle(Theme.text2)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Theme.raised).clipShape(Capsule())
+                        }
+                    }
+                }
+                HStack(alignment: .bottom, spacing: 8) {
+                    Button { pickFiles() } label: { Image(systemName: "paperclip.circle.fill").font(Theme.font(size: 24)) }
+                        .buttonStyle(.plain).foregroundStyle(Theme.text3)
+                        .help("Attach photos, screenshots, PDFs or files")
+                    TextField("Describe the job, paste a link, answer its questions, or ask about the price…", text: $draft, axis: .vertical)
+                        .textFieldStyle(.roundedBorder).lineLimit(1...6)
+                        .onSubmit { send(draft) }
+                        .onChange(of: voice.text) { _, spoken in
+                            guard !spoken.isEmpty else { return }
+                            draft = voiceBase.isEmpty ? spoken : voiceBase + " " + spoken
+                        }
+                    Button {
+                        if !voice.listening { voiceBase = draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        voice.toggle()
+                    } label: {
+                        Image(systemName: voice.listening ? "stop.circle.fill" : "mic.circle.fill").font(Theme.font(size: 24))
+                            .symbolEffect(.pulse, isActive: voice.listening)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(voice.listening ? Theme.coral : Theme.text3)
+                    .help(voice.listening ? "Stop listening" : "Talk instead of typing")
+                    Button("Send") { send(draft) }.buttonStyle(PrimaryButtonStyle())
+                        .disabled(thinking || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attached.isEmpty))
+                }
+                if voice.listening {
+                    Text("Listening… tap stop when you're done, then Send.").font(Theme.font(size: 11)).foregroundStyle(Theme.text2)
+                } else if let problem = voice.problem {
+                    Text(problem).font(Theme.font(size: 11)).foregroundStyle(Theme.amber)
+                }
             }
             .padding(16)
+            .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                for p in providers {
+                    _ = p.loadObject(ofClass: URL.self) { url, _ in
+                        if let url { Task { @MainActor in if !attached.contains(url) { attached.append(url) } } }
+                    }
+                }
+                return true
+            }
         }
         .frame(minWidth: 640, idealWidth: 760, minHeight: 560, idealHeight: 720)
         .background(Theme.ground)
@@ -562,22 +614,51 @@ struct PricingChatSheet: View {
     }
 
     private func send(_ raw: String) {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty && !attached.isEmpty { text = "Take a look at this." }
         guard !text.isEmpty, !thinking, let deal else { return }
-        turns.append(Turn(fromHer: true, text: text))
+        if voice.listening { voice.stop() }
+        let files = attached
+        turns.append(Turn(fromHer: true, text: files.isEmpty ? text : text + "\n" + files.map { "📎 " + $0.lastPathComponent }.joined(separator: "\n"), files: files))
+        // What Claude gets: her words without the 📎 lines, and the files themselves.
+        var sofar = turns.map { LensAI.PricingTurn(fromHer: $0.fromHer, text: $0.text, files: $0.files) }
+        sofar[sofar.count - 1] = LensAI.PricingTurn(fromHer: true, text: text, files: files)
         draft = ""
+        attached = []
         problem = nil
         thinking = true
-        let sofar = turns.map { (fromHer: $0.fromHer, text: $0.text) }
+        status = "Thinking…"
+        // Her answer appears word by word as Claude writes it.
+        let live = Turn(fromHer: false, text: "")
+        turns.append(live)
         Task {
             do {
-                let answer = try await ai.pricingTalk(deal, history: quotes.history(deals: deals), turns: sofar)
-                turns.append(Turn(fromHer: false, text: answer.reply, options: answer.options, sources: answer.sources))
+                let answer = try await ai.pricingTalk(deal, history: quotes.history(deals: deals), turns: sofar,
+                    onText: { partial in
+                        if let i = turns.firstIndex(where: { $0.id == live.id }) { turns[i].text = partial }
+                    },
+                    onStatus: { status = $0 })
+                if let i = turns.firstIndex(where: { $0.id == live.id }) {
+                    turns[i].text = answer.reply
+                    turns[i].options = answer.options
+                    turns[i].sources = answer.sources
+                }
             } catch {
+                turns.removeAll { $0.id == live.id }
                 problem = error.localizedDescription
             }
             thinking = false
+            status = nil
         }
+    }
+
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.prompt = "Attach"
+        panel.message = "Photos, screenshots, PDFs or files about this job."
+        if panel.runModal() == .OK { attached.append(contentsOf: panel.urls.filter { !attached.contains($0) }) }
     }
 
     /// The three options become the proposal's options, each at Lens's suggested price.
