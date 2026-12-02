@@ -631,7 +631,8 @@ final class LensAI: ObservableObject {
             "system": system,
             "tools": Self.tools,
             "messages": messages,
-            "output_config": ["effort": "high"],
+            // Medium answers quickly and still thinks things through; high made her wait.
+            "output_config": ["effort": "medium"],
             // Earlier reasoning that no longer matches the chat is dropped, not turned into an error for the user.
             "thinking": ["type": "adaptive", "block_binding": ["prefix_mismatch_behavior": "drop_block"]],
             "cache_control": ["type": "ephemeral"],
@@ -1741,7 +1742,9 @@ extension LensAI {
     /// (web search), weighs Emma's own rates and past quotes, and answers in plain words. When it suggests
     /// prices, it also returns three options (Low, Medium, High) she can put on the proposal.
     /// `turns` is the conversation so far, oldest first, ending with her newest message.
-    func pricingTalk(_ deal: Deal, history: [Quote], turns: [(fromHer: Bool, text: String)]) async throws -> (reply: String, options: [PriceOption], sources: [Source]) {
+    func pricingTalk(_ deal: Deal, history: [Quote], turns: [PricingTurn],
+                     onText: @escaping @MainActor (String) -> Void = { _ in },
+                     onStatus: @escaping @MainActor (String?) -> Void = { _ in }) async throws -> (reply: String, options: [PriceOption], sources: [Source]) {
         guard let key = Keychain.get("anthropic.apiKey"), !key.isEmpty else { throw AIError("Connect Claude in Log-ins first.") }
         guard let deals else { throw AIError("Lens isn't ready yet. Try again in a moment.") }
         let past: [[String: Any]] = history.filter { ($0.amount ?? 0) > 0 && $0.dealID != deal.id }.prefix(40).map { q -> [String: Any] in
@@ -1753,17 +1756,19 @@ extension LensAI {
 
         var messages: [[String: Any]] = []
         for (i, turn) in turns.enumerated() {
-            let text = i == 0 ? "Here is what Lens knows about this job, my rates and my past quotes:\n\(factsText)\n\n\(turn.text)" : turn.text
-            messages.append(["role": turn.fromHer ? "user" : "assistant", "content": text])
+            if turn.fromHer {
+                let text = i == 0 ? "Here is what Lens knows about this job, my rates and my past quotes:\n\(factsText)\n\n\(turn.text)" : turn.text
+                // Photos, screenshots and files she attached go in front of her words.
+                var files: [[String: Any]] = []
+                if !turn.files.isEmpty {
+                    let urls = turn.files
+                    files = await Task.detached { Attachments.blocks(for: urls) }.value.0
+                }
+                messages.append(["role": "user", "content": files + [["type": "text", "text": text]]])
+            } else {
+                messages.append(["role": "assistant", "content": turn.text])
+            }
         }
-
-        var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 300
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(key, forHTTPHeaderField: "x-api-key")
-        request.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
-        request.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
 
         var text = ""
         var sources: [Source] = []
@@ -1771,34 +1776,105 @@ extension LensAI {
         for _ in 0..<4 {
             let body: [String: Any] = [
                 "model": Self.model,
-                "max_tokens": 16000,
+                "max_tokens": 32000,
+                "stream": true,
                 "system": [["type": "text", "text": Self.pricingPrompt, "cache_control": ["type": "ephemeral"]]],
                 "messages": messages,
-                "tools": [["type": "web_search_20260209", "name": "web_search", "max_uses": 10]],
-                "output_config": ["effort": "high"],
+                "tools": [["type": "web_search_20260209", "name": "web_search", "max_uses": 5],
+                          ["type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 5]],
+                // Medium is the quick, thoughtful setting; high made her wait minutes.
+                "output_config": ["effort": "medium"],
+                "cache_control": ["type": "ephemeral"],
                 "fallbacks": "default",
             ]
+            var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 600
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(key, forHTTPHeaderField: "x-api-key")
+            request.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
+            request.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
-            let (data, response) = try await URLSession.shared.data(for: request)
-            let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard status == 200 else { throw failure(status: status, json: json) }
-            if let usage = json["usage"] as? [String: Any] { record(usage) }
-            let content = json["content"] as? [[String: Any]] ?? []
-            text += content.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
-            // The pages Claude read, so she can see where the market numbers came from.
-            for block in content where block["type"] as? String == "web_search_tool_result" {
-                for r in block["content"] as? [[String: Any]] ?? [] {
-                    guard let url = r["url"] as? String, !sources.contains(where: { $0.url == url }) else { continue }
-                    sources.append(Source(title: (r["title"] as? String) ?? url, url: url))
+
+            let (bytes, response) = try await URLSession.shared.bytes(for: request)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard code == 200 else {
+                var data = Data()
+                for try await byte in bytes { data.append(byte) }
+                throw failure(status: code, json: (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:])
+            }
+            // Rebuild the reply's blocks as they stream in, so a paused turn can be sent back whole.
+            var blocks: [Int: [String: Any]] = [:]
+            var partial: [Int: String] = [:]
+            var usage: [String: Any] = [:]
+            var stop: String?
+            for try await line in bytes.lines {
+                guard line.hasPrefix("data: "),
+                      let event = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(6).utf8)) as? [String: Any],
+                      let type = event["type"] as? String else { continue }
+                let index = event["index"] as? Int ?? 0
+                switch type {
+                case "message_start":
+                    if let u = (event["message"] as? [String: Any])?["usage"] as? [String: Any] { usage.merge(u) { _, new in new } }
+                case "content_block_start":
+                    var block = event["content_block"] as? [String: Any] ?? [:]
+                    switch block["type"] as? String {
+                    case "text": block["text"] = block["text"] as? String ?? ""
+                    case "server_tool_use":
+                        partial[index] = ""
+                        onStatus((block["name"] as? String) == "web_fetch" ? "Reading a web page…" : "Searching the web…")
+                    case "web_search_tool_result":
+                        for r in block["content"] as? [[String: Any]] ?? [] {
+                            guard let url = r["url"] as? String, !sources.contains(where: { $0.url == url }) else { continue }
+                            sources.append(Source(title: (r["title"] as? String) ?? url, url: url))
+                        }
+                    default: break
+                    }
+                    blocks[index] = block
+                case "content_block_delta":
+                    guard let delta = event["delta"] as? [String: Any], var block = blocks[index] else { continue }
+                    switch delta["type"] as? String {
+                    case "text_delta":
+                        let piece = delta["text"] as? String ?? ""
+                        block["text"] = (block["text"] as? String ?? "") + piece
+                        text += piece
+                        onStatus(nil)
+                        // Show the words as they come, without the options block at the end.
+                        onText(text.components(separatedBy: "```json").first ?? text)
+                    case "input_json_delta": partial[index, default: ""] += delta["partial_json"] as? String ?? ""
+                    case "thinking_delta": block["thinking"] = (block["thinking"] as? String ?? "") + (delta["thinking"] as? String ?? "")
+                    case "signature_delta": block["signature"] = delta["signature"]
+                    case "citations_delta":
+                        var list = block["citations"] as? [Any] ?? []
+                        if let c = delta["citation"] { list.append(c) }
+                        block["citations"] = list
+                    default: break
+                    }
+                    blocks[index] = block
+                case "content_block_stop":
+                    if let json = partial[index] {
+                        blocks[index]?["input"] = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) ?? [String: Any]()
+                    }
+                case "message_delta":
+                    if let reason = (event["delta"] as? [String: Any])?["stop_reason"] as? String { stop = reason }
+                    if let u = event["usage"] as? [String: Any] { usage.merge(u) { _, new in new } }
+                case "error":
+                    let message = ((event["error"] as? [String: Any])?["message"] as? String) ?? "the connection dropped"
+                    throw AIError("Claude stopped partway: \(message)")
+                default: break
                 }
             }
-            if (json["stop_reason"] as? String) == "refusal" && text.isEmpty {
-                throw AIError("Claude couldn't help with that one. Try asking another way.")
+            record(usage)
+            if stop == "refusal" && text.isEmpty { throw AIError("Claude couldn't help with that one. Try asking another way.") }
+            guard stop == "pause_turn" else { break }
+            let content = blocks.keys.sorted().compactMap { i -> [String: Any]? in
+                let b = blocks[i]!
+                if b["type"] as? String == "text", (b["text"] as? String ?? "").isEmpty { return nil }
+                return b
             }
-            guard (json["stop_reason"] as? String) == "pause_turn" else { break }
             messages.append(["role": "assistant", "content": content])
         }
+        onStatus(nil)
 
         // The options come at the end as a small JSON block; the rest is what she reads.
         var options: [PriceOption] = []
@@ -1819,6 +1895,13 @@ extension LensAI {
         return (reply.isEmpty ? "Here are three options." : reply, options, Array((cited.isEmpty ? sources : cited).prefix(8)))
     }
 
+    /// One message in the pricing chat. Her messages can carry photos, screenshots, PDFs or files.
+    struct PricingTurn {
+        let fromHer: Bool
+        let text: String
+        var files: [URL] = []
+    }
+
     private static let pricingPrompt = """
     You help Emma, a freelance photographer and filmmaker, work out what a job is worth: brand photography, \
     brand films, documentaries, events, weddings and other production work. You get what her business app knows \
@@ -1837,6 +1920,9 @@ extension LensAI {
     (her rates and past quotes), and this job's real size (shoot days, crew, editing, usage rights, travel, \
     deadline, how big the client is). Be direct about what you would charge and why. Never invent facts \
     about the client.
+
+    She may attach photos, screenshots or files (a brief, a mood board, another studio's price list): read \
+    them. When she sends a link, open it with web_fetch and use what's there.
 
     Write in short, plain English for a non-technical person. No jargon, no em dashes, no tables. Keep \
     replies under about 250 words unless she asks for more.
