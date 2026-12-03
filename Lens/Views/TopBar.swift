@@ -247,6 +247,48 @@ struct UpdatePill: View {
     private var busy: Bool { updater.phase == .downloading || updater.phase == .installing }
 }
 
+/// A strip across the top of every page while a new version is waiting, so it can't hide in the toolbar.
+struct UpdateBanner: View {
+    @ObservedObject private var updater = Updater.shared
+
+    var body: some View {
+        if let release = updater.available {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.down.circle.fill").font(.system(size: 16)).foregroundStyle(Theme.teal)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title(release)).font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                    if case .failed(let why) = updater.phase {
+                        Text(why).font(Theme.font(size: 12)).foregroundStyle(Theme.amber).lineLimit(2)
+                    } else if !busy {
+                        Text("It takes a few seconds, then Lens opens again by itself.")
+                            .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                    }
+                }
+                Spacer()
+                if busy {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Install now") { Task { await updater.install() } }
+                        .buttonStyle(PrimaryButtonStyle())
+                }
+            }
+            .padding(.horizontal, 20).padding(.vertical, 10)
+            .background(Theme.teal.opacity(0.12))
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.teal.opacity(0.3)).frame(height: 1) }
+        }
+    }
+
+    private var busy: Bool { updater.phase == .downloading || updater.phase == .installing }
+
+    private func title(_ r: Updater.Release) -> String {
+        switch updater.phase {
+        case .downloading: return "Downloading Lens \(r.version)…"
+        case .installing: return "Installing Lens \(r.version)…"
+        default: return "Lens \(r.version) is ready"
+        }
+    }
+}
+
 // MARK: - Her picture
 
 /// Her initial in a circle. Click it for the behind-the-scenes places: Log-ins, Settings, Style.
@@ -296,8 +338,14 @@ struct ProfileMenu: View {
                 }
                 Divider().padding(.vertical, 4)
                 row("Take the tour", "figure.walk") { navigator.startTour() }
-                row("Check for updates", "arrow.triangle.2.circlepath", note: "Lens \(updater.currentVersion)") {
-                    Task { await updater.check() }
+                if let release = updater.available {
+                    row("Install Lens \(release.version)", "arrow.down.circle", note: "You have \(updater.currentVersion)") {
+                        Task { await updater.install() }
+                    }
+                } else {
+                    row("Check for updates", "arrow.triangle.2.circlepath", note: "Lens \(updater.currentVersion)") {
+                        Task { await updater.check() }
+                    }
                 }
             }
             .padding(8)

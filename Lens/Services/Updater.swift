@@ -40,6 +40,13 @@ final class Updater: ObservableObject {
         }
     }
 
+    /// When she comes back to Lens: check again if it's been a while.
+    func checkSoon() async {
+        guard phase != .downloading, phase != .installing, phase != .checking else { return }
+        if let last = lastChecked, Date().timeIntervalSince(last) < 20 * 60 { return }
+        await check(silent: true)
+    }
+
     func check(silent: Bool = false) async {
         if !silent { phase = .checking }
         defer { lastChecked = Date() }
@@ -65,23 +72,58 @@ final class Updater: ObservableObject {
                 found = try await Self.latestFromPage()
             }
             guard let release = found else {
-                if !silent { phase = .failed("Couldn't find the newest version on GitHub. Try again in a few minutes.") }
+                if !silent {
+                    phase = .failed("Couldn't find the newest version on GitHub. Try again in a few minutes.")
+                    tell("Lens couldn't check for updates", "Lens couldn't find the newest version just now. Try again in a few minutes.")
+                }
                 return
             }
             if Self.isNewer(release.version, than: currentVersion) {
                 available = release
                 phase = .idle
+                offer(release, always: !silent)
             } else {
                 available = nil
                 if !silent {
+                    tell("You have the newest Lens", "Lens \(currentVersion) is the newest version.")
                     phase = .upToDate
                     // The "newest" note fades after a few seconds.
                     Task { try? await Task.sleep(for: .seconds(6)); if self.phase == .upToDate { self.phase = .idle } }
                 }
             }
         } catch {
-            if !silent { phase = .failed("Couldn't reach GitHub: \(error.localizedDescription)") }
+            if !silent {
+                phase = .failed("Couldn't reach GitHub: \(error.localizedDescription)")
+                tell("Lens couldn't check for updates", "Lens couldn't reach the internet to check. Make sure you're online and try again.")
+            }
         }
+    }
+
+    // MARK: - Telling her
+
+    /// A new version: ask her straight away in a small window, once per version (every time when she asked).
+    private func offer(_ release: Release, always: Bool) {
+        let key = "updater.offered"
+        guard always || UserDefaults.standard.string(forKey: key) != release.version else { return }
+        UserDefaults.standard.set(release.version, forKey: key)
+        let alert = NSAlert()
+        alert.messageText = "Lens \(release.version) is ready"
+        alert.informativeText = "Install it now? It takes a few seconds, then Lens opens again by itself."
+        alert.addButton(withTitle: "Install now")
+        alert.addButton(withTitle: "Later")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            Task { await install() }
+        }
+    }
+
+    /// A short message in its own window, so she always sees what happened.
+    private func tell(_ title: String, _ text: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
     }
 
     /// Downloads the new version, checks its signature, swaps it in and relaunches.
@@ -130,6 +172,17 @@ final class Updater: ObservableObject {
             NSApp.terminate(nil)
         } catch {
             phase = .failed(error.localizedDescription)
+            let alert = NSAlert()
+            alert.messageText = "Lens couldn't install the update"
+            alert.informativeText = "\(error.localizedDescription)\n\nYou can try again, or download it and open it yourself."
+            alert.addButton(withTitle: "Try again")
+            alert.addButton(withTitle: "Download it")
+            alert.addButton(withTitle: "Cancel")
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: Task { await install() }
+            case .alertSecondButtonReturn: NSWorkspace.shared.open(release.zipURL)
+            default: break
+            }
         }
     }
 
