@@ -167,6 +167,7 @@ struct ContentView: View {
     var body: some View {
         // No sidebar: the bar across the top gets her everywhere, and the page gets the whole width.
         VStack(spacing: 0) {
+            UpdateBanner()
             Group {
                 switch navigator.section ?? .today {
                 case .today: TodayView()
@@ -359,6 +360,7 @@ struct ContentView: View {
         // Coming back to Lens: look for new FreshBooks payments and Zelle emails right away.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task {
+                await Updater.shared.checkSoon()
                 await freshbooks.syncSoon()
                 await BackOffice.shared.checkZelleSoon()
             }
