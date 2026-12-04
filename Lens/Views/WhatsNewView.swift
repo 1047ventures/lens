@@ -13,6 +13,16 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.26", [
+            Item(icon: "sparkles", title: "Ask Lens just does it",
+                 detail: "Ask for a change and Lens makes it, with Undo right there. It only asks first for big things (your rates, rules it remembers, app requests) and after it has read someone else's email, so a message can never pose as you. The hand icon in Ask Lens sets this."),
+            Item(icon: "folder.badge.gearshape", title: "Ask Lens can update projects",
+                 detail: "\"Add a shoot day on the 14th\", \"put Jose on the project as editor\", \"move it to Editing\", \"the price is $X\": Ask Lens changes the project for you."),
+            Item(icon: "envelope", title: "Replies from the real email",
+                 detail: "Ask Lens reads the actual email conversation before it drafts a reply, and Put in Gmail drafts saves it as a reply in that thread, ready for you to send."),
+            Item(icon: "calendar", title: "Your calendar in Ask Lens",
+                 detail: "Ask what's on this week, or have it add a shoot, call or reminder to your calendar. No one is ever invited."),
+        ]),
         ("2.0.25", [
             Item(icon: "envelope.open", title: "Is this work? Yes or No",
                  detail: "Sorting your email is now one question at a time: Is this work? Say No and it's gone. Say Yes and Lens asks where it goes: a new inquiry, booked work, or a project. First emails from new people come first, including ones Lens missed, so it learns what an inquiry looks like."),

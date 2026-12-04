@@ -12,6 +12,11 @@ struct AskLensView: View {
     @State private var attached: [URL] = []
     @StateObject private var voice = VoiceInput()
     @State private var showLearned = false
+    @EnvironmentObject private var logins: ConnectionStore
+    @AppStorage("askLens.approvals") private var approvals = "smart"
+    /// Which drafts went into Gmail (by item), and any problem doing it.
+    @State private var filedDrafts: Set<UUID> = []
+    @State private var draftProblem: String?
     @FocusState private var focused: Bool
 
     private let suggestions = [
@@ -45,6 +50,19 @@ struct AskLensView: View {
             Image(systemName: "sparkles").foregroundStyle(Palette.violet)
             Text("Ask Lens").font(Theme.font(size: 15, weight: .bold)).foregroundStyle(Theme.text)
             Spacer()
+            Menu {
+                Picker("Ask before changes", selection: $approvals) {
+                    Text("Only big changes (rates, rules, app requests)").tag("smart")
+                    Text("Every change").tag("always")
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Image(systemName: approvals == "always" ? "hand.raised.fill" : "hand.raised")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .foregroundStyle(Theme.text3)
+            .help("When Ask Lens asks before making a change. Small changes come with Undo.")
             Button(showLearned ? "Chat" : "Learned · \(ai.notes.count)") { showLearned.toggle() }
                 .buttonStyle(.plain)
                 .font(Theme.font(size: 12, weight: .semibold))
@@ -139,7 +157,20 @@ struct AskLensView: View {
         case .action:
             if let action = item.action { actionCard(action) }
         case .draft:
-            if let d = item.draft { draftCard(d) }
+            if let d = item.draft { draftCard(d, item: item.id) }
+        case .done:
+            HStack(spacing: 8) {
+                Image(systemName: item.undone ? "arrow.uturn.backward.circle" : "checkmark.circle.fill")
+                    .foregroundStyle(item.undone ? Theme.muted : Theme.teal)
+                Text((item.undone ? "Undone: " : "Done: ") + item.text)
+                    .font(Theme.font(size: 12)).foregroundStyle(item.undone ? Theme.muted : Theme.text2)
+                    .strikethrough(item.undone)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                if item.canUndo && !item.undone {
+                    Button("Undo") { ai.undo(item.id) }.buttonStyle(.link).font(Theme.font(size: 12))
+                }
+            }
         case .info:
             Text(item.text).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
         case .error:
@@ -172,7 +203,7 @@ struct AskLensView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
     }
 
-    private func draftCard(_ d: LensAI.Draft) -> some View {
+    private func draftCard(_ d: LensAI.Draft, item: UUID) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 ColorLabel("Draft email", Palette.blue)
@@ -182,7 +213,28 @@ struct AskLensView: View {
             Text(d.subject).font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
             Text(d.body).font(Theme.font(size: 13)).foregroundStyle(Theme.text2).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+            if let draftProblem { Text(draftProblem).font(Theme.font(size: 12)).foregroundStyle(Theme.amber) }
             HStack(spacing: 8) {
+                if logins.gmailReady {
+                    if filedDrafts.contains(item) {
+                        Label("In Gmail drafts", systemImage: "checkmark.circle.fill").font(Theme.font(size: 12)).foregroundStyle(Theme.teal)
+                        Button("Open Gmail drafts") { BackOffice.openGmailDrafts() }.buttonStyle(SecondaryButtonStyle())
+                    } else {
+                        Button(d.threadID == nil ? "Put in Gmail drafts" : "Put in Gmail drafts (as a reply)") {
+                            Task {
+                                do {
+                                    let token = try await logins.googleAccessToken()
+                                    _ = try await GmailAPI.createDraft(to: d.to, subject: d.subject, body: d.body, threadID: d.threadID, token: token)
+                                    filedDrafts.insert(item)
+                                    draftProblem = nil
+                                } catch {
+                                    draftProblem = (error as? LocalizedError)?.errorDescription ?? "Gmail didn't take the draft just now."
+                                }
+                            }
+                        }
+                        .buttonStyle(PrimaryButtonStyle())
+                    }
+                }
                 Button("Copy") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString("\(d.subject)\n\n\(d.body)", forType: .string)
