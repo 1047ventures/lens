@@ -502,7 +502,10 @@ final class ConnectionStore: ObservableObject {
 
     var ownerEmail: String {
         let saved = field("ownerEmail").trimmingCharacters(in: .whitespaces).lowercased()
-        return saved.isEmpty ? Self.defaultOwnerEmail : saved
+        if !saved.isEmpty { return saved }
+        // Not filled in: the Google account she signed in with is hers.
+        let google = (state.googleEmail ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        return google.isEmpty ? Self.defaultOwnerEmail : google
     }
 
     /// Until someone signs in, any account is theirs; the first Google sign-in becomes "your account".

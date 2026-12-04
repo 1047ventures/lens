@@ -399,8 +399,15 @@ enum ProjectRelevance {
 
     /// Once: the new rule for every project, and people Lens added by itself come off again.
     static func tidy(_ projects: ProjectStore) {
-        // Every launch: emails that don't involve anyone on the project come off.
-        for p in projects.projects { tidy(projects, projectID: p.id) }
+        // Every launch: Emma isn't one of the people on her own projects (that pulled every email she gets
+        // onto them), and emails that don't involve anyone on the project come off.
+        let own = mine.union([me.lowercased()]).filter { !$0.isEmpty }
+        for p in projects.projects {
+            for person in p.people ?? [] where own.contains(person.email.lowercased().trimmingCharacters(in: .whitespaces)) {
+                projects.removePerson(person, from: p.id)
+            }
+            tidy(projects, projectID: p.id)
+        }
         for p in projects.projects {
             let key = "projectTidy.v2.\(p.id.uuidString)"
             guard !UserDefaults.standard.bool(forKey: key) else { continue }

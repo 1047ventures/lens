@@ -536,6 +536,8 @@ final class GmailSync: ObservableObject {
 
     /// the user put an earlier email with the same people on a project: this one goes there too.
     private func linkByMemory(_ link: EmailThread, deals: DealStore, projects: ProjectStore) -> Bool {
+        // Her own address was once remembered too, which sent her other email to that project.
+        for key in remembered.keys where Self.isOwn(String(key.dropFirst("person:".count))) { remembered.removeValue(forKey: key) }
         let declined = notFor[link.id] ?? []
         let picks = Set(Self.emails(in: link).compactMap { remembered["person:" + $0] }
             .filter { id in !declined.contains(id) && projects.active.contains { $0.id == id } })
@@ -630,7 +632,14 @@ final class GmailSync: ObservableObject {
 
     /// The email addresses in a conversation (not the user's).
     static func emails(in link: EmailThread) -> [String] {
-        (link.people ?? []).map { GmailAPI.parseAddress($0).email }.filter { $0.contains("@") }
+        (link.people ?? []).map { GmailAPI.parseAddress($0).email }.filter { $0.contains("@") && !isOwn($0) }
+    }
+
+    /// One of the user's own addresses (the one she signed in with, or another she sends from).
+    static func isOwn(_ email: String) -> Bool {
+        let e = email.lowercased().trimmingCharacters(in: .whitespaces)
+        let me = ProjectRelevance.me.lowercased()
+        return (!me.isEmpty && e == me) || ProjectRelevance.mine.contains(e)
     }
 
     /// Without Claude: website forms, directories and emails that say "inquiry" become inquiry suggestions.
@@ -1187,8 +1196,28 @@ final class GmailSync: ObservableObject {
         blockedSenders = saved.blockedSenders ?? []
         blockedDomains = saved.blockedDomains ?? []
         taught = Set(saved.taught ?? [])
+        // Once: in Teach Lens, Return in the note box used to press "That's right", so a note saying "no" was
+        // saved as a yes. Those answers mean "not work".
+        if !UserDefaults.standard.bool(forKey: "teachReturnFix.v1") {
+            UserDefaults.standard.set(true, forKey: "teachReturnFix.v1")
+            var fixed = false
+            for i in decisions.indices where decisions[i].verdict == "right" && Self.saysNo(decisions[i].reason ?? "") {
+                decisions[i].verdict = "said it is not work"
+                fixed = true
+            }
+            if fixed { save() }
+        }
         // Suggestions from machines (app alerts, receipts) that got through before Lens knew better.
         suggestions.removeAll { s in s.senderEmail.map(Self.isMachine) ?? false }
+    }
+
+    /// A note that says no ("no", "nope", "na", "not it", "not relevant").
+    static func saysNo(_ note: String) -> Bool {
+        let t = note.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return false }
+        let first = t.split(whereSeparator: { !$0.isLetter }).first.map(String.init) ?? ""
+        if ["no", "nope", "na", "nah", "nothing", "not", "wrong"].contains(first) || first.hasPrefix("noo") { return true }
+        return [" not ", "not relevant", "not it", "not work", "clearly"].contains { (" " + t + " ").contains($0) }
     }
 
     private func save() {

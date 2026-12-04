@@ -13,6 +13,10 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.24", [
+            Item(icon: "envelope.badge", title: "Your own email stays yours",
+                 detail: "Lens now knows the Google account you signed in with is you, so you never count as a person on a project. Shopping, bank and app emails that piled onto a couple of projects come off by themselves. In Teach Lens, Return no longer presses That's right while you type a note, and the answers it got backwards now count as Not work."),
+        ]),
         ("2.0.23", [
             Item(icon: "calendar.badge.clock", title: "Key dates on every project",
                  detail: "Shoot days is now Key dates. Add as many dates as you need, each with a label: discovery call, full or half shoot day, review due, delivery, payment and more. The project shows what's next, Today shows the week's dates across all projects, and dates Lens finds in your calendar or email are offered with the right label."),
