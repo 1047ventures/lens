@@ -404,18 +404,15 @@ final class BackOffice: ObservableObject {
         let taken = Set(zelle.compactMap(\.txnID))
         let booked = money.bookPayment(amount: payment.amount, date: payment.date, description: description,
                                        projectID: p.id, category: incomeCategory(for: p, description: description),
-                                       note: "Zelle", skipping: taken)
+                                       note: "Zelle", method: "Zelle", skipping: taken)
         var updated = zelle[i]
         updated.status = .markedPaid
         updated.projectID = p.id
         updated.txnID = booked.id
         updated.txnAdded = booked.added
         updated.matchedLabel = p.client.isEmpty ? p.name : "\(p.client), \(p.name)"
-        // An open invoice on this project for exactly this amount is paid now too.
-        if let r = money.receivables.first(where: { $0.projectID == p.id && $0.paidOn == nil && abs($0.amount - payment.amount) < 0.01 }) {
-            money.markPaid(r, on: payment.date)
-            updated.receivableID = r.id
-        }
+        // The one open invoice on this project for exactly this amount: this payment pays it.
+        if let r = money.linkIfSure(booked.id) { updated.receivableID = r.id }
         zelle[i] = updated
         // Whoever sent it is on this project, so it shows on their page too.
         if let person = sender(of: payment) { people?.link(person, project: p.id) }
@@ -595,8 +592,19 @@ final class BackOffice: ObservableObject {
         save()
     }
 
+    /// The payment is for this invoice: it goes in Money as one payment linked to the invoice (or links the bank
+    /// line already there), so the invoice shows Paid and the money counts once.
     private func markPaid(_ r: Receivable, on date: Date, payment: inout ZellePayment) {
-        money?.markPaid(r, on: date)
+        let who = payment.payer.isEmpty ? (r.client.isEmpty ? "a client" : r.client) : Self.pretty(payment.payer)
+        let taken = Set(zelle.compactMap(\.txnID))
+        if let booked = money?.recordInvoicePayment(r.id, amount: payment.amount, date: date, method: "Zelle",
+                                                    description: "Zelle from \(who)", note: "Zelle", skipping: taken) {
+            payment.txnID = booked.id
+            payment.txnAdded = booked.added
+        }
+        if let r = money?.receivables.first(where: { $0.id == r.id }), r.paidOn == nil, abs(r.amount - payment.amount) < 0.01 {
+            money?.markPaid(r, on: date)
+        }
         payment.status = .markedPaid
         payment.receivableID = r.id
         payment.matchedLabel = "\(r.client), \(r.label)"

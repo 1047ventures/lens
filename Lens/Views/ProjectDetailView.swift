@@ -742,8 +742,8 @@ extension ProjectDetailView {
 
     private var moneySentences: [String] {
         let mine = money.receivables.filter { $0.projectID == project.id }
-        // Invoices marked paid, or money booked to the project in Money (a Zelle payment), whichever is more.
-        let paid = max(mine.filter { $0.paidOn != nil }.reduce(0) { $0 + $1.amount }, books.received)
+        // Only payments count as money in; an invoice is just what was billed.
+        let paid = books.received
         let total = books.price ?? (mine.isEmpty ? nil : mine.reduce(0) { $0 + $1.amount })
         let hours = project.totalHours
         var sentences: [String] = []

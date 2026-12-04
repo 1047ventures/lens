@@ -217,8 +217,8 @@ private struct OwedAgingBox: View {
     }
 
     var body: some View {
-        let unpaid = money.receivables.filter { $0.paidOn == nil }.sorted { $0.due < $1.due }
-        let total = unpaid.reduce(0) { $0 + $1.amount }
+        let unpaid = money.receivables.filter { money.openBalance($0) > 0.005 }.sorted { $0.due < $1.due }
+        let total = unpaid.reduce(0) { $0 + money.openBalance($1) }
         var buckets = [Bucket(id: 0, label: "Not due yet", color: Palette.mint),
                        Bucket(id: 1, label: "Up to 30 days late", color: Palette.gold),
                        Bucket(id: 2, label: "30 to 60 days late", color: Theme.amber),
@@ -226,7 +226,7 @@ private struct OwedAgingBox: View {
         for r in unpaid {
             let late = Ago.days(from: r.due)
             let i = late <= 0 ? 0 : late <= 30 ? 1 : late <= 60 ? 2 : 3
-            buckets[i].total += r.amount
+            buckets[i].total += money.openBalance(r)
             buckets[i].count += 1
         }
         let biggest = max(1, buckets.map(\.total).max() ?? 1)
@@ -1015,8 +1015,8 @@ private struct WeekChecklistBox: View {
             if let first = late.first {
                 let who = first.client.isEmpty ? first.label : first.client
                 list.append(Check(id: "overdue", done: false,
-                                  text: late.count == 1 ? "\(who)'s \(Money.short(first.amount)) is \(Ago.daysText(Ago.days(from: first.due))) late. A friendly reminder could help."
-                                                        : "\(late.count) payments are late, \(Money.short(late.reduce(0) { $0 + $1.amount })) in all. A friendly reminder could help.",
+                                  text: late.count == 1 ? "\(who)'s \(Money.short(money.openBalance(first))) is \(Ago.daysText(Ago.days(from: first.due))) late. A friendly reminder could help."
+                                                        : "\(late.count) payments are late, \(Money.short(late.reduce(0) { $0 + money.openBalance($1) })) in all. A friendly reminder could help.",
                                   fix: late.count == 1 && first.projectID != nil ? "Open the project" : "Open Money",
                                   go: late.count == 1 && first.projectID != nil ? { navigator.openProject(first.projectID!) } : { navigator.open(.money) }))
             } else {
