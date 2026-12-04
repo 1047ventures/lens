@@ -400,6 +400,39 @@ final class ZoomNotes: ObservableObject {
         }
     }
 
+    // MARK: Recordings on this Mac
+
+    /// True when Lens already has this call from Zoom or its email (same name, within two days).
+    func hasCall(title: String, date: Date) -> Bool {
+        guard let deals, let projects else { return false }
+        let probe = MeetingNote(id: "", title: title, date: date, summary: "", link: "")
+        return allNotes(deals: deals, projects: projects).contains { $0.id.hasPrefix("recording:") == false && Self.sameMeeting($0, probe) }
+    }
+
+    /// A call she recorded on this Mac, written up by MacRecordings. Filed like any other note: on its project
+    /// when Lens is sure, otherwise she's asked (recent calls) or it's kept for Ask Lens (older ones).
+    /// Returns false when Lens already had it.
+    @discardableResult
+    func fileRecording(_ note: MeetingNote) -> Bool {
+        guard let deals, let projects else { return false }
+        if handled.contains(note.id) || allNotes(deals: deals, projects: projects).contains(where: { $0.id == note.id }) { return false }
+        handled.insert(note.id)
+        defer { save() }
+        if dismissedStubs.contains(where: { $0.matches(note) }) { kept.append(note); return true }
+        switch match(note, deals: deals, projects: projects) {
+        case .sure(let dealID, let projectID):
+            place(note, dealID: dealID, projectID: projectID, auto: true)
+        case .maybe(let projectID):
+            if note.date > Date().addingTimeInterval(-Self.recentDays * 86400) {
+                unmatched.append(note)
+                if let projectID { suggested[note.id] = projectID }
+            } else {
+                kept.append(note)
+            }
+        }
+        return true
+    }
+
     /// Replaces a Gmail note with the full Zoom summary, keeping it wherever it already is.
     private func upgrade(_ old: MeetingNote, to new: MeetingNote, deals: DealStore, projects: ProjectStore) {
         var full = new
@@ -772,7 +805,7 @@ final class ZoomNotes: ObservableObject {
             projects?.attachNote(note, to: projectID)
             if auto {
                 projects?.logAutoFiled(AutoFiled(kind: .note, itemID: note.id, title: note.title,
-                                                 source: note.fromZoom ? "Zoom call" : "Zoom summary email"), on: projectID)
+                                                 source: note.fromRecording ? "Your recording" : note.fromZoom ? "Zoom call" : "Zoom summary email"), on: projectID)
             }
         }
         unmatched.removeAll { $0.id == note.id }

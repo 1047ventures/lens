@@ -206,7 +206,7 @@ struct MeetingNote: Codable, Hashable, Identifiable {
     var summary: String     // the email text, or the overview for a summary read from Zoom
     var link: String        // opens the summary email in Gmail, or the summary in Zoom
     // Added for summaries read straight from Zoom. Optional so older saved notes still load.
-    var source: String?                 // "zoom" when read from Zoom; nil for the Gmail email
+    var source: String?                 // "zoom" when read from Zoom, "recording" for one on this Mac; nil for the Gmail email
     var zoomMeetingID: String?          // Zoom's id for that one meeting (its uuid)
     var overview: String?
     var sections: [MeetingNoteSection]?
@@ -221,6 +221,8 @@ struct MeetingNote: Codable, Hashable, Identifiable {
     var fromZoom: Bool { source == "zoom" || source == "zoom_notes" }
     /// A call Emma recorded with Zoom My Notes (often a phone call).
     var fromMyNotes: Bool { source == "zoom_notes" }
+    /// A call Emma recorded on this Mac (Documents › Zoom), written up by Lens.
+    var fromRecording: Bool { source == "recording" }
 
     /// Everything in the note as plain text, for matching and for Ask Lens.
     var fullText: String {

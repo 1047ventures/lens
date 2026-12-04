@@ -139,6 +139,7 @@ struct ContentView: View {
     @StateObject private var navigator = Navigator()
     @StateObject private var gmail = GmailSync()
     @StateObject private var zoom = ZoomNotes()
+    @StateObject private var recordings = MacRecordings()
     @StateObject private var people = PeopleStore()
     @StateObject private var quotes = QuoteStore()
     @StateObject private var history = EmailHistory()
@@ -296,6 +297,7 @@ struct ContentView: View {
         .environmentObject(quotes)
         .environmentObject(history)
         .environmentObject(freshbooks)
+        .environmentObject(recordings)
         // Look at the remembered drive as soon as the app opens, so Today is current right away.
         .task {
             // People: everyone on a deal or project, kept up to date as those change.
@@ -307,6 +309,8 @@ struct ContentView: View {
             // Zoom AI summaries, straight from Zoom (or from Gmail until Zoom is connected): attach each to its deal or project.
             zoom.attach(deals: deals, projects: projects, logins: logins, ai: ai)
             ai.attachZoom(zoom)
+            // Calls recorded to this Mac (Documents › Zoom): listened to here, written up and filed like Zoom's own notes.
+            recordings.attach(zoom: zoom, ai: ai)
             ai.attachLogins(logins)
             ai.attachQuotes(quotes)
             // A deal that was attached to a project already past Quoting but never booked (an older way
@@ -340,6 +344,7 @@ struct ContentView: View {
             history.start()
             logins.importZoomClient()
             zoom.start()
+            recordings.start()
             // First time Lens opens, show the tour.
             if !UserDefaults.standard.bool(forKey: "tourSeen") { navigator.startTour() }
             Updater.shared.start()

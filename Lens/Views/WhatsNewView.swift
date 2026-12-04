@@ -13,6 +13,10 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.22", [
+            Item(icon: "waveform", title: "Calls you recorded on this Mac",
+                 detail: "Zoom calls you recorded to this Mac (in Documents, Zoom) now become meeting notes on the right project, written up like Zoom's own summaries. Lens listens on your Mac, so the audio never leaves it, and asks which project when it isn't sure."),
+        ]),
         ("2.0.21", [
             Item(icon: "equal.circle", title: "Each payment counts once",
                  detail: "When a FreshBooks invoice marked paid and the Zelle, Venmo or check that paid it both land on a project, Lens shows them as one payment, so Paid so far, Still owed and Money are right. If Lens isn't sure, it asks, and you can always split them again."),
