@@ -1,0 +1,27 @@
+# This repo is public: every pull request is checked for email addresses and Emma's private names
+# (listed in the PRIVATE_TERMS secret, which nobody outside can see). Runs on Linux, which is free.
+name: Privacy check
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  privacy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: No personal data in this change
+        env:
+          PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
+          PR_TEXT: ${{ github.event.pull_request.title }}
+            ${{ github.event.pull_request.body }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: git diff -U0 "$BASE" "$HEAD" | bash .github/privacy-check.sh

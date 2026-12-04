@@ -49,6 +49,19 @@ jobs:
             exit 1
           fi
 
+      - name: Keep personal data out of the public repo
+        env:
+          PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
+        run: |
+          # Use main's copy of the check, so a change can't skip it and older branches still get checked.
+          git show origin/main:.github/privacy-check.sh > "$RUNNER_TEMP/privacy-check.sh"
+          export PR_TEXT="$(gh pr view "$PR" --json title,body -q '.title + "\n" + .body')"
+          if ! gh pr diff "$PR" | bash "$RUNNER_TEMP/privacy-check.sh" > "$RUNNER_TEMP/privacy.log" 2>&1; then
+            cat "$RUNNER_TEMP/privacy.log"
+            gh pr comment "$PR" --body "This change includes personal details (an email address or a private name), and this repo is public, so it wasn't released. Ask Claude to swap them for made-up examples and push again."
+            exit 1
+          fi
+
       - name: Use the newest Xcode
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
 
