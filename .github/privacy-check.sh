@@ -19,7 +19,7 @@ if [ -n "${PRIVATE_TERMS:-}" ]; then
   while IFS= read -r term; do
     term=$(printf '%s' "$term" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
     [ -z "$term" ] && continue
-    if printf '%s\n' "$ADDED" | grep -qiF -- "$term"; then HITS=$((HITS + 1)); fi
+    if printf '%s\n' "$ADDED" | grep -qiwF -- "$term"; then HITS=$((HITS + 1)); fi
   done <<< "$PRIVATE_TERMS"
   if [ "$HITS" -gt 0 ]; then
     echo "::error::This change mentions $HITS private name(s) from the hidden list. Swap them for made-up examples."
