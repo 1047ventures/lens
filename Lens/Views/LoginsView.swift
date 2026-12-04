@@ -513,13 +513,14 @@ struct LoginsView: View {
                     "Under **API Keys**, click **Create Key**, name it Lens, and copy it.",
                     "Paste it below and click **Save**, then **Test**."]),
         .github: Info(
-            name: "GitHub (feature ideas)", icon: "lightbulb.fill",
-            covers: "When you ask Lens for a new feature, it lands straight in the developer's to-do list",
-            gets: ["Can open new Issues on Lens's private repo, and nothing else"],
-            never: "Can't see or change any code, and can't touch any other repo.",
-            steps: ["Developer: on GitHub, go to [Settings → Fine-grained tokens](https://github.com/settings/personal-access-tokens/new).",
-                    "Repository access: **Only select repositories → 1047ventures/lens**. Permissions: **Issues → Read and write**. Nothing else.",
-                    "Generate it, paste it below on this Mac, and Save. Until then, requests open an email to the developer instead."]),
+            name: "GitHub (feature ideas + your notes)", icon: "lightbulb.fill",
+            covers: "Feature ideas go straight to the developer's to-do list, and Ask Lens reads your private business notes",
+            gets: ["Can open new Issues on Lens's repo (public, so requests never include client details)",
+                   "Can read your private notes repo, so Ask Lens knows your voice, prices and priorities"],
+            never: "Can't change any code, can't change your notes, and can't touch any other repo.",
+            steps: ["Feature ideas: on GitHub, go to [Settings → Fine-grained tokens](https://github.com/settings/personal-access-tokens/new). Resource owner **1047ventures**, repository **1047ventures/lens**, permission **Issues → Read and write**. Paste it in the first box.",
+                    "Your notes: make a second token the same way. Resource owner **you**, repository **emma-hq** only, permission **Contents → Read-only**. Paste it in the second box.",
+                    "Each one is saved in this Mac's Keychain, never in Lens's files."]),
         .homeServer: Info(
             name: "Home server", icon: "server.rack",
             covers: "Local AI, storage, and the phone sidekick",
@@ -987,13 +988,32 @@ private struct ClaudeControls: View {
 private struct GitHubControls: View {
     @EnvironmentObject private var ai: LensAI
     @State private var token = ""
+    @State private var memoryToken = ""
+    @State private var reading = false
 
     var body: some View {
-        HStack(spacing: 10) {
-            SecureField(ai.hasGitHub ? "Token saved · paste a new one to replace it" : "github_pat_…", text: $token)
-                .textFieldStyle(.roundedBorder).frame(width: 320)
-            Button("Save") { ai.saveGitHubToken(token); token = "" }
-                .buttonStyle(SecondaryButtonStyle()).disabled(token.isEmpty)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                SecureField(ai.hasGitHub ? "Feature ideas token saved · paste a new one to replace it" : "Feature ideas token: github_pat_…", text: $token)
+                    .textFieldStyle(.roundedBorder).frame(width: 320)
+                Button("Save") { ai.saveGitHubToken(token); token = "" }
+                    .buttonStyle(SecondaryButtonStyle()).disabled(token.isEmpty)
+            }
+            HStack(spacing: 10) {
+                SecureField(ai.hasMemory ? "Notes token saved · paste a new one to replace it" : "Your notes token: github_pat_…", text: $memoryToken)
+                    .textFieldStyle(.roundedBorder).frame(width: 320)
+                Button(reading ? "Reading…" : "Save") {
+                    let value = memoryToken
+                    memoryToken = ""
+                    reading = true
+                    Task {
+                        await ai.saveMemoryToken(value)
+                        reading = false
+                    }
+                }
+                .buttonStyle(SecondaryButtonStyle()).disabled(memoryToken.isEmpty || reading)
+            }
+            Text(ai.memoryStatus).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
         }
     }
 }

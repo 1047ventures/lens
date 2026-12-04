@@ -10,6 +10,14 @@ changes Emma asks for arrive as GitHub issues titled `[Emma] …`.
 - Check it compiles: `xcodebuild -project Lens.xcodeproj -scheme Lens -configuration Debug build CODE_SIGNING_ALLOWED=NO`
 - Never commit `Lens.xcodeproj/project.pbxproj` changes by hand; regenerate it.
 
+## This repo is public
+Anyone can read the code, commits, pull requests and issues. Never put Emma's personal or business
+data in any of them: no client or people names, emails, phone numbers, addresses, prices she quoted,
+proposal text or anything from her notes. Use made-up examples ("Riverbend Land Trust", "$X",
+owner@example.com). Her real data lives only on her Mac (`~/Library/Application Support/Lens`) and in her
+private notes repo, which Lens reads at runtime (`Services/BusinessMemory.swift`) with a token from the Keychain.
+A privacy check on every pull request blocks email addresses and a private list of names.
+
 ## Rules
 - Emma's data lives in JSON files in `~/Library/Application Support/Lens`. Never break loading of
   existing data: new stored fields on Codable models must be Optional (or the type needs a

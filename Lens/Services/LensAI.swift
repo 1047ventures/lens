@@ -56,7 +56,6 @@ final class LensAI: ObservableObject {
     @Published private(set) var monthSpend: Double = 0
 
     static let model = "claude-opus-5-5"
-    static let sean = "someone@example.com"
     static let issuesRepo = "1047ventures/lens"
 
     var hasKey: Bool { !(Keychain.get("anthropic.apiKey") ?? "").isEmpty }
@@ -76,6 +75,8 @@ final class LensAI: ObservableObject {
     private var messages: [[String: Any]] = []
     private var decisions: [String: CheckedContinuation<Bool, Never>] = [:]
     private var spend = Spend()
+    /// "high" for big asks (proposals, plans, reviews, writing), "medium" for quick lookups. Set per question.
+    private var effort = "medium"
 
     init() { load() }
 
@@ -104,12 +105,12 @@ final class LensAI: ObservableObject {
     You help a freelance filmmaker and photographer (Emma) keep her business app (Lens) up to date. You get \
     summaries of her recent work email conversations, her recent call notes, and what's already in Lens \
     (projects, including quotes at the Quoting step, with their people and keywords). List each distinct job she has: one entry \
-    per job, merging all the emails and calls about it. Give a short name as she would say it ("NMC \
-    documentary", "Family First commercial photography", "Glow Studio", "Jenna Stone shoot"), \
+    per job, merging all the emails and calls about it. Give a short name as she would say it ("river \
+    documentary", "nonprofit family photography", "med spa content", "Maya Lopez shoot"), \
     the client, status (booked, ongoing, upcoming, potential, done), any shoot or event dates (YYYY-MM-DD), \
     the people on it with name, email and role (Client, Director, Producer, Crew, Interviewee, Editor, \
     Planning), keywords that show an email or call is about it (the client's name, the film's title, short \
-    names like "NMC" or "NWTV"), and one sentence on why you think so. If the job is already in Lens, set \
+    names like "RFD" or "MLS"), and one sentence on why you think so. If the job is already in Lens, set \
     existing_id to its id (still list new people and keywords). sure is true only when the emails or calls \
     clearly show a real job; a single vague mention is not sure. Leave out jobs that are done, and anything in \
     removed_before. Use "" for anything not known.
@@ -170,7 +171,7 @@ final class LensAI: ObservableObject {
     short bullet points (dates, scope, price agreed, deliverables, who does what); and every price Emma \
     quoted (amount in dollars, what it was for, date YYYY-MM-DD, status Sent, Accepted or Declined if the \
     replies make it clear, else ""). Also give project_name, a short name for the job as Emma would say it \
-    ("NMC documentary", "Jenna Stone shoot"), and work_status: booked (agreed, not started), ongoing (being \
+    ("river documentary", "Maya Lopez shoot"), and work_status: booked (agreed, not started), ongoing (being \
     shot or edited), upcoming (booked with a date ahead), potential (being discussed, not agreed), done \
     (finished and delivered) or other. Leave a field "" when it isn't in the emails. Plain English, no em dashes.
     """
@@ -236,6 +237,17 @@ final class LensAI: ObservableObject {
 
     func saveKey(_ key: String) {
         Keychain.set(key.trimmingCharacters(in: .whitespacesAndNewlines), for: "anthropic.apiKey")
+        objectWillChange.send()
+    }
+
+    var hasMemory: Bool { BusinessMemory.shared.hasToken }
+    var memoryStatus: String { BusinessMemory.shared.status }
+
+    /// The read-only token for the owner's private notes repo (her business background for Ask Lens).
+    func saveMemoryToken(_ token: String) async {
+        BusinessMemory.shared.saveToken(token)
+        objectWillChange.send()
+        await BusinessMemory.shared.refresh()
         objectWillChange.send()
     }
 
@@ -554,6 +566,13 @@ final class LensAI: ObservableObject {
             items.append(Item(kind: .error, text: "Connect Claude in Log-ins first (it needs an API key)."))
             return
         }
+        effort = Self.isBigAsk(trimmed) || !attachments.isEmpty ? "high" : "medium"
+        // Her business background: wait for it the first time, otherwise refresh quietly in the background.
+        if BusinessMemory.shared.text.isEmpty {
+            await BusinessMemory.shared.refreshIfStale()
+        } else {
+            Task { await BusinessMemory.shared.refreshIfStale() }
+        }
         let shown = attachments.isEmpty ? trimmed : trimmed + "\n" + attachments.map { "📎 " + $0.lastPathComponent }.joined(separator: "\n")
         items.append(Item(kind: .user, text: shown))
         let (fileBlocks, skipped) = await Task.detached { Attachments.blocks(for: attachments) }.value
@@ -620,6 +639,10 @@ final class LensAI: ObservableObject {
         request.setValue("server-side-fallback-2026-07-01,thinking-binding-controls-2026-08-01", forHTTPHeaderField: "anthropic-beta")
 
         var system: [[String: Any]] = [["type": "text", "text": Self.systemPrompt, "cache_control": ["type": "ephemeral"]]]
+        let memory = BusinessMemory.shared.text
+        if !memory.isEmpty {
+            system.append(["type": "text", "text": Self.memoryIntro + memory, "cache_control": ["type": "ephemeral"]])
+        }
         if let about = aboutOwner() { system.append(["type": "text", "text": about]) }
         if !notes.isEmpty {
             system.append(["type": "text", "text": "What the user has taught you (follow these):\n" +
@@ -631,8 +654,8 @@ final class LensAI: ObservableObject {
             "system": system,
             "tools": Self.tools,
             "messages": messages,
-            // Medium answers quickly and still thinks things through; high made her wait.
-            "output_config": ["effort": "medium"],
+            // Medium answers quick questions fast; big asks (proposals, plans, writing, files) get high.
+            "output_config": ["effort": effort],
             // Earlier reasoning that no longer matches the chat is dropped, not turned into an error for the user.
             "thinking": ["type": "adaptive", "block_binding": ["prefix_mismatch_behavior": "drop_block"]],
             "cache_control": ["type": "ephemeral"],
@@ -1147,12 +1170,15 @@ final class LensAI: ObservableObject {
             return ("Forgotten.", false)
         case "request_app_change":
             let title = str("title"), details = str("details")
-            guard await ask(id: id, tool: name, summary: "Send the developer a change request: \(title)") else { return ("The user skipped this.", false) }
-            var request = ChangeRequest(title: title, details: details)
+            // The Lens repo is public, so the request is cleaned of contact details and amounts, and the card shows exactly what will be posted.
+            let safeTitle = Self.publicSafe(title), safeDetails = Self.publicSafe(details)
+            let preview = safeDetails.count > 280 ? String(safeDetails.prefix(280)) + "…" : safeDetails
+            guard await ask(id: id, tool: name, summary: "Post this request on GitHub for the developer. Anyone can read it there.\n\(safeTitle)\n\(preview)") else { return ("The user skipped this.", false) }
+            var request = ChangeRequest(title: safeTitle, details: safeDetails)
             request.link = await fileRequest(request)
             requests.append(request)
             save()
-            return (request.link.map { "Sent: \($0)" } ?? "Saved, and an email to the developer was opened for the user to send.", false)
+            return (request.link.map { "Sent: \($0)" } ?? "Saved. GitHub isn't set up on this Mac, so the request was copied (or an email opened) for her to send to the developer.", false)
         default:
             return ("Unknown tool \(name).", true)
         }
@@ -1182,13 +1208,36 @@ final class LensAI: ObservableObject {
                 return link
             }
         }
-        var mail = URLComponents()
-        mail.scheme = "mailto"
-        mail.path = Self.sean
-        mail.queryItems = [URLQueryItem(name: "subject", value: "Lens change request: \(request.title)"),
-                           URLQueryItem(name: "body", value: body)]
-        if let url = mail.url { NSWorkspace.shared.open(url) }
+        // No token: email the developer if an address is set on this Mac (never in the code, the repo is public),
+        // otherwise copy the request so she can send it herself.
+        if let to = UserDefaults.standard.string(forKey: "developerEmail"), !to.isEmpty {
+            var mail = URLComponents()
+            mail.scheme = "mailto"
+            mail.path = to
+            mail.queryItems = [URLQueryItem(name: "subject", value: "Lens change request: \(request.title)"),
+                               URLQueryItem(name: "body", value: body)]
+            if let url = mail.url { NSWorkspace.shared.open(url) }
+        } else {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString("Lens change request: \(request.title)\n\n\(body)", forType: .string)
+        }
         return nil
+    }
+
+    /// Change requests are posted on a public repo. Strip what identifies people or money:
+    /// email addresses, phone numbers, web links other than GitHub's, and dollar amounts.
+    static func publicSafe(_ text: String) -> String {
+        var s = text
+        let rules: [(String, String)] = [
+            (#"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#, "[email]"),
+            (#"(\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}"#, "[phone]"),
+            (#"https?://(?!github\.com)[^\s)]+"#, "[link]"),
+            (#"\$\s?\d[\d,]*(\.\d+)?[kK]?"#, "\\$X"),
+        ]
+        for (pattern, replacement) in rules {
+            s = s.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+        }
+        return s
     }
 
     // MARK: Data shapes for Claude
@@ -1432,6 +1481,26 @@ final class LensAI: ObservableObject {
 
     // MARK: Prompt and tools (kept byte-for-byte stable so they cache)
 
+    static let memoryIntro = """
+    Background on the owner and her business, from her private notes (who she is, how she likes to work, her \
+    voice, brand, pricing references, clients, collaborators, ventures and current priorities). Use it to answer \
+    with her context and in her voice. Lens's own data, through the tools, is the record for people, projects, \
+    quotes and money: if the notes disagree with it, trust the tools and mention the difference. Dates in the \
+    notes say how current they are. These notes are private: never copy them into request_app_change.
+
+
+    """
+
+    /// Questions that deserve deeper thinking. Quick lookups stay fast.
+    static func isBigAsk(_ text: String) -> Bool {
+        if text.count > 280 { return true }
+        let lower = text.lowercased()
+        let words = ["proposal", "quote", "price", "pricing", "budget", "plan", "strategy", "draft", "write", "rewrite",
+                     "review", "compare", "analy", "outline", "brief", "script", "pitch", "contract", "scope",
+                     "workshop", "marketing", "content calendar", "case study", "should i", "help me think"]
+        return words.contains { lower.contains($0) }
+    }
+
     static let systemPrompt = """
     You are Lens, the assistant built into the owner's business app. The owner is a videographer and \
     photographer. Lens runs their projects (inquiries start at the Quoting step and move to booked gigs), \
@@ -1482,11 +1551,13 @@ final class LensAI: ObservableObject {
     - Drafting emails: write in her warm, direct voice, short paragraphs, and use draft_email. You never send email.
     - If she asks for something Lens can't do (a new screen, a new button, a different layout, a connection that \
     doesn't exist), offer request_app_change with a clear title and a full write-up to build from: \
-    what she wants, why, and an example. Once she approves, it is built and published automatically: Lens \
+    what she wants, why, and an example. Requests are posted publicly on GitHub, so describe only the feature: \
+    never name clients or people, and leave out emails, phone numbers, amounts and business details. Use made-up \
+    examples ("a client", "a $X quote"). Once she approves, it is built and published automatically: Lens \
     offers the update (Update ready, top right) usually within an hour. Tell her that. If it can't be built, the Lens developer follows up.
     - She can attach photos, PDFs and files, or paste a link. Read them directly (use web_fetch for links). \
     Photos of gear, receipts, contracts, shot lists, client briefs: work from what's actually in them.
-    - Hours and spending on a project ("how many hours on the CU documentary?", "what have I spent on it?"): \
+    - Hours and spending on a project ("how many hours on the river documentary?", "what have I spent on it?"): \
     find it with list_projects, then get_project and answer from its time and money.
     - You can see her screen. Each message comes with a picture of the Lens window as she sees it right now \
     (the screen she's on, its buttons and what's listed), plus a <screen> tag naming what she is looking at and \
@@ -1518,8 +1589,8 @@ final class LensAI: ObservableObject {
     """
 
     static let tools: [[String: Any]] = [
-        ["type": "web_search_20260209", "name": "web_search", "max_uses": 5],
-        ["type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 5],
+        ["type": "web_search_20260209", "name": "web_search", "max_uses": 10],
+        ["type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 10],
         tool("get_gear", "the owner's gear: every item with type, when bought, what they paid, serial, last service and how many shoots.", [:], []),
         tool("get_library", "Every drive, the Mac and the Photos app Lens knows: size, free space, how many videos, photos and edit projects, when last seen and scanned.", [:], []),
         tool("search_library", "Find folders on the owner's drives whose names or files match some words (a client, a place, a date like 2024-06). Works on unplugged drives too.",
@@ -1583,7 +1654,7 @@ final class LensAI: ObservableObject {
              ["note": ["type": "string"]], ["note"]),
         tool("forget", "Remove something Lens learned, by the id shown in brackets. The user approves first.",
              ["note_id": ["type": "string"]], ["note_id"]),
-        tool("request_app_change", "Send the Lens developer a request to change Lens itself (new feature, screen or fix). The user approves first.",
+        tool("request_app_change", "Send the Lens developer a request to change Lens itself (new feature, screen or fix). Posted publicly on GitHub: describe the feature only, with no client or people names, emails, phone numbers, amounts or business details. The user approves first.",
              ["title": ["type": "string"], "details": ["type": "string", "description": "What she wants, why, and an example"]],
              ["title", "details"]),
     ]

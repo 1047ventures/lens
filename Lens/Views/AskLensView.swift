@@ -17,8 +17,8 @@ struct AskLensView: View {
     private let suggestions = [
         "What needs my attention this week?",
         "Turn this DM into an inquiry: ",
-        "Draft a follow-up for the NMC proposal",
-        "What do I clear per hour on each NMC option?",
+        "Draft a follow-up for my latest proposal",
+        "What do I clear per hour on each option of my latest quote?",
     ]
 
     var body: some View {
