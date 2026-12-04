@@ -1014,14 +1014,14 @@ final class LensAI: ObservableObject {
                     d["money_out"] = Money.string(-txns.filter { $0.amount < 0 }.reduce(0) { $0 + $1.amount })
                 }
                 let owed = money.receivables.filter { $0.projectID == p.id && $0.paidOn == nil }
-                if !owed.isEmpty { d["still_owed"] = owed.map { "\($0.label) \(Money.string($0.amount)) due \(day($0.due))" } }
+                if !owed.isEmpty { d["still_owed"] = owed.map { "\($0.label) \(Money.string(money.openBalance($0))) due \(day($0.due))" } }
             }
             return (json(d), false)
         case "get_money":
             guard let money else { return ("Money isn't ready.", true) }
             let period = MoneyStore.Period.allCases.first { $0.rawValue.lowercased() == str("period").lowercased() } ?? .thisYear
             let inc = money.income(period), cash = money.cashFlow(period), bal = money.balance(period)
-            let open = money.receivables.filter { $0.paidOn == nil }.map { "\($0.client): \($0.label) \(Money.string($0.amount)) due \($0.due.formatted(date: .abbreviated, time: .omitted))" }
+            let open = money.receivables.filter { $0.paidOn == nil }.map { "\($0.client): \($0.label) \(Money.string(money.openBalance($0))) due \($0.due.formatted(date: .abbreviated, time: .omitted))" }
             return (json([
                 "period": period.rawValue,
                 "revenue": inc.revenue.map { "\($0.label): \(Money.string($0.amount))" }, "total_revenue": Money.string(inc.totalRevenue),

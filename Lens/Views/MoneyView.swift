@@ -88,8 +88,8 @@ struct MoneyView: View {
     private var simpleBoxes: [PageBox] {
         let inc = money.income(.thisMonth)
         let cameIn = inc.totalRevenue
-        let unpaid = money.receivables.filter { $0.paidOn == nil }.sorted { $0.due < $1.due }
-        let owed = unpaid.reduce(0) { $0 + $1.amount }
+        let unpaid = money.receivables.filter { money.openBalance($0) > 0.005 }.sorted { $0.due < $1.due }
+        let owed = unpaid.reduce(0) { $0 + money.openBalance($1) }
         let hasMonthActivity = !money.txns(in: .thisMonth).isEmpty
         let hasBank = !money.data.openings.isEmpty
         let bank = money.balance(.thisMonth).totalCash
@@ -119,7 +119,7 @@ struct MoneyView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(r.client.isEmpty ? r.label : r.client)
                                     .font(Theme.font(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                                Text("\(dollars(r.amount)), \(when)")
+                                Text("\(dollars(money.openBalance(r))), \(when)")
                                     .font(Theme.font(size: 14))
                                     .foregroundStyle(late ? Theme.coral : Theme.muted)
                             }
@@ -602,7 +602,7 @@ struct MoneyView: View {
         let paidDays = JobSpeed.toPaid(projects.projects, money: money)
         // Cash
         let bal = money.balance(range)
-        let openBills = money.receivables.filter { $0.paidOn == nil }
+        let openBills = money.receivables.filter { money.openBalance($0) > 0.005 }
         let overdue = openBills.filter { $0.due < Calendar.current.startOfDay(for: Date()) }
         let firstLate = overdue.sorted { $0.due < $1.due }.first
         // Gear
@@ -739,13 +739,13 @@ struct MoneyView: View {
     // MARK: Coming in
 
     private var comingIn: some View {
-        let open = money.receivables.filter { $0.paidOn == nil }.sorted { $0.due < $1.due }
+        let open = money.receivables.filter { money.openBalance($0) > 0.005 }.sorted { $0.due < $1.due }
         let today = Calendar.current.startOfDay(for: Date())
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 ColorLabel("Coming in", Theme.amber)
                 Spacer()
-                Text(Money.string(open.reduce(0) { $0 + $1.amount })).font(Theme.font(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.text2)
+                Text(Money.string(open.reduce(0) { $0 + money.openBalance($1) })).font(Theme.font(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.text2)
             }
             if open.isEmpty { Text("Nobody owes you anything right now.").font(Theme.font(size: 13)).foregroundStyle(Theme.muted) }
             ForEach(open) { r in
@@ -760,11 +760,14 @@ struct MoneyView: View {
                                     .background(Theme.coral.opacity(0.2)).foregroundStyle(Theme.coral).clipShape(Capsule())
                             }
                         }
-                        Text(r.label).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                        let partly = money.status(of: r) == .partlyPaid
+                        Text(partly ? "\(r.label), partly paid (\(Money.string(r.amount)) billed)" : r.label)
+                            .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
                     }
                     Spacer()
-                    Text(Money.string(r.amount)).font(Theme.font(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.text2)
-                    Button("Paid") { money.markPaid(r); show("Marked \(r.client) paid") }.buttonStyle(SecondaryButtonStyle())
+                    Text(Money.string(money.openBalance(r))).font(Theme.font(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.text2)
+                    Button("Paid") { money.markInvoicePaid(r); show("Marked \(r.client) paid") }.buttonStyle(SecondaryButtonStyle())
+                        .help("Records the payment for what's left on this invoice, or links the bank line for it if it's already in Money.")
                 }
                 .padding(.vertical, 4)
             }

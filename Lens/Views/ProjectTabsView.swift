@@ -673,7 +673,7 @@ struct ProjectMoneyTab: View {
                         HStack {
                             Text(r.label).foregroundStyle(Theme.text2)
                             Spacer()
-                            Text("\(Money.string(r.amount)) · due \(r.due.formatted(date: .abbreviated, time: .omitted))")
+                            Text("\(Money.string(money.openBalance(r))) · due \(r.due.formatted(date: .abbreviated, time: .omitted))")
                                 .foregroundStyle(r.due < Date() ? Theme.amber : Theme.muted)
                         }
                         .font(Theme.font(size: 13))
@@ -706,13 +706,13 @@ struct ProjectMoneyTab: View {
         .panel(padding: 22)
     }
 
-    /// With a price: the price less what's come in (income here, or invoices marked paid). Otherwise the open invoices.
+    /// With a price: the price less the payments that came in (never invoice amounts). Otherwise what's still
+    /// open on the invoices.
     private func stillOwed(price: Double?, moneyIn: Double, open: [Receivable]) -> Double {
-        let openTotal = open.reduce(0) { $0 + $1.amount }
+        let openTotal = open.reduce(0) { $0 + money.openBalance($1) }
         guard let price, price > 0 else { return openTotal }
-        let paidInvoices = money.receivables.filter { $0.projectID == project.id && $0.paidOn != nil }.reduce(0) { $0 + $1.amount }
         let income = money.txns.filter { $0.projectID == project.id && $0.amount > 0 && $0.category.group == .income }.reduce(0) { $0 + $1.amount }
-        return max(0, price - max(income, paidInvoices))
+        return max(0, price - income)
     }
 
     private func figure(_ label: String, _ value: String) -> some View {

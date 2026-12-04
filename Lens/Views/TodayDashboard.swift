@@ -58,8 +58,8 @@ struct TodayNumbers {
             return Day(date: date, income: list.reduce(0) { $0 + $1.amount }, count: list.count)
         }
 
-        let unpaid = money.receivables.filter { $0.paidOn == nil }
-        owed = unpaid.reduce(0) { $0 + $1.amount }
+        let unpaid = money.receivables.filter { money.openBalance($0) > 0.005 }
+        owed = unpaid.reduce(0) { $0 + money.openBalance($1) }
         owedCount = unpaid.count
         overdueCount = unpaid.filter { $0.due < now }.count
 

@@ -192,7 +192,7 @@ struct TodayView: View {
                          color: Palette.orchid) { navigator.open(.projects) }
             },
             TileOption(id: "onTheWay", label: "On the way", about: "Money you're owed that isn't late yet, next to what's already in hand.") {
-                StatTile(label: "On the way", value: onTheWay.isEmpty ? "None" : Money.short(onTheWay.reduce(0) { $0 + $1.amount }),
+                StatTile(label: "On the way", value: onTheWay.isEmpty ? "None" : Money.short(onTheWay.reduce(0) { $0 + money.openBalance($1) }),
                          note: hasBooks ? "\(Money.short(cash)) already in hand" : onTheWay.isEmpty ? "Nothing waiting right now" : "\(onTheWay.count) not due yet",
                          color: Palette.gold, action: toMoney)
             },
@@ -202,7 +202,7 @@ struct TodayView: View {
                          color: Theme.amber, action: toMoney)
             },
             TileOption(id: "overdue", label: "Overdue", about: "Money that should already have been paid.") {
-                StatTile(label: "Overdue", value: late.isEmpty ? "None" : Money.short(late.reduce(0) { $0 + $1.amount }),
+                StatTile(label: "Overdue", value: late.isEmpty ? "None" : Money.short(late.reduce(0) { $0 + money.openBalance($1) }),
                          note: late.isEmpty ? "nothing late" : late.map(\.client).filter { !$0.isEmpty }.joined(separator: ", "),
                          color: late.isEmpty ? Theme.amber : Theme.coral, noteColor: late.isEmpty ? Theme.text3 : Theme.coral) {
                     if let id = late.first?.projectID { navigator.openProject(id) } else { navigator.open(.money) }
