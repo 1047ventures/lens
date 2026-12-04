@@ -176,12 +176,18 @@ struct DepositCard: View {
                         }
                     }
                 } else {
+                    let extra = money.folded(into: t.id)
                     VStack(alignment: .leading, spacing: 6) {
-                        row(t.date, t.amount, paymentText(t)) {
+                        row(t.date, t.amount, extra.isEmpty ? paymentText(t) : describe(t, extra: extra)) {
                             if t.invoiceID != nil {
                                 Button("Unlink") { money.unlink(t.id) }
                                     .buttonStyle(.link).font(Theme.font(size: 12))
                                     .help("This payment isn't for that invoice. The money stays; the invoice is open again.")
+                            }
+                            if !extra.isEmpty {
+                                Button("Not the same payment") { money.unlink(t) }
+                                    .buttonStyle(.link).font(Theme.font(size: 12))
+                                    .help("Lens put two records of money together as one payment. Count each one on its own instead.")
                             }
                             Button { editText = String(format: "%.2f", t.amount); editingTxn = t.id } label: {
                                 Image(systemName: "pencil").foregroundStyle(Theme.muted)
@@ -199,6 +205,9 @@ struct DepositCard: View {
                             }
                             .padding(.leading, 66)
                         }
+                    }
+                    ForEach(maybeSame.filter { anchor($0).id == t.id }) { m in
+                        askSame(m)
                     }
                 }
             }
@@ -264,6 +273,55 @@ struct DepositCard: View {
 
     private func number(_ text: String) -> Double? {
         Double(text.filter { $0.isNumber || $0 == "." })
+    }
+
+    /// Pairs on this project that might be one payment recorded twice, for her to say.
+    private var maybeSame: [MoneyStore.PossibleSame] { money.possibleSamePayments(projectID: project.id) }
+
+    /// The question shows under the payment itself (not the FreshBooks invoice).
+    private func anchor(_ m: MoneyStore.PossibleSame) -> Txn { m.keep.isFreshBooks ? m.fold : m.keep }
+
+    private func askSame(_ m: MoneyStore.PossibleSame) -> some View {
+        let other = anchor(m).id == m.keep.id ? m.fold : m.keep
+        let day = other.date.formatted(.dateTime.month(.abbreviated).day())
+        let what = other.invoiceNumber.map { "invoice #\($0) (\(day))" } ?? "\(other.description) on \(day)"
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "questionmark.circle").foregroundStyle(Theme.amber)
+            Text("Is this the same payment as \(what)?")
+                .font(Theme.font(size: 13)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Same payment") { money.markSame(m) }.buttonStyle(PrimaryButtonStyle())
+            Button("Different payments") { money.markDifferent(m.keep, m.fold) }.buttonStyle(SecondaryButtonStyle())
+        }
+        .padding(.leading, 66)
+    }
+
+    /// The words on a payment line. One payment recorded in two places reads as one line:
+    /// "Deposit: FreshBooks invoice #N, paid by Zelle on Dec 2".
+    private func describe(_ t: Txn, extra: [Txn]) -> String {
+        let plain = t.description.isEmpty ? (t.note ?? "Payment") : t.description
+        guard !extra.isEmpty else { return plain }
+        let all = [t] + extra
+        let label = payments.first?.id == t.id ? "Deposit" : "Payment"
+        let paid = all.first { !$0.isFreshBooks }
+        if let invoice = all.first(where: { $0.isFreshBooks })?.invoiceNumber, let paid {
+            let day = paid.date.formatted(.dateTime.month(.abbreviated).day())
+            return "\(label): FreshBooks invoice #\(invoice), paid by \(Self.how(paid)) on \(day)"
+        }
+        return "\(label): \(plain), recorded twice and counted once"
+    }
+
+    /// How a payment was made: Zelle, Venmo, a check, from what Lens knows about the line.
+    private static func how(_ t: Txn) -> String {
+        let ways = ["Zelle", "Venmo", "PayPal", "Check", "Cash", "Bank transfer"]
+        let text = "\(t.note ?? "") \(t.description)".lowercased()
+        if let way = ways.first(where: { text.contains($0.lowercased()) }) { return way == "Check" || way == "Cash" || way == "Bank transfer" ? way.lowercased() : way }
+        switch t.account {
+        case .venmo: return "Venmo"
+        case .paypal: return "PayPal"
+        case .cash: return "cash"
+        default: return "bank deposit"
+        }
     }
 
     private func saveEdit(_ t: Txn) {

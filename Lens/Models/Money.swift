@@ -95,6 +95,20 @@ struct Txn: Codable, Identifiable, Hashable {
     var notInvoices: [UUID]? = nil
     /// How it was paid ("Zelle", "Check", "FreshBooks online payment"). Nil for older lines.
     var method: String? = nil
+    /// The same money as another line (a FreshBooks invoice marked paid and the Zelle that paid it). This line is
+    /// kept for its details but only the other one counts. Optional so older books still load.
+    var sameAs: UUID? = nil
+    /// Lines she said are different payments, so Lens never puts them together. Optional so older books still load.
+    var notSameAs: [UUID]? = nil
+
+    /// A FreshBooks invoice marked paid, rather than the payment itself.
+    var isFreshBooks: Bool { note?.hasPrefix("freshbooks:invoice:") == true }
+    /// The invoice number in a FreshBooks line ("… paid invoice 0042 (FreshBooks)").
+    var invoiceNumber: String? {
+        guard isFreshBooks, let r = description.range(of: "paid invoice ") else { return nil }
+        let rest = description[r.upperBound...]
+        return String(rest.prefix { $0 != " " })
+    }
 }
 
 /// An invoice: money a client was billed (a deposit or a balance), with a due date. What actually came in
@@ -195,4 +209,6 @@ struct MoneyData: Codable {
     var gear: [GearItem] = []
     /// What she'd like to keep each month, after costs. Optional so older books still load.
     var monthlyGoal: Double?
+    /// FreshBooks payments she removed, so the next sync doesn't bring them back. Optional so older books still load.
+    var removedNotes: [String]?
 }

@@ -13,9 +13,15 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
-        ("2.0.21", [
+        ("2.0.22", [
             Item(icon: "doc.text", title: "Invoices and payments, kept apart",
                  detail: "On a project, Deposit and payments now shows what you billed and what actually came in as two lists. Each payment can be tied to the invoice it pays, and the invoice shows Sent, Partly paid, Paid or Overdue. Only payments count toward Paid so far and your Money totals, so nothing is counted twice. When Lens isn't sure, it asks: Is this the payment for invoice #N?"),
+        ]),
+        ("2.0.21", [
+            Item(icon: "return", title: "Longer messages to Lens",
+                 detail: "In Ask Lens and Talk pricing with Lens, Shift and Return starts a new line, and Return sends. The box grows as you write, so lists and several points fit in one message."),
+            Item(icon: "equal.circle", title: "Each payment counts once",
+                 detail: "When a FreshBooks invoice marked paid and the Zelle, Venmo or check that paid it both land on a project, Lens shows them as one payment, so Paid so far, Still owed and Money are right. If Lens isn't sure, it asks, and you can always split them again."),
         ]),
         ("2.0.19", [
             Item(icon: "arrow.left.and.right", title: "Money fits, for real",

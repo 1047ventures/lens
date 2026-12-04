@@ -13,7 +13,9 @@ final class MoneyStore: ObservableObject {
         splitInvoicesAndPayments()
     }
 
-    var txns: [Txn] { data.txns }
+    /// Every line that counts. A payment recorded twice (a FreshBooks invoice marked paid and the Zelle that paid
+    /// it) counts once: the extra line is folded into the other (`sameAs`) and left out here.
+    var txns: [Txn] { data.txns.filter { $0.sameAs == nil } }
     var gear: [GearItem] { data.gear }
     var receivables: [Receivable] { data.receivables }
     var monthlyGoal: Double? { data.monthlyGoal }
@@ -46,7 +48,7 @@ final class MoneyStore: ObservableObject {
     func balance(_ period: Period) -> Balance { balance(period.range()) }
 
     func txns(in r: Span) -> [Txn] {
-        return data.txns.filter { $0.date >= r.start && $0.date < r.end }.sorted { $0.date > $1.date }
+        return txns.filter { $0.date >= r.start && $0.date < r.end }.sorted { $0.date > $1.date }
     }
 
     // MARK: - Statements
@@ -86,7 +88,7 @@ final class MoneyStore: ObservableObject {
 
     /// Where did the cash go? Only accounts that hold cash; ties out start to end exactly.
     func cashFlow(_ r: Span) -> CashFlow {
-        let list = data.txns.filter { $0.account.isCash && $0.date >= r.start && $0.date < r.end }
+        let list = txns.filter { $0.account.isCash && $0.date >= r.start && $0.date < r.end }
         func sum(_ groups: Set<MoneyCategory.Group>) -> Double {
             list.filter { groups.contains($0.category.group) }.reduce(0) { $0 + $1.amount }
         }
@@ -121,7 +123,7 @@ final class MoneyStore: ObservableObject {
     func accountBalance(_ account: MoneyAccount, before date: Date) -> Double {
         let opening = data.openings[account.rawValue] ?? 0
         let since = data.openingDate ?? .distantPast
-        return opening + data.txns.filter { $0.account == account && $0.date >= since && $0.date < date }.reduce(0) { $0 + $1.amount }
+        return opening + txns.filter { $0.account == account && $0.date >= since && $0.date < date }.reduce(0) { $0 + $1.amount }
     }
 
     func cashBalance(before date: Date) -> Double {
@@ -171,6 +173,7 @@ final class MoneyStore: ObservableObject {
         }
         if changed {
             UserDefaults.standard.set(Array(done), forKey: key)
+            linkSamePayments()
             save()
         }
     }
@@ -198,17 +201,19 @@ final class MoneyStore: ObservableObject {
     /// download already has it (same amount within a few days) or it was added before. True when added.
     @discardableResult
     func addOutsideIncome(amount: Double, date: Date, description: String, projectID: UUID?, note: String) -> Bool {
-        guard amount > 0, !data.txns.contains(where: { $0.note == note }) else { return false }
+        guard amount > 0, !data.txns.contains(where: { $0.note == note }),
+              !(data.removedNotes ?? []).contains(note) else { return false }
         if let i = data.txns.firstIndex(where: { t in
             t.amount > 0 && abs(t.amount - amount) < 0.005 && abs(t.date.timeIntervalSince(date)) < 5 * 86400
         }) {
-            if data.txns[i].projectID == nil, let projectID { data.txns[i].projectID = projectID; save() }
+            if data.txns[i].projectID == nil, let projectID { data.txns[i].projectID = projectID; linkSamePayments(); save() }
             return false
         }
         var t = Txn(date: date, amount: amount, description: description, account: .checking,
                     category: .otherIncome, projectID: projectID, note: note)
         t.addedByHand = true
         data.txns.append(t)
+        linkSamePayments()
         save()
         return true
     }
@@ -234,9 +239,11 @@ final class MoneyStore: ObservableObject {
         guard let i = data.txns.firstIndex(where: { $0.id == id }), amount > 0 else { return }
         data.txns[i].amount = data.txns[i].amount < 0 ? -amount : amount
         if let invoice = data.txns[i].invoiceID { settle(invoice, reopen: true) }
+        linkSamePayments()
         save()
     }
 
+    /// Moves a line to a project (or off one). Lines folded into it are the same payment, so they move with it.
     func setProject(_ txn: Txn, _ projectID: UUID?) {
         guard let i = data.txns.firstIndex(where: { $0.id == txn.id }) else { return }
         data.txns[i].projectID = projectID
@@ -246,6 +253,9 @@ final class MoneyStore: ObservableObject {
             data.txns[i].invoiceID = nil
             settle(invoice, reopen: true)
         }
+        data.txns[i].sameAs = nil
+        for j in data.txns.indices where data.txns[j].sameAs == txn.id { data.txns[j].projectID = projectID }
+        linkSamePayments()
         save()
     }
 
@@ -282,14 +292,17 @@ final class MoneyStore: ObservableObject {
             data.txns[i].projectID = projectID
             if data.txns[i].category.group != .income { data.txns[i].category = category }
             if data.txns[i].method == nil { data.txns[i].method = method }
+            let id = data.txns[i].id
+            linkSamePayments()
             save()
-            return (data.txns[i].id, false)
+            return (id, false)
         }
         var t = Txn(date: date, amount: abs(amount), description: description, account: .checking,
                     category: category, projectID: projectID, note: note)
         t.addedByHand = true
         t.method = method
         data.txns.append(t)
+        linkSamePayments()
         save()
         return (t.id, true)
     }
@@ -299,21 +312,130 @@ final class MoneyStore: ObservableObject {
     func unbookPayment(_ id: UUID, added: Bool) {
         guard let i = data.txns.firstIndex(where: { $0.id == id }) else { return }
         let invoice = data.txns[i].invoiceID
+        // Anything folded into it (a FreshBooks invoice marked paid) is still real money, so it counts again.
+        for j in data.txns.indices where data.txns[j].sameAs == id { data.txns[j].sameAs = nil }
         if added, data.txns[i].addedByHand == true { data.txns.remove(at: i) } else {
             data.txns[i].projectID = nil
             data.txns[i].invoiceID = nil
+            data.txns[i].sameAs = nil
         }
         if let invoice { settle(invoice, reopen: true) }
+        linkSamePayments()
         save()
     }
 
-    /// Only for expenses typed in by hand; statement lines stay in the books.
+    /// Only for lines typed in by hand (or added by Lens); statement lines stay in the books. A payment that was
+    /// recorded twice goes as a whole: its extra lines go too, and a FreshBooks one won't come back on the next sync.
     func deleteHandAdded(_ txn: Txn) {
         guard txn.addedByHand == true else { return }
-        data.txns.removeAll { $0.id == txn.id }
+        let folded = data.txns.filter { $0.sameAs == txn.id }
+        forget(txn)
+        for f in folded {
+            if f.addedByHand == true { forget(f) }
+            else if let j = data.txns.firstIndex(where: { $0.id == f.id }) { data.txns[j].sameAs = nil }
+        }
         if let invoice = txn.invoiceID { settle(invoice, reopen: true) }
-        if let file = txn.receiptFile { try? FileManager.default.removeItem(at: Self.receiptsFolder.appendingPathComponent(file)) }
         save()
+    }
+
+    private func forget(_ txn: Txn) {
+        data.txns.removeAll { $0.id == txn.id }
+        if txn.isFreshBooks, let note = txn.note { data.removedNotes = (data.removedNotes ?? []) + [note] }
+        if let file = txn.receiptFile { try? FileManager.default.removeItem(at: Self.receiptsFolder.appendingPathComponent(file)) }
+    }
+
+    // MARK: - One payment, recorded twice
+
+    /// How far apart two lines can be and still be one payment.
+    static let samePaymentWindow: TimeInterval = 14 * 86400
+
+    /// Where a line came from: the bank download, a payment she or Lens recorded (by hand, from a Zelle email),
+    /// or a FreshBooks invoice marked paid.
+    private static func source(_ t: Txn) -> Int { t.isFreshBooks ? 2 : (t.addedByHand == true ? 1 : 0) }
+
+    /// Which of two lines for one payment is the one that counts: the bank line first, then the payment itself,
+    /// then the FreshBooks invoice. The other one is folded into it.
+    static func keeps(_ a: Txn, over b: Txn) -> Bool {
+        let sa = source(a), sb = source(b)
+        return sa != sb ? sa < sb : a.date <= b.date
+    }
+
+    /// Could these be one payment? Money in on the same project, the same amount, about two weeks apart at most,
+    /// recorded in different places, and she hasn't said they're different.
+    private static func couldBeSame(_ a: Txn, _ b: Txn) -> Bool {
+        a.id != b.id && a.projectID != nil && a.projectID == b.projectID
+            && a.amount > 0 && b.amount > 0 && a.category.group == .income && b.category.group == .income
+            && abs(a.amount - b.amount) < 0.005 && abs(a.date.timeIntervalSince(b.date)) <= samePaymentWindow
+            && source(a) != source(b)
+            && !(a.notSameAs ?? []).contains(b.id) && !(b.notSameAs ?? []).contains(a.id)
+    }
+
+    /// Folds together lines that are clearly one payment: each has no other possible match, and they're
+    /// within a week of each other. Anything less certain is left for her to say (`possibleSamePayments`).
+    @discardableResult
+    private func linkSamePayments() -> Bool {
+        let counted = txns.filter { $0.projectID != nil && $0.amount > 0 && $0.category.group == .income }
+        var changed = false
+        for (_, list) in Dictionary(grouping: counted, by: { $0.projectID! }) where list.count > 1 {
+            for a in list {
+                let matches = list.filter { Self.couldBeSame(a, $0) }
+                guard matches.count == 1, let b = matches.first,
+                      list.filter({ Self.couldBeSame(b, $0) }).count == 1,
+                      abs(a.date.timeIntervalSince(b.date)) <= 7 * 86400 else { continue }
+                let (keep, fold) = Self.keeps(a, over: b) ? (a, b) : (b, a)
+                guard let i = data.txns.firstIndex(where: { $0.id == fold.id }), data.txns[i].sameAs == nil,
+                      data.txns.first(where: { $0.id == keep.id })?.sameAs == nil else { continue }
+                data.txns[i].sameAs = keep.id
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    /// Two lines on a project that might be one payment, for her to say. `keep` is the one that would count.
+    struct PossibleSame: Identifiable {
+        let keep: Txn
+        let fold: Txn
+        var id: String { keep.id.uuidString + fold.id.uuidString }
+    }
+
+    func possibleSamePayments(projectID: UUID) -> [PossibleSame] {
+        let list = txns.filter { $0.projectID == projectID && $0.amount > 0 && $0.category.group == .income }
+        var out: [PossibleSame] = []
+        for (n, a) in list.enumerated() {
+            for b in list[(n + 1)...] where Self.couldBeSame(a, b) {
+                out.append(Self.keeps(a, over: b) ? PossibleSame(keep: a, fold: b) : PossibleSame(keep: b, fold: a))
+            }
+        }
+        return out
+    }
+
+    /// The extra lines folded into this one (the same payment, recorded somewhere else too).
+    func folded(into id: UUID) -> [Txn] {
+        data.txns.filter { $0.sameAs == id }.sorted { $0.date < $1.date }
+    }
+
+    /// She said these are one payment: only `keep` counts from now on.
+    func markSame(_ match: PossibleSame) {
+        guard let i = data.txns.firstIndex(where: { $0.id == match.fold.id }) else { return }
+        data.txns[i].sameAs = match.keep.id
+        for j in data.txns.indices where data.txns[j].sameAs == match.fold.id { data.txns[j].sameAs = match.keep.id }
+        save()
+    }
+
+    /// She said these are two different payments: both count, and Lens won't ask again.
+    func markDifferent(_ a: Txn, _ b: Txn) {
+        for (x, y) in [(a.id, b.id), (b.id, a.id)] {
+            guard let i = data.txns.firstIndex(where: { $0.id == x }) else { continue }
+            if data.txns[i].sameAs == y { data.txns[i].sameAs = nil }
+            data.txns[i].notSameAs = Array(Set((data.txns[i].notSameAs ?? []) + [y]))
+        }
+        save()
+    }
+
+    /// Takes apart a payment Lens put together by mistake: every line counts on its own again.
+    func unlink(_ keep: Txn) {
+        for f in folded(into: keep.id) { markDifferent(keep, f) }
     }
 
     static var receiptsFolder: URL {
@@ -386,7 +508,9 @@ final class MoneyStore: ObservableObject {
 
     /// What's come in toward an invoice: the payments linked to it (before a date, if given).
     func paidToward(_ r: Receivable, before date: Date = .distantFuture) -> Double {
-        data.txns.filter { $0.invoiceID == r.id && $0.amount > 0 && $0.date < date }.reduce(0) { $0 + $1.amount }
+        // One payment recorded twice counts once: a folded line stands for the line it was folded into.
+        let ids = Set(data.txns.filter { $0.invoiceID == r.id && $0.amount > 0 && $0.date < date }.map { $0.sameAs ?? $0.id })
+        return data.txns.filter { ids.contains($0.id) }.reduce(0) { $0 + $1.amount }
     }
 
     /// What's still owed on an invoice: nothing once it's paid, otherwise the amount less the payments linked to it.
@@ -559,7 +683,7 @@ final class MoneyStore: ObservableObject {
             guard fb.amount > 0, fb.invoiceID == nil, let note = fb.note, note.hasPrefix(prefix),
                   let rid = map[String(note.dropFirst(prefix.count))].flatMap(UUID.init(uuidString:)),
                   let r = data.receivables.first(where: { $0.id == rid }) else { continue }
-            let real = data.txns.indices.filter { j in
+            let nearest = data.txns.indices.filter { j in
                 let t = data.txns[j]
                 return j != i && !extra.contains(t.id) && t.amount > 0 && t.account.isCash && t.invoiceID == nil
                     && !(t.note ?? "").hasPrefix(prefix)
@@ -567,6 +691,9 @@ final class MoneyStore: ObservableObject {
                     && (t.projectID == nil || fb.projectID == nil || t.projectID == fb.projectID)
                     && [.income, .unsorted].contains(t.category.group)
             }.min { abs(data.txns[$0].date.timeIntervalSince(fb.date)) < abs(data.txns[$1].date.timeIntervalSince(fb.date)) }
+            // Already put together as one payment (the FreshBooks line folded into the real one): use that one.
+            let same = fb.sameAs.flatMap { id in data.txns.firstIndex { $0.id == id && $0.invoiceID == nil && $0.amount > 0 } }
+            let real = same ?? nearest
             if let j = real, fb.addedByHand == true {
                 attach(j, to: r)
                 if data.txns[j].projectID == nil { data.txns[j].projectID = fb.projectID }
@@ -578,6 +705,7 @@ final class MoneyStore: ObservableObject {
             touched.insert(rid)
         }
         data.txns.removeAll { extra.contains($0.id) }
+        for j in data.txns.indices where data.txns[j].sameAs.map(extra.contains) == true { data.txns[j].sameAs = nil }
         for rid in touched { settle(rid) }
         UserDefaults.standard.set(true, forKey: key)
         if !touched.isEmpty { save() }
@@ -732,7 +860,15 @@ final class MoneyStore: ObservableObject {
         decoder.dateDecodingStrategy = .iso8601
         guard let raw = try? Data(contentsOf: DealStore.url("money.json")) else { return }
         do { data = try decoder.decode(MoneyData.self, from: raw) }
-        catch { NSLog("Lens: couldn't read money.json: \(error)") }
+        catch { NSLog("Lens: couldn't read money.json: \(error)"); return }
+        // A line folded into one that's gone counts again.
+        let ids = Set(data.txns.map(\.id))
+        var changed = false
+        for i in data.txns.indices where data.txns[i].sameAs.map({ !ids.contains($0) }) == true {
+            data.txns[i].sameAs = nil
+            changed = true
+        }
+        if linkSamePayments() || changed { save() }
     }
 
     private func save() {
