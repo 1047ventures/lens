@@ -822,6 +822,39 @@ final class ConnectionStore: ObservableObject {
         }.sorted { $0.start < $1.start }
     }
 
+    /// Adds an event to her own calendar through the Mac's Calendar app (which syncs to her Google account).
+    /// No invitations: there are never other people on it. Returns the event's id, so it can be taken back off.
+    func addCalendarEvent(title: String, start: Date, end: Date, allDay: Bool, location: String, notes: String) async throws -> (id: String, calendar: String) {
+        if calendarAccess != .fullAccess { await requestCalendar() }
+        guard calendarAccess == .fullAccess else {
+            throw GoogleAuth.Failure(message: "Lens isn't allowed to use Calendar yet. Open System Settings, Privacy & Security, Calendars, and turn on Lens.")
+        }
+        let mine = ownerEmail.lowercased()
+        let writable = eventStore.calendars(for: .event).filter(\.allowsContentModifications)
+        // Her own Google calendar first (it's named for her address), then the Mac's default.
+        guard let calendar = writable.first(where: { !mine.isEmpty && $0.title.lowercased() == mine })
+                ?? writable.first(where: { !mine.isEmpty && $0.source.title.lowercased() == mine })
+                ?? eventStore.defaultCalendarForNewEvents ?? writable.first else {
+            throw GoogleAuth.Failure(message: "There's no calendar on this Mac that Lens can add to. Add your Google account in the Calendar app first.")
+        }
+        let event = EKEvent(eventStore: eventStore)
+        event.title = title
+        event.startDate = start
+        event.endDate = end
+        event.isAllDay = allDay
+        if !location.isEmpty { event.location = location }
+        if !notes.isEmpty { event.notes = notes }
+        event.calendar = calendar
+        try eventStore.save(event, span: .thisEvent, commit: true)
+        return (event.eventIdentifier ?? "", calendar.title)
+    }
+
+    /// Takes off an event Lens added (Undo in Ask Lens).
+    func removeCalendarEvent(_ id: String) {
+        guard !id.isEmpty, let event = eventStore.event(withIdentifier: id) else { return }
+        try? eventStore.remove(event, span: .thisEvent, commit: true)
+    }
+
     func refreshCalendar() {
         calendarAccess = EKEventStore.authorizationStatus(for: .event)
         calendarNames = calendarAccess == .fullAccess ? eventStore.calendars(for: .event).map(\.title).sorted() : []
