@@ -92,6 +92,7 @@ struct TeachLensView: View {
 
             TextField("Anything Lens should know? (optional, like \"venues are always work\")", text: $note)
                 .textFieldStyle(.roundedBorder)
+                .onSubmit {}
 
             Spacer(minLength: 0)
 
@@ -101,9 +102,9 @@ struct TeachLensView: View {
                 notWorkMenu(c)
                 workMenu(c)
                 if c.take != .notSorted {
+                    // No Return shortcut: Return in the note box used to press this while she was typing "no".
                     Button("That's right") { answer(c, .right) }
                         .buttonStyle(PrimaryButtonStyle())
-                        .keyboardShortcut(.defaultAction)
                 }
             }
         }
