@@ -43,7 +43,7 @@ struct MeetingNotesList: View {
                             .buttonStyle(.plain).font(Theme.font(size: 12)).foregroundStyle(Palette.violet)
                         }
                         if let url = URL(string: note.link) {
-                            Link(note.fromZoom ? "Open in Zoom ↗" : "Open in Gmail ↗", destination: url).font(Theme.font(size: 12))
+                            Link(note.fromRecording ? "Play the recording ↗" : note.fromZoom ? "Open in Zoom ↗" : "Open in Gmail ↗", destination: url).font(Theme.font(size: 12))
                         }
                         Spacer()
                         let others = projects.active.filter { $0.id != projectID }
@@ -96,7 +96,7 @@ struct MeetingNoteView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    ColorLabel(note.fromMyNotes ? "Zoom My Notes" : note.fromZoom ? "Zoom summary" : "Zoom summary email", Palette.violet)
+                    ColorLabel(note.fromRecording ? "Your recording" : note.fromMyNotes ? "Zoom My Notes" : note.fromZoom ? "Zoom summary" : "Zoom summary email", Palette.violet)
                     Text(note.title).font(Theme.font(size: 22, weight: .bold)).foregroundStyle(Theme.text)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(note.date.formatted(date: .complete, time: .shortened))
@@ -126,7 +126,7 @@ struct MeetingNoteView: View {
                     }
                     let overview = (note.overview ?? "").isEmpty ? note.summary : (note.overview ?? "")
                     if !overview.isEmpty {
-                        block(note.fromZoom ? "Overview" : "Summary") { FormattedText(text: overview) }
+                        block(note.fromZoom || note.fromRecording ? "Overview" : "Summary") { FormattedText(text: overview) }
                     }
                     ForEach(Array((note.sections ?? []).enumerated()), id: \.offset) { _, section in
                         block(section.title.isEmpty ? "More" : section.title) { FormattedText(text: section.text) }
@@ -151,7 +151,7 @@ struct MeetingNoteView: View {
             Divider().overlay(Theme.line)
             HStack {
                 if let url = URL(string: note.link) {
-                    Link(note.fromZoom ? "Open in Zoom ↗" : "Open in Gmail ↗", destination: url).font(Theme.font(size: 13))
+                    Link(note.fromRecording ? "Play the recording ↗" : note.fromZoom ? "Open in Zoom ↗" : "Open in Gmail ↗", destination: url).font(Theme.font(size: 13))
                 }
                 Spacer()
                 Text("Written by Zoom's AI Companion").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
@@ -260,7 +260,7 @@ struct UnmatchedNotesPanel: View {
                     Button("Read the whole summary") { reading = note }
                         .buttonStyle(.plain).font(Theme.font(size: 12)).foregroundStyle(Palette.violet)
                     if let url = URL(string: note.link) {
-                        Link(note.fromZoom ? "Open in Zoom ↗" : "Open the email ↗", destination: url).font(Theme.font(size: 12))
+                        Link(note.fromRecording ? "Play the recording ↗" : note.fromZoom ? "Open in Zoom ↗" : "Open the email ↗", destination: url).font(Theme.font(size: 12))
                     }
                 }
             }

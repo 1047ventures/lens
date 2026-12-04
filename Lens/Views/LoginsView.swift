@@ -535,11 +535,13 @@ struct LoginsView: View {
 private struct ZoomControls: View {
     @EnvironmentObject private var logins: ConnectionStore
     @EnvironmentObject private var zoom: ZoomNotes
+    @EnvironmentObject private var recordings: MacRecordings
     @EnvironmentObject private var navigator: Navigator
     @State private var pasted = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            recordingsLine
             if logins.zoomConnected {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.seal.fill").foregroundStyle(Theme.teal)
@@ -642,6 +644,21 @@ private struct ZoomControls: View {
         .font(Theme.font(size: 12))
     }
 
+
+    /// Calls recorded to this Mac, in Documents › Zoom: what Lens is doing with them.
+    @ViewBuilder private var recordingsLine: some View {
+        if let progress = recordings.progress {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(progress).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+            }
+        } else if let problem = recordings.problem {
+            Text(problem).font(Theme.font(size: 12)).foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
+        } else if recordings.written > 0 {
+            Text("\(recordings.written) call\(recordings.written == 1 ? "" : "s") recorded on this Mac written up")
+                .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+        }
+    }
     private func ask(_ question: String) {
         navigator.askDraft = question
         navigator.askOpen = true

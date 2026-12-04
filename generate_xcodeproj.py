@@ -106,6 +106,8 @@ FILES = [
     (f"{APP_NAME}/Views/GearPhotoImportView.swift",       f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Services/Updater.swift",                f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Services/VoiceInput.swift",             f"{APP_NAME}/Services"),
+    (f"{APP_NAME}/Services/Transcriber.swift",            f"{APP_NAME}/Services"),
+    (f"{APP_NAME}/Services/MacRecordings.swift",          f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Services/Attachments.swift",            f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Services/LensAI.swift",                 f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Services/BusinessMemory.swift",         f"{APP_NAME}/Services"),
