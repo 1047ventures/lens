@@ -323,6 +323,7 @@ struct AskLensView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
                     .onSubmit(send)
+                    .newLineOnShiftReturn()
                     .onChange(of: voice.text) { _, spoken in
                         guard !spoken.isEmpty else { return }
                         draft = voiceBase.isEmpty ? spoken : voiceBase + " " + spoken
@@ -399,4 +400,24 @@ struct AskLensView: View {
     private func markdown(_ s: String) -> AttributedString {
         (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
     }
+}
+
+/// Chat boxes: Return sends (through `.onSubmit`), Shift+Return starts a new line where the cursor is.
+/// While an input method is still composing (accents, Japanese, Chinese…), keys are left alone so
+/// Return confirms the character instead of sending.
+private struct NewLineOnShiftReturn: ViewModifier {
+    func body(content: Content) -> some View {
+        content.onKeyPress(.return, phases: .down) { press in
+            guard press.modifiers.contains(.shift) else { return .ignored }
+            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
+                  !editor.hasMarkedText() else { return .ignored }
+            editor.insertNewlineIgnoringFieldEditor(nil)
+            return .handled
+        }
+    }
+}
+
+extension View {
+    /// Use on a vertical `TextField` that sends with `.onSubmit`: Shift+Return adds a line break instead.
+    func newLineOnShiftReturn() -> some View { modifier(NewLineOnShiftReturn()) }
 }

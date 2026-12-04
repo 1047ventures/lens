@@ -530,8 +530,9 @@ struct PricingChatSheet: View {
                         .buttonStyle(.plain).foregroundStyle(Theme.text3)
                         .help("Attach photos, screenshots, PDFs or files")
                     TextField("Describe the job, paste a link, answer its questions, or ask about the price…", text: $draft, axis: .vertical)
-                        .textFieldStyle(.roundedBorder).lineLimit(1...6)
+                        .textFieldStyle(.roundedBorder).lineLimit(1...8)
                         .onSubmit { send(draft) }
+                        .newLineOnShiftReturn()
                         .onChange(of: voice.text) { _, spoken in
                             guard !spoken.isEmpty else { return }
                             draft = voiceBase.isEmpty ? spoken : voiceBase + " " + spoken
