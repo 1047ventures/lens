@@ -16,6 +16,8 @@ struct TeachLensView: View {
     @State private var right = 0
     @State private var fixed = 0
     @State private var loader: Task<Void, Never>?
+    /// She said Yes, it's work: now Lens asks where it goes.
+    @State private var saidYes = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -47,8 +49,8 @@ struct TeachLensView: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Teach Lens what matters").font(Theme.font(size: 20, weight: .semibold)).foregroundStyle(Theme.text)
-                Text("These are the emails Lens thought were work. Tell it when it got one right, and fix it when it didn't.")
+                Text("Is this work?").font(Theme.font(size: 20, weight: .semibold)).foregroundStyle(Theme.text)
+                Text("One email at a time, say Yes or No. New people's first emails come first, so Lens learns what an inquiry looks like.")
                     .font(Theme.font(size: 13)).foregroundStyle(Theme.text3)
             }
             Spacer()
@@ -96,28 +98,64 @@ struct TeachLensView: View {
 
             Spacer(minLength: 0)
 
-            HStack(spacing: 8) {
-                Button("Skip") { next() }.buttonStyle(SecondaryButtonStyle())
-                Spacer()
-                notWorkMenu(c)
-                workMenu(c)
-                if c.take != .notSorted {
-                    // No Return shortcut: Return in the note box used to press this while she was typing "no".
-                    Button("That's right") { answer(c, .right) }
+            // No Return shortcuts on purpose: Return in the note box must never answer for her.
+            if saidYes {
+                whereItGoes(c)
+            } else {
+                HStack(spacing: 8) {
+                    Button("Skip") { next() }.buttonStyle(SecondaryButtonStyle())
+                    Spacer()
+                    notWorkMenu(c)
+                    Button("No, not work") { answer(c, .notWork(nil, blockSender: false, blockDomain: false)) }
+                        .buttonStyle(SecondaryButtonStyle())
+                    Button("Yes, it's work") { saidYes = true }
                         .buttonStyle(PrimaryButtonStyle())
                 }
             }
         }
     }
 
+    /// After Yes: where it goes. Lens's own guess is one click when it had one.
+    private func whereItGoes(_ c: GmailSync.TeachCard) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(guessQuestion(c.take)).font(Theme.font(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("Back") { saidYes = false }.buttonStyle(SecondaryButtonStyle())
+                Spacer()
+                Button("New inquiry") { answer(c, .inquiry) }.buttonStyle(SecondaryButtonStyle())
+                Button("Booked work") { answer(c, .project) }.buttonStyle(SecondaryButtonStyle())
+                workMenu(c)
+                if hasGuess(c.take) {
+                    Button("Yes, that's right") { answer(c, .right) }.buttonStyle(PrimaryButtonStyle())
+                }
+            }
+        }
+    }
+
+    private func hasGuess(_ take: GmailSync.TeachCard.Take) -> Bool {
+        switch take {
+        case .onProject, .onDeal, .waiting(.inquiry, _), .waiting(.project, _): return true
+        case .waiting(.attach, let name): return name != nil
+        case .leftOut, .notSorted: return false
+        }
+    }
+
+    private func guessQuestion(_ take: GmailSync.TeachCard.Take) -> String {
+        switch take {
+        case .onProject(_, let name), .onDeal(_, let name): return "Lens put it on \(name). Is that the right one?"
+        case .waiting(.inquiry, _): return "Lens thinks it's a new inquiry. Is it?"
+        case .waiting(.project, _): return "Lens thinks it's booked work. Is it?"
+        case .waiting(.attach, let name): return name.map { "Lens thinks it's for \($0). Is it?" } ?? "Which project is it for?"
+        case .leftOut, .notSorted: return "Lens missed this one. What is it?"
+        }
+    }
+
     private func workMenu(_ c: GmailSync.TeachCard) -> some View {
         Menu {
-            Button("A new inquiry") { answer(c, .inquiry) }
-            Button("Booked work (a new project)") { answer(c, .project) }
             let openProjects = projects.active
             let openDeals = deals.deals.filter { $0.stage.isOpen && $0.projectID == nil }
             if !openProjects.isEmpty || !openDeals.isEmpty {
-                Divider()
                 Section("It's for") {
                     ForEach(openProjects) { p in Button(p.name) { answer(c, .belongsToProject(p.id)) } }
                     ForEach(openDeals) { d in
@@ -125,7 +163,7 @@ struct TeachLensView: View {
                     }
                 }
             }
-        } label: { Text("It's work") }
+        } label: { Text("It's for a project") }
             .menuStyle(.button).buttonStyle(SecondaryButtonStyle()).menuIndicator(.visible).fixedSize()
     }
 
@@ -142,7 +180,7 @@ struct TeachLensView: View {
                     Button("Always ignore everyone at \(domain)") { answer(c, .notWork(nil, blockSender: false, blockDomain: true)) }
                 }
             }
-        } label: { Text("Not work") }
+        } label: { Text("No, and…") }
             .menuStyle(.button).buttonStyle(SecondaryButtonStyle()).menuIndicator(.visible).fixedSize()
     }
 
@@ -226,6 +264,7 @@ struct TeachLensView: View {
 
     private func next() {
         note = ""
+        saidYes = false
         index += 1
     }
 }

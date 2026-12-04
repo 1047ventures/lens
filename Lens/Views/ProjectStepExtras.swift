@@ -588,3 +588,80 @@ struct KeyDatesCard: View {
         fromCalendar = found
     }
 }
+
+/// People, the place, the budget and deliverables Lens found in this project's emails. Each one says what the
+/// email says, with Add (it goes on the project) or Skip. Hidden when there's nothing to look at.
+struct FoundInEmailsCard: View {
+    let project: Project
+    @EnvironmentObject private var projects: ProjectStore
+
+    var body: some View {
+        let items = (project.foundDetails ?? []).sorted { $0.found > $1.found }
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    SectionLabel("Found in emails")
+                    Spacer()
+                    Text("Nothing changes until you say Add").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                }
+                ForEach(items.prefix(8)) { d in row(d) }
+                if items.count > 8 {
+                    Text("And \(items.count - 8) more after these.").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .panel(padding: 22)
+            .accentBar(Palette.blue)
+        }
+    }
+
+    private func row(_ d: FoundDetail) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: icon(d.kind)).font(Theme.font(size: 12)).foregroundStyle(Palette.blue).frame(width: 18)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title(d)).font(Theme.font(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !d.text.isEmpty {
+                    Text(d.text).font(Theme.font(size: 13)).foregroundStyle(Theme.text3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let link = d.link.flatMap(URL.init(string:)) {
+                    Link("From: \(d.subject?.isEmpty == false ? d.subject! : "an email") ↗", destination: link)
+                        .font(Theme.font(size: 12))
+                }
+            }
+            Spacer()
+            Button(addLabel(d)) { projects.use(d, on: project.id) }.buttonStyle(PrimaryButtonStyle())
+            Button("Skip") { projects.skip(d, on: project.id) }.buttonStyle(SecondaryButtonStyle())
+        }
+    }
+
+    private func title(_ d: FoundDetail) -> String {
+        switch d.kind {
+        case .person:
+            let role = (d.role ?? "").isEmpty ? "" : " (\(d.role!))"
+            return "Person: \(d.value)\(role)"
+        case .location: return "Where: \(d.value)"
+        case .budget: return "Budget: \((d.amount ?? 0).formatted(.currency(code: "USD").precision(.fractionLength(0))))"
+        case .deliverable: return "Deliverable: \(d.value)"
+        }
+    }
+
+    private func addLabel(_ d: FoundDetail) -> String {
+        switch d.kind {
+        case .person: return "Add to People"
+        case .location: return "Use as location"
+        case .budget: return project.price == nil ? "Use as price" : "Replace price"
+        case .deliverable: return "Add"
+        }
+    }
+
+    private func icon(_ k: FoundDetail.Kind) -> String {
+        switch k {
+        case .person: return "person.fill"
+        case .location: return "mappin.and.ellipse"
+        case .budget: return "dollarsign.circle.fill"
+        case .deliverable: return "shippingbox.fill"
+        }
+    }
+}

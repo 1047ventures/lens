@@ -37,9 +37,9 @@ struct EmailSuggestionsPanel: View {
                     Text(statusText).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
                     Spacer()
                     if gmail.checking { ProgressView().controlSize(.small) }
-                    Button("Teach Lens") { teaching = true }
+                    Button("Is this work? Sort emails") { teaching = true }
                         .buttonStyle(SecondaryButtonStyle())
-                        .help("Go through your recent email and tell Lens what matters, so it sorts better")
+                        .help("Go through recent emails one at a time and say Yes or No, so Lens sorts better")
                     Button("Check email now") { Task { await gmail.check() } }
                         .buttonStyle(SecondaryButtonStyle())
                         .disabled(gmail.checking)

@@ -21,6 +21,22 @@ final class EmailHistory: ObservableObject {
         var status: String?
         var projectName: String?
         var people: [String]?
+        /// People, dates, places, budget and deliverables the emails state. Optional so older saved summaries still load.
+        var details: [Detail]?
+        /// True once read with details, so older summaries are read again once for them.
+        var detailsRead: Bool?
+    }
+
+    /// One fact from a conversation that could go on its project.
+    struct Detail: Codable, Hashable {
+        var kind: String        // person, date, location, budget, deliverable
+        var value: String
+        var text: String
+        var email: String?
+        var role: String?
+        var date: String?       // YYYY-MM-DD
+        var dateType: String?
+        var amount: Double?
     }
 
     @Published private(set) var summaries: [String: Summary] = [:]
@@ -77,6 +93,8 @@ final class EmailHistory: ObservableObject {
             // New replies in the last few days.
             let recent = try await GmailAPI.threadPage(matching: "in:sent newer_than:3d", pageToken: nil, max: 50, token: token)
             try await process(recent.threads)
+            // Emails on projects that haven't been read for details yet (inbound ones too), a few at a time.
+            try await fillDetails()
             // The first time: everything she replied to, a page at a time, saving as it goes.
             while !done {
                 let page = try await GmailAPI.threadPage(matching: Self.query, pageToken: pageToken, max: 40,
@@ -93,6 +111,62 @@ final class EmailHistory: ObservableObject {
         }
         save()
         await findWork()
+        offerDetails()
+    }
+
+    /// Reads, once, the emails filed on projects that Lens hasn't pulled details from yet: older summaries
+    /// from before details, and emails she never replied to (a client's first message, a date change).
+    private func fillDetails(max: Int = 40) async throws {
+        guard let logins, let ai, let gmail, let projects else { return }
+        let me = logins.ownerEmail
+        let onProjects = projects.projects.filter { $0.stage != .archived }.flatMap { $0.emails ?? [] }
+            .sorted { $0.lastDate > $1.lastDate }
+        var todo: [String] = []
+        for t in onProjects where summaries[t.id]?.detailsRead != true && !todo.contains(t.id) {
+            todo.append(t.id)
+            if todo.count >= max { break }
+        }
+        var batch: [(GmailAPI.Thread, String)] = []
+        for id in todo {
+            let thread = try await GmailAPI.thread(id, token: try await logins.googleAccessToken())
+            guard !thread.messages.isEmpty else { continue }
+            batch.append((thread, summaries[id]?.history ?? ""))
+            if batch.count == 8 { try await read(batch, me: me, ai: ai, gmail: gmail); batch = [] }
+        }
+        if !batch.isEmpty { try await read(batch, me: me, ai: ai, gmail: gmail) }
+    }
+
+    /// Offers on each project what its emails say: dates go to Key dates, and people, the place, the budget
+    /// and deliverables wait under "Found in emails" for her to Add or Skip. Nothing is changed by itself.
+    func offerDetails() {
+        guard let projects else { return }
+        let day = DateFormatter()
+        day.dateFormat = "yyyy-MM-dd"
+        day.locale = Locale(identifier: "en_US_POSIX")
+        for p in projects.projects where p.stage != .archived {
+            for t in p.emails ?? [] {
+                guard let s = summaries[t.id], let details = s.details, !details.isEmpty else { continue }
+                for d in details {
+                    if d.kind == "date" {
+                        guard let date = day.date(from: d.date ?? "") else { continue }
+                        var k = KeyDate(kind: KeyDateKind(rawValue: d.dateType ?? "") ?? .other, date: date)
+                        k.source = "email"
+                        k.note = d.text.isEmpty ? nil : d.text
+                        guard k.isAhead, let now = projects.project(id: p.id), !now.knows(k),
+                              !(now.suggestedDates ?? []).contains(where: { $0.kind == k.kind && Calendar.current.isDate($0.date, inSameDayAs: k.date) })
+                        else { continue }
+                        projects.edit(p.id) { $0.suggest(k) }
+                        continue
+                    }
+                    guard let kind = FoundDetail.Kind(rawValue: d.kind) else { continue }
+                    let value = d.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if kind != .budget && value.isEmpty { continue }
+                    let found = FoundDetail(kind: kind, value: value, text: d.text, email: d.email?.lowercased(),
+                                            role: d.role, amount: d.amount, threadID: t.id, subject: t.subject, link: t.link)
+                    projects.offer(found, on: p.id)
+                }
+            }
+        }
     }
 
     // MARK: Finding Emma's current work
@@ -183,7 +257,7 @@ final class EmailHistory: ObservableObject {
             let people: [ProjectPerson] = (w["people"] as? [[String: Any]] ?? []).compactMap { p in
                 let n = ((p["name"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
                 let e = ((p["email"] as? String) ?? "").trimmingCharacters(in: .whitespaces).lowercased()
-                guard !n.isEmpty || e.contains("@") else { return nil }
+                guard !n.isEmpty || e.contains("@"), !GmailSync.isOwn(e) else { return nil }
                 return ProjectPerson(name: n.isEmpty ? e : n, email: e, role: (p["role"] as? String) ?? "")
             }
             let keywords = (w["keywords"] as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.count >= 2 }
@@ -293,7 +367,9 @@ final class EmailHistory: ObservableObject {
         for (thread, history) in batch {
             guard let a = byID[thread.id], (a["is_work"] as? Bool) == true else {
                 // Not about work (or Claude skipped it): remember it was read, keep nothing.
-                summaries[thread.id] = Summary(summary: "", decisions: [], updated: Date(), history: history)
+                var empty = Summary(summary: "", decisions: [], updated: Date(), history: history)
+                empty.detailsRead = true
+                summaries[thread.id] = empty
                 continue
             }
             func s(_ k: String) -> String { ((a[k] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -307,6 +383,21 @@ final class EmailHistory: ObservableObject {
             summary.status = s("work_status")
             summary.projectName = s("project_name")
             summary.people = link.people
+            summary.detailsRead = true
+            summary.details = (a["details"] as? [[String: Any]] ?? []).compactMap { d in
+                func v(_ k: String) -> String { ((d[k] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+                let kind = v("kind")
+                guard !kind.isEmpty else { return nil }
+                var amount: Double?
+                if let x = d["amount"] as? Double, x > 0 { amount = x } else if let x = d["amount"] as? Int, x > 0 { amount = Double(x) }
+                let email = v("email").lowercased()
+                // Never Emma herself.
+                if kind == "person" && (GmailSync.isOwn(email) || email == me.lowercased()) { return nil }
+                return Detail(kind: kind, value: v("value"), text: v("text"), email: email.isEmpty ? nil : email,
+                              role: v("role").isEmpty ? nil : v("role"), date: v("date").isEmpty ? nil : v("date"),
+                              dateType: v("date_type").isEmpty ? nil : v("date_type"), amount: amount)
+            }
+            if summary.details?.isEmpty == true { summary.details = nil }
             summaries[thread.id] = summary
 
             // The person: details go into People, and the conversation goes on their page.

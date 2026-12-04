@@ -15,6 +15,56 @@ enum ProjectTab: String, CaseIterable, Identifiable {
 }
 
 extension ProjectStore {
+    /// Offers a detail found in email, unless the project already has it, it's already offered, or she settled it.
+    func offer(_ d: FoundDetail, on id: UUID) {
+        guard let p = project(id: id), !(p.settledDetails ?? []).contains(d.key),
+              !(p.foundDetails ?? []).contains(where: { $0.key == d.key }) else { return }
+        switch d.kind {
+        case .person:
+            let e = (d.email ?? "").lowercased()
+            if e.contains("@") && (GmailSync.isOwn(e) || PeopleStore.isAutomated(e) || (p.notPeople ?? []).contains(e)) { return }
+            if (p.people ?? []).contains(where: { (!e.isEmpty && $0.email.lowercased() == e) || $0.name.lowercased() == d.value.lowercased() }) { return }
+        case .location:
+            if p.location.lowercased().contains(d.value.lowercased()) { return }
+        case .budget:
+            guard let a = d.amount, a > 0 else { return }
+            if let price = p.price, abs(price - a) < 0.5 { return }
+        case .deliverable:
+            break
+        }
+        edit(id) { $0.foundDetails = ($0.foundDetails ?? []) + [d] }
+    }
+
+    /// She said Add: the detail goes where it belongs on the project.
+    func use(_ d: FoundDetail, on id: UUID) {
+        edit(id) { p in
+            switch d.kind {
+            case .person:
+                let e = (d.email ?? "").lowercased()
+                p.people = (p.people ?? []) + [ProjectPerson(name: d.value.isEmpty ? e : d.value, email: e, role: d.role ?? "")]
+            case .location:
+                p.location = d.value
+            case .budget:
+                if let a = d.amount, a > 0 { p.price = a }
+            case .deliverable:
+                p.events.append(ProjectEvent(text: "Deliverable: \(d.value)"))
+            }
+            p.events.append(ProjectEvent(text: "Added from an email: \(d.text)"))
+            settle(d, in: &p)
+        }
+    }
+
+    /// She said Skip: it goes away and isn't offered again.
+    func skip(_ d: FoundDetail, on id: UUID) {
+        edit(id) { p in settle(d, in: &p) }
+    }
+
+    private func settle(_ d: FoundDetail, in p: inout Project) {
+        p.foundDetails = (p.foundDetails ?? []).filter { $0.key != d.key }
+        if p.foundDetails?.isEmpty == true { p.foundDetails = nil }
+        if !(p.settledDetails ?? []).contains(d.key) { p.settledDetails = (p.settledDetails ?? []) + [d.key] }
+    }
+
     /// Changes one project in place, starting from what's saved now.
     func edit(_ id: UUID, _ change: (inout Project) -> Void) {
         guard var p = project(id: id) else { return }
