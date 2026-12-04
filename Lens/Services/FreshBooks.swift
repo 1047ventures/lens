@@ -109,7 +109,18 @@ final class FreshBooksSync: ObservableObject {
         defer { busy = false }
         do {
             let invoices = try await list("https://api.freshbooks.com/accounting/account/\(account)/invoices/invoices", key: "invoices")
+            // What actually came in on each invoice (date, amount, how). Best effort: without it Lens adds one
+            // payment per paid invoice from the invoice itself.
+            let paymentList = try? await list("https://api.freshbooks.com/accounting/account/\(account)/payments/payments", key: "payments")
+            var paymentsByInvoice: [String: [[String: Any]]] = [:]
+            for p in paymentList ?? [] where (p["vis_state"] as? Int ?? 0) == 0 {
+                if let inv = p["invoiceid"].map({ "\($0)" }) { paymentsByInvoice[inv, default: []].append(p) }
+            }
             var map = UserDefaults.standard.dictionary(forKey: "freshbooks.invoiceMap") as? [String: String] ?? [:]
+            // FreshBooks payments and "paid" reports Lens has already dealt with, so a later sync never adds them again,
+            // even after she unlinks or removes one.
+            var done = Set(UserDefaults.standard.stringArray(forKey: "freshbooks.paymentsDone") ?? [])
+            let recent = Date().addingTimeInterval(-60 * 86400)
             var owed = 0.0, billed = 0.0, open = 0
             for inv in invoices {
                 let status = ((inv["v3_status"] as? String) ?? "").lowercased()
@@ -118,30 +129,59 @@ final class FreshBooksSync: ObservableObject {
                 let outstanding = Self.money(inv["outstanding"])
                 let paid = status == "paid" || (total > 0 && outstanding <= 0.005)
                 let paidOn = Self.day(inv["date_paid"]) ?? Date()
+                let client = Self.client(inv)
+                let number = (inv["invoice_number"] as? String) ?? id
+                let sent = Self.day(inv["create_date"])
+                let invoice: Receivable
                 if let rid = map[id].flatMap(UUID.init(uuidString:)), let r = money.receivables.first(where: { $0.id == rid }) {
-                    if paid && r.paidOn == nil { money.markPaid(r, on: paidOn) }
-                    // A paid invoice is money in, even before the bank download shows it.
-                    if paid && total > 0 && paidOn > Date().addingTimeInterval(-60 * 86400) {
-                        money.addOutsideIncome(amount: total, date: paidOn,
-                                               description: "\(Self.client(inv)) paid invoice \((inv["invoice_number"] as? String) ?? id) (FreshBooks)",
-                                               projectID: r.projectID, note: "freshbooks:invoice:\(id)")
-                    }
+                    money.setInvoiceDetails(r.id, number: number, sent: sent)
+                    invoice = r
                 } else if total > 0 {
-                    let client = Self.client(inv)
-                    let number = (inv["invoice_number"] as? String) ?? id
-                    let receivable = Receivable(projectID: projects?.projects.first(where: { $0.stage != .archived && $0.matches(client) })?.id,
-                                                client: client, label: "FreshBooks invoice \(number)", amount: total,
-                                                due: Self.day(inv["due_date"]) ?? Self.day(inv["create_date"]) ?? Date(),
-                                                paidOn: paid ? paidOn : nil)
-                    money.addReceivable(receivable)
-                    map[id] = receivable.id.uuidString
-                    if paid && paidOn > Date().addingTimeInterval(-60 * 86400) {
-                        money.addOutsideIncome(amount: total, date: paidOn, description: "\(client) paid invoice \(number) (FreshBooks)",
-                                               projectID: receivable.projectID, note: "freshbooks:invoice:\(id)")
+                    invoice = Receivable(projectID: projects?.projects.first(where: { $0.stage != .archived && $0.matches(client) })?.id,
+                                         client: client, label: "FreshBooks invoice \(number)", amount: total,
+                                         due: Self.day(inv["due_date"]) ?? sent ?? Date(), paidOn: nil, number: number, sent: sent)
+                    money.addReceivable(invoice)
+                    map[id] = invoice.id.uuidString
+                } else { continue }
+
+                // Money in: each FreshBooks payment becomes one payment in Lens, linked to this invoice. An existing
+                // payment of the same amount within about 14 days (a Zelle line, one added by hand, the bank line)
+                // is linked instead of adding a second one.
+                let paidAmount = paid ? total : max(0, total - outstanding)
+                if paidAmount > 0.005 {
+                    let theirs = (paymentsByInvoice[id] ?? []).filter { Self.money($0["amount"]) > 0.005 && !Self.isCredit($0) }
+                    if money.paidToward(invoice) >= paidAmount - 0.01 {
+                        // Already covered (by links Lens made before): nothing to add, now or later.
+                        for p in theirs { done.insert("payment:" + Self.paymentID(p)) }
+                    } else if !theirs.isEmpty {
+                        for p in theirs where !done.contains("payment:" + Self.paymentID(p)) {
+                            let date = Self.day(p["date"]) ?? paidOn
+                            let amount = Self.money(p["amount"])
+                            let how = Self.method(p)
+                            money.recordInvoicePayment(invoice.id, amount: amount, date: date, method: how,
+                                                       description: "\(client) paid invoice \(number) (\(how))",
+                                                       note: "freshbooks:payment:\(Self.paymentID(p))", mayAdd: date > recent)
+                            done.insert("payment:" + Self.paymentID(p))
+                        }
+                    } else {
+                        let key = "invoice:\(id):\(Int((paidAmount * 100).rounded()))"
+                        let missing = paidAmount - money.paidToward(invoice)
+                        if !done.contains(key), missing > 0.005 {
+                            money.recordInvoicePayment(invoice.id, amount: missing, date: paidOn, method: "FreshBooks",
+                                                       description: "\(client) paid invoice \(number) (FreshBooks)",
+                                                       note: "freshbooks:invoice:\(id)", mayAdd: paidOn > recent)
+                        }
+                        done.insert(key)
                     }
+                }
+                // FreshBooks says it's paid in full: closed, once (if she reopens it in Lens, it stays open).
+                if paid, !done.contains("paid:\(id)") {
+                    if let r = money.receivables.first(where: { $0.id == invoice.id }), r.paidOn == nil { money.markPaid(r, on: paidOn) }
+                    done.insert("paid:\(id)")
                 }
                 if !paid { owed += outstanding > 0 ? outstanding : total; billed += total; open += 1 }
             }
+            UserDefaults.standard.set(Array(done), forKey: "freshbooks.paymentsDone")
             UserDefaults.standard.set(map, forKey: "freshbooks.invoiceMap")
 
             var estimateCount = 0
@@ -212,6 +252,31 @@ final class FreshBooksSync: ObservableObject {
             page += 1
         }
         return out
+    }
+
+    private static func paymentID(_ p: [String: Any]) -> String {
+        (p["id"] ?? p["logid"] ?? p["paymentid"]).map { "\($0)" } ?? "\(p["invoiceid"] ?? "")-\(p["date"] ?? "")-\(money(p["amount"]))"
+    }
+
+    /// A client credit applied to an invoice isn't new money coming in.
+    private static func isCredit(_ p: [String: Any]) -> Bool {
+        ((p["type"] as? String) ?? "").trimmingCharacters(in: .whitespaces).lowercased() == "credit"
+    }
+
+    /// How a FreshBooks payment was made, in her words.
+    private static func method(_ p: [String: Any]) -> String {
+        let gateway = ((p["gateway"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
+        if !gateway.isEmpty { return "FreshBooks online payment" }
+        let type = ((p["type"] as? String) ?? "").lowercased()
+        if type.contains("check") || type.contains("cheque") { return "Check" }
+        if type.contains("cash") { return "Cash" }
+        if type.contains("paypal") { return "PayPal" }
+        if type.contains("bank") || type.contains("ach") || type.contains("transfer") { return "Bank transfer" }
+        if type.contains("visa") || type.contains("master") || type.contains("amex") || type.contains("card")
+            || type.contains("discover") || type.contains("credit") { return "Card" }
+        if type.contains("zelle") { return "Zelle" }
+        if type.contains("venmo") { return "Venmo" }
+        return "FreshBooks"
     }
 
     private static func client(_ item: [String: Any]) -> String {

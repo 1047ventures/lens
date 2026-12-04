@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The deposit, on the Deposit paid step (and Planning): what the deposit should be, what has come in,
-/// Zelle payments that look like they're for this project, and payments that landed on another project
-/// for the same client, so she can pull them over. She can also add a payment by hand.
+/// The deposit, on the Deposit paid step (and Planning), in two parts. Invoices: what was billed (from
+/// FreshBooks or added by hand) and where each stands. Payments: what actually came in, each linked to the
+/// invoice it pays. Only payments count toward Paid so far. Also Zelle payments that look like they're for this
+/// project, and payments that landed on another project for the same client, so she can pull them over.
 struct DepositCard: View {
     let project: Project
     let books: ProjectBooks
@@ -16,10 +17,21 @@ struct DepositCard: View {
     @State private var how = "Zelle"
     @State private var editingTxn: UUID?
     @State private var editText = ""
+    @State private var forInvoice: UUID?
+    @State private var addingInvoice = false
+    @State private var invoiceNumber = ""
+    @State private var invoiceAmount = ""
+    @State private var invoiceSent = Date()
+    @State private var invoiceDue = Date().addingTimeInterval(14 * 86400)
 
     private var deal: Deal? { deals.deals.first { $0.projectID == project.id } }
     private var percent: Double { deal?.terms?.depositPercent ?? 50 }
     private var expected: Double? { books.price.map { ($0 * percent / 100).rounded() } }
+
+    /// What was billed on this project, oldest first.
+    private var invoices: [Receivable] {
+        money.receivables.filter { $0.projectID == project.id }.sorted { ($0.sent ?? $0.due) < ($1.sent ?? $1.due) }
+    }
 
     /// Money in on this project, oldest first.
     private var payments: [Txn] {
@@ -61,26 +73,117 @@ struct DepositCard: View {
                 fact("Paid so far", Money.string(books.received))
                 if let price = books.price { fact("Still owed", Money.string(max(0, price - books.received))) }
             }
-            if payments.isEmpty {
-                Text(waiting.isEmpty && elsewhere.isEmpty
-                     ? "No payments on this project yet. When a Zelle payment comes in, Lens shows it here."
-                     : "No payments on this project yet. These might be for it:")
-                    .font(Theme.font(size: 13)).foregroundStyle(Theme.text3).fixedSize(horizontal: false, vertical: true)
-            } else {
-                ForEach(payments) { t in
-                    if editingTxn == t.id {
-                        HStack(spacing: 8) {
-                            TextField("Amount", text: $editText).textFieldStyle(.roundedBorder).frame(width: 100)
-                                .onSubmit { saveEdit(t) }
-                            Button("Save") { saveEdit(t) }.buttonStyle(PrimaryButtonStyle())
-                            Button("Cancel") { editingTxn = nil }.buttonStyle(SecondaryButtonStyle())
-                            if t.addedByHand == true {
-                                Button("Remove") { money.deleteHandAdded(t); editingTxn = nil }.buttonStyle(SecondaryButtonStyle())
-                            }
+            invoiceList
+            Divider().overlay(Theme.lineSoft)
+            paymentList
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .panel(padding: 22)
+    }
+
+    // MARK: Invoices
+
+    @ViewBuilder private var invoiceList: some View {
+        subhead("Invoices", "What you billed")
+        if invoices.isEmpty {
+            Text("No invoices on this project yet. Invoices from FreshBooks show up here, or add one yourself.")
+                .font(Theme.font(size: 13)).foregroundStyle(Theme.text3).fixedSize(horizontal: false, vertical: true)
+        }
+        ForEach(invoices) { r in
+            let status = money.status(of: r)
+            let left = money.openBalance(r)
+            HStack(spacing: 10) {
+                Text(r.number.map { "#\($0)" } ?? r.label).font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                    .lineLimit(1).frame(minWidth: 56, alignment: .leading)
+                Text(Money.string(r.amount)).font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.text).frame(width: 80, alignment: .leading)
+                Text(invoiceDates(r)).font(Theme.font(size: 13)).foregroundStyle(Theme.text2).lineLimit(1)
+                Spacer()
+                if status == .partlyPaid {
+                    Text("\(Money.string(left)) left").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                }
+                pill(status)
+            }
+        }
+        if addingInvoice {
+            HStack(spacing: 8) {
+                TextField("Number", text: $invoiceNumber).textFieldStyle(.roundedBorder).frame(width: 80)
+                TextField("Amount", text: $invoiceAmount).textFieldStyle(.roundedBorder).frame(width: 100)
+                DatePicker("Sent", selection: $invoiceSent, displayedComponents: .date)
+                DatePicker("Due", selection: $invoiceDue, displayedComponents: .date)
+                Button("Add") { addInvoice() }.buttonStyle(PrimaryButtonStyle()).disabled(number(invoiceAmount) == nil)
+                Button("Cancel") { addingInvoice = false }.buttonStyle(SecondaryButtonStyle())
+            }
+        } else {
+            Button("Add an invoice") {
+                addingInvoice = true
+                invoiceAmount = expected.map { String(Int($0)) } ?? ""
+                invoiceNumber = ""
+                invoiceSent = Date()
+                invoiceDue = Date().addingTimeInterval(14 * 86400)
+            }
+            .buttonStyle(SecondaryButtonStyle())
+        }
+    }
+
+    private func invoiceDates(_ r: Receivable) -> String {
+        let due = "due \(r.due.formatted(.dateTime.month(.abbreviated).day()))"
+        guard let sent = r.sent else { return due }
+        return "sent \(sent.formatted(.dateTime.month(.abbreviated).day())), \(due)"
+    }
+
+    private func pill(_ status: InvoiceStatus) -> some View {
+        let color: Color
+        switch status {
+        case .paid: color = Theme.teal
+        case .partlyPaid: color = Theme.amber
+        case .overdue: color = Theme.coral
+        case .sent: color = Theme.muted
+        }
+        return Text(status.label).font(Theme.font(size: 11, weight: .bold))
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background(color.opacity(0.18)).foregroundStyle(color).clipShape(Capsule())
+    }
+
+    private func addInvoice() {
+        guard let value = number(invoiceAmount), value > 0 else { return }
+        let n = invoiceNumber.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        money.addReceivable(Receivable(projectID: project.id, client: project.client.isEmpty ? project.name : project.client,
+                                       label: n.isEmpty ? "Invoice" : "Invoice \(n)", amount: value, due: invoiceDue,
+                                       paidOn: nil, number: n.isEmpty ? nil : n, sent: invoiceSent))
+        projects.addEvent("Invoice\(n.isEmpty ? "" : " #\(n)") for \(Money.string(value)) sent", to: project)
+        addingInvoice = false
+    }
+
+    // MARK: Payments
+
+    @ViewBuilder private var paymentList: some View {
+        subhead("Payments", "What came in")
+        if payments.isEmpty {
+            Text(waiting.isEmpty && elsewhere.isEmpty
+                 ? "No payments on this project yet. When a Zelle payment comes in, Lens shows it here."
+                 : "No payments on this project yet. These might be for it:")
+                .font(Theme.font(size: 13)).foregroundStyle(Theme.text3).fixedSize(horizontal: false, vertical: true)
+        } else {
+            ForEach(payments) { t in
+                if editingTxn == t.id {
+                    HStack(spacing: 8) {
+                        TextField("Amount", text: $editText).textFieldStyle(.roundedBorder).frame(width: 100)
+                            .onSubmit { saveEdit(t) }
+                        Button("Save") { saveEdit(t) }.buttonStyle(PrimaryButtonStyle())
+                        Button("Cancel") { editingTxn = nil }.buttonStyle(SecondaryButtonStyle())
+                        if t.addedByHand == true {
+                            Button("Remove") { money.deleteHandAdded(t); editingTxn = nil }.buttonStyle(SecondaryButtonStyle())
                         }
-                    } else {
-                        let extra = money.folded(into: t.id)
-                        row(t.date, t.amount, describe(t, extra: extra)) {
+                    }
+                } else {
+                    let extra = money.folded(into: t.id)
+                    VStack(alignment: .leading, spacing: 6) {
+                        row(t.date, t.amount, extra.isEmpty ? paymentText(t) : describe(t, extra: extra)) {
+                            if t.invoiceID != nil {
+                                Button("Unlink") { money.unlink(t.id) }
+                                    .buttonStyle(.link).font(Theme.font(size: 12))
+                                    .help("This payment isn't for that invoice. The money stays; the invoice is open again.")
+                            }
                             if !extra.isEmpty {
                                 Button("Not the same payment") { money.unlink(t) }
                                     .buttonStyle(.link).font(Theme.font(size: 12))
@@ -92,43 +195,84 @@ struct DepositCard: View {
                             .buttonStyle(.plain)
                             .help("Change the amount")
                         }
+                        if let r = money.suggestedInvoice(for: t) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "questionmark.circle").foregroundStyle(Theme.amber)
+                                Text("Is this the payment for \(r.name)?")
+                                    .font(Theme.font(size: 13)).foregroundStyle(Theme.text2)
+                                Button("Yes") { money.link(t.id, to: r.id) }.buttonStyle(PrimaryButtonStyle())
+                                Button("No") { money.notFor(t.id, invoice: r.id) }.buttonStyle(SecondaryButtonStyle())
+                            }
+                            .padding(.leading, 66)
+                        }
                     }
                     ForEach(maybeSame.filter { anchor($0).id == t.id }) { m in
                         askSame(m)
                     }
                 }
             }
-            ForEach(waiting) { p in
-                row(p.date, p.amount, "Zelle from \(p.payer) · waiting in Helper") {
-                    Button("Put it on this project") { office.match(p, toProject: project.id) }
-                        .buttonStyle(SecondaryButtonStyle())
-                }
-            }
-            ForEach(elsewhere) { item in
-                row(item.txn.date, item.txn.amount, "\(item.txn.description) · on \(item.on.name)") {
-                    Button("Move it here") { money.setProject(item.txn, project.id) }
-                        .buttonStyle(SecondaryButtonStyle())
-                        .help("This payment is on \(item.on.name). Move it to this project instead.")
-                }
-            }
-            if adding {
-                HStack(spacing: 8) {
-                    TextField("Amount", text: $amount).textFieldStyle(.roundedBorder).frame(width: 100)
-                    DatePicker("", selection: $date, displayedComponents: .date).labelsHidden()
-                    Picker("", selection: $how) {
-                        ForEach(["Zelle", "Venmo", "PayPal", "Check", "Cash", "Bank transfer"], id: \.self) { Text($0) }
-                    }
-                    .labelsHidden().frame(width: 130)
-                    Button("Add") { add() }.buttonStyle(PrimaryButtonStyle()).disabled(Double(amount.filter { $0.isNumber || $0 == "." }) == nil)
-                    Button("Cancel") { adding = false }.buttonStyle(SecondaryButtonStyle())
-                }
-            } else {
-                Button("Add a payment") { adding = true; amount = expected.map { String(Int($0)) } ?? "" }
+        }
+        ForEach(waiting) { p in
+            row(p.date, p.amount, "Zelle from \(p.payer) · waiting in Helper") {
+                Button("Put it on this project") { office.match(p, toProject: project.id) }
                     .buttonStyle(SecondaryButtonStyle())
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .panel(padding: 22)
+        ForEach(elsewhere) { item in
+            row(item.txn.date, item.txn.amount, "\(item.txn.description) · on \(item.on.name)") {
+                Button("Move it here") { money.setProject(item.txn, project.id) }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .help("This payment is on \(item.on.name). Move it to this project instead.")
+            }
+        }
+        if adding {
+            HStack(spacing: 8) {
+                TextField("Amount", text: $amount).textFieldStyle(.roundedBorder).frame(width: 100)
+                DatePicker("", selection: $date, displayedComponents: .date).labelsHidden()
+                Picker("", selection: $how) {
+                    ForEach(["Zelle", "Venmo", "PayPal", "Check", "Cash", "Card", "Bank transfer"], id: \.self) { Text($0) }
+                }
+                .labelsHidden().frame(width: 130)
+                let open = invoices.filter { $0.paidOn == nil }
+                if !open.isEmpty {
+                    Picker("", selection: $forInvoice) {
+                        Text("No invoice").tag(UUID?.none)
+                        ForEach(open) { r in Text("For \(r.name)").tag(UUID?.some(r.id)) }
+                    }
+                    .labelsHidden().frame(width: 170)
+                }
+                Button("Add") { add() }.buttonStyle(PrimaryButtonStyle()).disabled(number(amount) == nil)
+                Button("Cancel") { adding = false }.buttonStyle(SecondaryButtonStyle())
+            }
+        } else {
+            Button("Add a payment") {
+                adding = true
+                let open = invoices.filter { $0.paidOn == nil }
+                forInvoice = open.count == 1 ? open[0].id : nil
+                let owedOnInvoice = open.count == 1 ? money.openBalance(open[0]) : nil
+                amount = (owedOnInvoice ?? expected).map { String(Int($0)) } ?? ""
+            }
+            .buttonStyle(SecondaryButtonStyle())
+        }
+    }
+
+    /// "Zelle · for invoice #1042", or the line's own words when Lens doesn't know how it was paid.
+    private func paymentText(_ t: Txn) -> String {
+        var parts = [MoneyStore.method(of: t)]
+        if let r = t.invoiceID.flatMap({ id in money.receivables.first { $0.id == id } }) { parts.append("for \(r.name)") }
+        else if t.description.isEmpty == false, t.addedByHand != true { parts.append(t.description) }
+        return parts.joined(separator: " · ")
+    }
+
+    private func subhead(_ title: String, _ note: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).font(Theme.font(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+            Text(note).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+        }
+    }
+
+    private func number(_ text: String) -> Double? {
+        Double(text.filter { $0.isNumber || $0 == "." })
     }
 
     /// Pairs on this project that might be one payment recorded twice, for her to say.
@@ -188,8 +332,10 @@ struct DepositCard: View {
     private func add() {
         guard let value = Double(amount.filter { $0.isNumber || $0 == "." }), value > 0 else { return }
         let first = payments.isEmpty
-        _ = money.bookPayment(amount: value, date: date, description: "\(how) from \(project.client.isEmpty ? project.name : project.client)",
-                              projectID: project.id, category: payments.first?.category ?? .otherIncome, note: how)
+        let booked = money.bookPayment(amount: value, date: date, description: "\(how) from \(project.client.isEmpty ? project.name : project.client)",
+                                       projectID: project.id, category: payments.first?.category ?? .otherIncome, note: how, method: how)
+        // She said which invoice it pays; otherwise Lens links it when only one open invoice is for exactly this amount.
+        if let forInvoice { money.link(booked.id, to: forInvoice) } else { money.linkIfSure(booked.id) }
         projects.addEvent("\(first ? "Deposit" : "Payment") of \(Money.string(value)) by \(how)", to: project)
         adding = false
         amount = ""

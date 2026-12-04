@@ -89,6 +89,12 @@ struct Txn: Codable, Identifiable, Hashable {
     var receiptFile: String? = nil
     /// True when the user typed it in rather than it coming from a statement.
     var addedByHand: Bool? = nil
+    /// The invoice this payment pays, if any. Optional so older books still load.
+    var invoiceID: UUID? = nil
+    /// Invoices she said this payment isn't for, so Lens doesn't ask again.
+    var notInvoices: [UUID]? = nil
+    /// How it was paid ("Zelle", "Check", "FreshBooks online payment"). Nil for older lines.
+    var method: String? = nil
     /// The same money as another line (a FreshBooks invoice marked paid and the Zelle that paid it). This line is
     /// kept for its details but only the other one counts. Optional so older books still load.
     var sameAs: UUID? = nil
@@ -105,7 +111,8 @@ struct Txn: Codable, Identifiable, Hashable {
     }
 }
 
-/// Money a client owes: a deposit or a balance, with a due date.
+/// An invoice: money a client was billed (a deposit or a balance), with a due date. What actually came in
+/// is a payment (a `Txn`) that points back at it with `invoiceID`; only payments count as money in.
 struct Receivable: Codable, Identifiable, Hashable {
     var id = UUID()
     var projectID: UUID?
@@ -113,7 +120,28 @@ struct Receivable: Codable, Identifiable, Hashable {
     var label: String
     var amount: Double
     var due: Date
+    /// When it was fully paid. Set when the payments linked to it cover it (or FreshBooks says it's paid).
     var paidOn: Date?
+    /// The invoice number ("1042"). Optional so older books still load.
+    var number: String? = nil
+    /// The day it was sent. Optional so older books still load.
+    var sent: Date? = nil
+
+    /// How the invoice is named on screen: "invoice #1042", or its label when there's no number.
+    var name: String { number.map { "invoice #\($0)" } ?? label }
+}
+
+/// Where an invoice stands, worked out from the payments linked to it.
+enum InvoiceStatus {
+    case sent, partlyPaid, paid, overdue
+    var label: String {
+        switch self {
+        case .sent: return "Sent"
+        case .partlyPaid: return "Partly paid"
+        case .paid: return "Paid"
+        case .overdue: return "Overdue"
+        }
+    }
 }
 
 /// Learned from the user's corrections: anything whose description contains `match` gets `category`.
