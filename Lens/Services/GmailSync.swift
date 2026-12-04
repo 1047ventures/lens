@@ -1042,8 +1042,10 @@ final class GmailSync: ObservableObject {
         case notWork(IgnoreReason?, blockSender: Bool, blockDomain: Bool)
     }
 
-    /// Reads the last month of email, newest first, and hands over only the conversations Lens treated as
-    /// work (put on a deal or project, or suggested), skipping ones already gone through, ignored or blocked. Hands each card over as soon as it's read, so the first shows straight away.
+    /// Reads the last month of email and hands over the conversations to sort, skipping ones already gone
+    /// through, ignored or blocked. First come emails from people Lens doesn't know yet, including ones it left
+    /// out (a missed inquiry is the worst miss), then what Lens treated as work, then a few more it left out.
+    /// Hands each card over as soon as it's read, so the first shows straight away.
     func teachCards(limit: Int = 40, found: @escaping (TeachCard) -> Void) async throws {
         guard ready, let logins, let deals, let projects else { return }
         let token = try await logins.googleAccessToken()
@@ -1057,7 +1059,13 @@ final class GmailSync: ObservableObject {
             where !ids.contains(where: { $0.id == extra.id }) {
             ids.append(extra)
         }
+        // Everyone already on a project or inquiry: their emails aren't a first contact.
+        var known = Set(remembered.keys.map { String($0.dropFirst("person:".count)) })
+        for p in projects.projects { for person in p.people ?? [] { known.insert(person.email.lowercased()) } }
+        for d in deals.deals { for c in d.contacts { known.insert(c.email.lowercased()) } }
         var count = 0
+        var work: [TeachCard] = []
+        var leftOut: [TeachCard] = []
         for item in ids where !taught.contains(item.id) && !ignored.contains(item.id) {
             guard count < limit else { break }
             try Task.checkCancellation()
@@ -1065,12 +1073,21 @@ final class GmailSync: ObservableObject {
             guard !thread.messages.isEmpty, !Self.isSocial(thread), !isBlocked(thread, me: me), !isFromMachine(thread, me: me),
                   let sender = Self.realSender(thread, me: me) else { continue }
             let link = threadLink(thread, me: me)
-            // Only what Lens thinks is work: emails it put on a job or suggested.
             let take = take(on: link.id, deals: deals, projects: projects)
-            if take == .leftOut || take == .notSorted { continue }
-            found(TeachCard(thread: link, senderName: sender.name, senderEmail: sender.email, take: take))
-            count += 1
+            let card = TeachCard(thread: link, senderName: sender.name, senderEmail: sender.email, take: take)
+            let newPerson = !known.contains(sender.email.lowercased())
+            if newPerson && (take == .leftOut || take == .notSorted || { if case .waiting = take { return true }; return false }()) {
+                found(card)
+                count += 1
+            } else if take == .leftOut || take == .notSorted {
+                leftOut.append(card)
+            } else {
+                work.append(card)
+            }
         }
+        // Then what Lens treated as work, then a few it left out, so she sees both kinds of mistake.
+        for card in work where count < limit { found(card); count += 1 }
+        for card in leftOut.prefix(10) where count < limit { found(card); count += 1 }
     }
 
     private func take(on id: String, deals: DealStore, projects: ProjectStore) -> TeachCard.Take {

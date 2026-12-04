@@ -188,7 +188,14 @@ final class LensAI: ObservableObject {
     replies make it clear, else ""). Also give project_name, a short name for the job as Emma would say it \
     ("river documentary", "Maya Lopez shoot"), and work_status: booked (agreed, not started), ongoing (being \
     shot or edited), upcoming (booked with a date ahead), potential (being discussed, not agreed), done \
-    (finished and delivered) or other. Leave a field "" when it isn't in the emails. Plain English, no em dashes.
+    (finished and delivered) or other. Also give details: facts a project record should hold, only when the \
+    emails state them, using the latest message when something changed. Each detail has a kind: person (someone \
+    involved other than Emma: value is their name, plus email and role), date (date YYYY-MM-DD and date_type: \
+    discovery, shoot, delivery, review, revision, event, payment or other), location (value is the place), \
+    budget (amount in dollars: the client's budget or the price agreed) or deliverable (value is the thing to \
+    deliver, like "three 60-second reels"). text is one short sentence saying what the email says. Use "" or 0 \
+    for parts that don't apply. No details for non-work conversations. Leave a field "" when it isn't in the \
+    emails. Plain English, no em dashes.
     """
 
     private static let historySchema: [String: Any] = [
@@ -224,9 +231,24 @@ final class LensAI: ObservableObject {
                                 "additionalProperties": false,
                             ],
                         ],
+                        "details": [
+                            "type": "array",
+                            "items": [
+                                "type": "object",
+                                "properties": [
+                                    "kind": ["type": "string", "enum": ["person", "date", "location", "budget", "deliverable"]],
+                                    "value": ["type": "string"], "text": ["type": "string"],
+                                    "email": ["type": "string"], "role": ["type": "string"],
+                                    "date": ["type": "string"], "date_type": ["type": "string"],
+                                    "amount": ["type": "number"],
+                                ],
+                                "required": ["kind", "value", "text", "email", "role", "date", "date_type", "amount"],
+                                "additionalProperties": false,
+                            ],
+                        ],
                     ],
                     "required": ["thread_id", "is_work", "person", "client", "kind_of_work", "project_name", "work_status",
-                                 "summary", "decisions", "quotes"],
+                                 "summary", "decisions", "quotes", "details"],
                     "additionalProperties": false,
                 ],
             ],

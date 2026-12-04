@@ -176,6 +176,8 @@ struct ProjectStageView<Footage: View>: View {
     }
 
     @ViewBuilder private var main: some View {
+        // What Lens found in this project's emails, for her to Add or Skip (only on the step it's at now).
+        if stage == project.stage { FoundInEmailsCard(project: project) }
         switch stage {
         case .lead:
             quoteCard

@@ -103,6 +103,38 @@ struct ProjectEvent: Codable, Identifiable, Hashable {
     }
 }
 
+/// Something Lens found in one of a project's emails that could go on the project: a person, where it is,
+/// the budget, or a deliverable. She says Add or Skip; nothing changes until she does.
+struct FoundDetail: Codable, Hashable, Identifiable {
+    enum Kind: String, Codable {
+        case person, location, budget, deliverable
+        init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Kind(rawValue: raw) ?? .deliverable
+        }
+    }
+    var id = UUID()
+    var kind: Kind
+    /// The thing itself: the person's name, the place, the deliverable.
+    var value: String
+    /// What the email says, in a short sentence.
+    var text: String
+    var email: String?
+    var role: String?
+    var amount: Double?
+    /// The email it came from.
+    var threadID: String?
+    var subject: String?
+    var link: String?
+    var found: Date = Date()
+
+    /// The same detail offered twice reads as one: the kind and the value (or the person's email).
+    var key: String {
+        let v = kind == .person ? (email?.isEmpty == false ? email! : value) : (kind == .budget ? String(Int(amount ?? 0)) : value)
+        return kind.rawValue + ":" + v.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
 /// Someone working on or appearing in a project: the client, directors, interviewees, crew.
 /// Meeting notes and emails that involve any of them land on the project.
 struct ProjectPerson: Codable, Hashable, Identifiable {
@@ -205,6 +237,11 @@ struct Project: Codable, Identifiable, Hashable {
     var suggestedDates: [KeyDate]?
     /// Suggestions she turned down ("review:2027-03-04"), so Lens doesn't offer them again.
     var skippedKeyDates: [String]?
+    /// People, a location, a budget or deliverables Lens found in this project's emails, waiting for her to
+    /// say Add or Skip. Optional so older saved projects still load.
+    var foundDetails: [FoundDetail]?
+    /// Details she skipped or added (`FoundDetail.key`), so Lens doesn't offer them again.
+    var settledDetails: [String]?
 
     init(name: String, client: String = "", shootDate: Date? = nil, location: String = "",
          folderPath: String? = nil, stage: ProjectStage = .lead) {
