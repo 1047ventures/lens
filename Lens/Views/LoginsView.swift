@@ -965,9 +965,9 @@ private struct ClaudeControls: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 SecureField(ai.hasKey ? "Key saved · paste a new one to replace it" : "sk-ant-…", text: $key)
-                    .textFieldStyle(.roundedBorder).frame(width: 320)
+                    .textFieldStyle(.roundedBorder).frame(minWidth: 140, maxWidth: 320)
                 Button("Save") { ai.saveKey(key); key = ""; result = nil }
-                    .buttonStyle(SecondaryButtonStyle()).disabled(key.isEmpty)
+                    .buttonStyle(SecondaryButtonStyle()).disabled(key.isEmpty).fixedSize()
                 Button(testing ? "Testing…" : "Test") {
                     testing = true
                     Task {
@@ -976,7 +976,7 @@ private struct ClaudeControls: View {
                         testing = false
                     }
                 }
-                .buttonStyle(PrimaryButtonStyle()).disabled(!ai.hasKey || testing)
+                .buttonStyle(PrimaryButtonStyle()).disabled(!ai.hasKey || testing).fixedSize()
             }
             if let result {
                 Text(result).font(Theme.font(size: 12)).foregroundStyle(result.hasPrefix("Works") ? Theme.teal : Theme.coral)
@@ -995,13 +995,13 @@ private struct GitHubControls: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 SecureField(ai.hasGitHub ? "Feature ideas token saved · paste a new one to replace it" : "Feature ideas token: github_pat_…", text: $token)
-                    .textFieldStyle(.roundedBorder).frame(width: 320)
+                    .textFieldStyle(.roundedBorder).frame(minWidth: 140, maxWidth: 320)
                 Button("Save") { ai.saveGitHubToken(token); token = "" }
-                    .buttonStyle(SecondaryButtonStyle()).disabled(token.isEmpty)
+                    .buttonStyle(SecondaryButtonStyle()).disabled(token.isEmpty).fixedSize()
             }
             HStack(spacing: 10) {
                 SecureField(ai.hasMemory ? "Notes token saved · paste a new one to replace it" : "Your notes token: github_pat_…", text: $memoryToken)
-                    .textFieldStyle(.roundedBorder).frame(width: 320)
+                    .textFieldStyle(.roundedBorder).frame(minWidth: 140, maxWidth: 320)
                 Button(reading ? "Reading…" : "Save") {
                     let value = memoryToken
                     memoryToken = ""
@@ -1011,7 +1011,7 @@ private struct GitHubControls: View {
                         reading = false
                     }
                 }
-                .buttonStyle(SecondaryButtonStyle()).disabled(memoryToken.isEmpty || reading)
+                .buttonStyle(SecondaryButtonStyle()).disabled(memoryToken.isEmpty || reading).fixedSize()
             }
             Text(ai.memoryStatus).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
         }
