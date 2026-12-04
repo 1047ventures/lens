@@ -41,7 +41,7 @@ enum WallAttention {
             if let due = q.proposalDue, due < Date() { return DealCard.nextMove(q) }
             return nil
         case .booked, .deposit, .shoot:
-            guard let d = p.shootDate else { return nil }
+            guard let d = p.nextShootDay else { return nil }
             let days = cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: cal.startOfDay(for: d)).day ?? 99
             if (p.stage == .booked || p.stage == .deposit) && days < 0 { return "The shoot was \(SimpleProject.when(d)). Mark it shot" }
             if (0...2).contains(days) { return "Shooting \(SimpleProject.when(d))" }
@@ -307,7 +307,7 @@ struct ProjectTile: View {
         if !project.client.isEmpty { parts.append(project.client) } else { parts.append("Your own idea") }
         if project.stage == .lead, let q = deals.quote(for: project), q.stage.isOpen {
             parts.append(DealCard.nextMove(q))
-        } else if let d = project.shootDate {
+        } else if let d = project.nextShootDay {
             parts.append(SimpleProject.when(d))
         }
         return parts.joined(separator: " · ")
@@ -553,7 +553,7 @@ private struct BoardCard: View {
         var parts: [String] = [project.client.isEmpty ? "Your own idea" : project.client]
         if project.stage == .lead, let q = deals.quote(for: project), q.stage.isOpen {
             parts.append(DealCard.nextMove(q))
-        } else if let d = project.shootDate {
+        } else if let d = project.nextShootDay {
             parts.append(SimpleProject.when(d))
         }
         return parts.joined(separator: " · ")

@@ -25,12 +25,16 @@ final class ProjectStore: ObservableObject {
     }
 
     func add(_ project: Project) {
+        var project = project
+        project.settleKeyDates()
         projects.append(project)
         save()
     }
 
     func update(_ project: Project) {
         guard let index = projects.firstIndex(where: { $0.id == project.id }) else { return }
+        var project = project
+        project.settleKeyDates()
         projects[index] = project
         save()
     }
@@ -323,7 +327,8 @@ final class ProjectStore: ObservableObject {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         do {
-            projects = try decoder.decode([Project].self, from: data)
+            // Older projects had one first and last shoot day; they become Shoot day key dates here.
+            projects = try decoder.decode([Project].self, from: data).map { var p = $0; p.settleKeyDates(); return p }
         } catch {
             // Keep a copy before anything is saved over it, so nothing is lost for good.
             NSLog("Lens: couldn't read projects.json: \(error)")

@@ -119,7 +119,7 @@ enum ProjectSummaryFacts {
         }
         add("Client", p.client)
         add("Step it's at", p.stage.label)
-        add("Shoot date", p.shootDate.map { $0.formatted(date: .complete, time: .shortened) })
+        add("Key dates", p.dates.isEmpty ? nil : p.dates.map { "\($0.title) \($0.date.formatted(date: .abbreviated, time: .omitted))" }.joined(separator: "; "))
         add("Location", p.location)
         if let price = p.price { add("Price", Money.string(price)) }
         let people = (p.people ?? []).map { $0.role.isEmpty ? $0.name : "\($0.name) (\($0.role))" }

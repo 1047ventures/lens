@@ -730,7 +730,7 @@ struct WeekStrip: View {
         HStack(spacing: 6) {
             ForEach(0..<7, id: \.self) { offset in
                 let day = cal.date(byAdding: .day, value: offset, to: today)!
-                let shoots = projects.filter { $0.shootDate.map { cal.isDate($0, inSameDayAs: day) } ?? false }
+                let shoots = projects.keyDates(on: day)
                 VStack(spacing: 6) {
                     Text(day.formatted(.dateTime.weekday(.abbreviated)).uppercased())
                         .font(Theme.font(size: 10, weight: .bold)).tracking(0.6)
@@ -742,19 +742,20 @@ struct WeekStrip: View {
                         if shoots.isEmpty {
                             Capsule().fill(Theme.track.opacity(0.5)).frame(height: 5)
                         }
-                        ForEach(shoots) { p in
+                        ForEach(shoots) { item in
+                            let p = item.project
                             Button { onOpen(p.id) } label: {
-                                Text(p.name)
+                                Text(item.date.kind == .shoot ? p.name : "\(item.date.title): \(p.name)")
                                     .font(Theme.font(size: 10, weight: .semibold)).lineLimit(2)
                                     .multilineTextAlignment(.center)
                                     .foregroundStyle(Theme.ground)
                                     .padding(.horizontal, 4).padding(.vertical, 4)
                                     .frame(maxWidth: .infinity)
-                                    .background(p.stage.color)
+                                    .background(KeyDatesCard.color(item.date.kind))
                                     .clipShape(RoundedRectangle(cornerRadius: 5))
                             }
                             .buttonStyle(.plain)
-                            .help("\(p.name), \(p.stage.label)")
+                            .help("\(item.date.title), \(p.name)")
                         }
                     }
                     .frame(maxHeight: .infinity, alignment: .top)

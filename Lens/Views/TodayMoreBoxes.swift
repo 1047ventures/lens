@@ -162,22 +162,21 @@ private struct ShootsAheadBox: View {
         let cal = Calendar.current
         let start = cal.startOfDay(for: Date())
         let end = cal.date(byAdding: .day, value: 30, to: start) ?? start
-        let shoots = projects.projects
-            .filter { p in p.stage != .archived && (p.shootDate.map { $0 >= start && $0 < end } ?? false) }
-            .sorted { ($0.shootDate ?? .distantFuture) < ($1.shootDate ?? .distantFuture) }
+        let shoots = projects.projects.filter { $0.stage != .archived }.keyDates(from: start, to: end).filter { $0.date.kind == .shoot }
         DashCard(title: "Shoots in the next 30 days", color: Theme.teal, action: { navigator.open(.projects) },
                  takeaway: takeaway(shoots)) {
             if shoots.isEmpty {
-                DashEmpty("Nothing booked for the next 30 days yet. Give a project a shoot date and it shows up here.")
+                DashEmpty("Nothing booked for the next 30 days yet. Add a shoot day to a project's key dates and it shows up here.")
             } else {
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(shoots.prefix(6)) { p in
+                    ForEach(shoots.prefix(6)) { item in
+                        let p = item.project
                         Button { navigator.openProject(p.id) } label: {
                             HStack(spacing: 12) {
                                 VStack(spacing: 0) {
-                                    Text((p.shootDate ?? Date()).formatted(.dateTime.weekday(.abbreviated)).uppercased())
+                                    Text(item.date.date.formatted(.dateTime.weekday(.abbreviated)).uppercased())
                                         .font(Theme.font(size: 9.5, weight: .bold)).tracking(0.5).foregroundStyle(Theme.muted)
-                                    Text((p.shootDate ?? Date()).formatted(.dateTime.day()))
+                                    Text(item.date.date.formatted(.dateTime.day()))
                                         .font(Theme.font(size: 16, weight: .light)).monospacedDigit().foregroundStyle(Theme.text)
                                 }
                                 .frame(width: 38)
@@ -195,10 +194,11 @@ private struct ShootsAheadBox: View {
         }
     }
 
-    private func takeaway(_ shoots: [Project]) -> String? {
-        guard let first = shoots.first, let date = first.shootDate else { return nil }
-        if shoots.count == 1 { return "One shoot coming up: \(first.name) \(Ago.when(date))." }
-        return "\(shoots.count) shoots coming up. The next is \(first.name) \(Ago.when(date))."
+    private func takeaway(_ shoots: [ProjectKeyDate]) -> String? {
+        guard let first = shoots.first else { return nil }
+        let date = first.date.date
+        if shoots.count == 1 { return "One shoot day coming up: \(first.project.name) \(Ago.when(date))." }
+        return "\(shoots.count) shoot days coming up. The next is \(first.project.name) \(Ago.when(date))."
     }
 }
 

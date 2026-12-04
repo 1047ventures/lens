@@ -143,7 +143,7 @@ struct TodayView: View {
         let paid = JobSpeed.usual(JobSpeed.toPaid(projects.projects, money: money))
         let toMoney = { navigator.open(.money) }
         func signed(_ v: Double) -> String { v < 0 ? "-\(Money.short(-v))" : Money.short(v) }
-        let toDeliver = projects.active.filter { $0.stage == .edit || ($0.stage == .shoot && ($0.shootDate ?? now) < today) }
+        let toDeliver = projects.active.filter { $0.stage == .edit || ($0.stage == .shoot && ($0.shootDays.last?.date ?? now) < today) }
         let quotesOut = deals.deals.filter { $0.stage == .proposalOut || $0.stage == .talking }
         let quiet = quotesOut.filter { now.timeIntervalSince($0.lastTouch) >= 14 * 86_400 }
 
@@ -559,7 +559,7 @@ struct TodayView: View {
         let cal = Calendar.current
         return Group {
                     let plan = plans(on: day)
-                    let shoot = projects.active.contains { $0.shootDate.map { cal.isDate($0, inSameDayAs: day) } ?? false }
+                    let shoot = projects.active.contains { $0.shoots(on: day) }
                     VStack(alignment: .leading, spacing: 6) {
                         Text(cal.isDateInToday(day) ? "Today" : day.formatted(.dateTime.weekday(.wide)))
                             .font(Theme.font(size: 13, weight: .bold))
@@ -584,29 +584,39 @@ struct TodayView: View {
         }
     }
 
-    /// One line for "The week ahead": how many shoots, and the first one.
+    /// One line for "The week ahead": how many shoot days, the first one, and the other key dates.
     private var weekTakeaway: String {
         let cal = Calendar.current
         let start = cal.startOfDay(for: Date())
         let end = cal.date(byAdding: .day, value: 7, to: start) ?? start
-        let shoots = projects.active
-            .filter { $0.shootDate.map { $0 >= start && $0 < end } ?? false }
-            .sorted { ($0.shootDate ?? .distantFuture) < ($1.shootDate ?? .distantFuture) }
-        guard let first = shoots.first, let date = first.shootDate else {
-            return "No shoots in the next seven days. A good week to edit or catch up."
+        let all = projects.active.keyDates(from: start, to: end)
+        let shoots = all.filter { $0.date.kind == .shoot }
+        let others = all.filter { $0.date.kind != .shoot }
+        var line: String
+        if let first = shoots.first {
+            let date = first.date.date
+            let day = cal.isDateInToday(date) ? "today" : cal.isDateInTomorrow(date) ? "tomorrow"
+                : "on " + date.formatted(.dateTime.weekday(.wide))
+            line = shoots.count == 1 ? "One shoot day this week: \(first.project.name) \(day)."
+                                     : "\(shoots.count) shoot days this week. First up is \(first.project.name) \(day)."
+        } else {
+            line = "No shoots in the next seven days."
         }
-        let day = cal.isDateInToday(date) ? "today" : cal.isDateInTomorrow(date) ? "tomorrow"
-            : "on " + date.formatted(.dateTime.weekday(.wide))
-        return shoots.count == 1 ? "One shoot this week: \(first.name) \(day)."
-                                 : "\(shoots.count) shoots this week. First up is \(first.name) \(day)."
+        if let next = others.first {
+            line += others.count == 1 ? " Also: \(next.date.title) for \(next.project.name), \(next.date.when)."
+                                      : " Also \(others.count) other dates, starting with \(next.date.title) for \(next.project.name)."
+        } else if shoots.isEmpty {
+            line += " A good week to edit or catch up."
+        }
+        return line
     }
 
     /// What's on a day: shoots, proposals due, and calendar events.
     private func plans(on day: Date) -> [String] {
         let cal = Calendar.current
         var lines: [String] = []
-        for p in projects.active where p.shootDate.map({ cal.isDate($0, inSameDayAs: day) }) ?? false {
-            lines.append("Shoot: \(p.name)")
+        for item in projects.active.keyDates(on: day) {
+            lines.append(item.date.kind == .shoot ? "Shoot: \(item.project.name)" : "\(item.date.title): \(item.project.name)")
         }
         for d in deals.open where d.proposalDue.map({ cal.isDate($0, inSameDayAs: day) }) ?? false {
             lines.append("Proposal due: \(d.title)")
@@ -633,8 +643,8 @@ struct TodayView: View {
 
     private var briefing: String {
         var parts: [String] = []
-        let soon = projects.active.filter { isSoon($0.shootDate) && $0.stage != .lead && $0.stage.order <= ProjectStage.shoot.order }
-        if let next = soon.first, let date = next.shootDate {
+        let soon = projects.active.filter { isSoon($0.nextShootDay) && $0.stage != .lead && $0.stage.order <= ProjectStage.shoot.order }
+        if let next = soon.first, let date = next.nextShootDay {
             parts.append("\(next.name) shoots \(relativeDay(date).lowercased()).")
         }
         let waiting = projects.active.filter { $0.stage == .delivered }

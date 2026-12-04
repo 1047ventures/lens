@@ -197,6 +197,14 @@ struct Project: Codable, Identifiable, Hashable {
     var shootEndDate: Date?
     /// She said this one didn't go through (it sits with past projects). Optional so older saved projects still load.
     var didntHappen: Bool?
+    /// Every important date on the project, each with a type: discovery call, shoot days, deliveries,
+    /// reviews. Optional so older saved projects still load; nil means it hasn't been filled from
+    /// `shootDate` yet (see `settleKeyDates`). `shootDate` and `shootEndDate` follow the Shoot day entries.
+    var keyDates: [KeyDate]?
+    /// Dates Lens found in email that she hasn't said yes or no to yet. Optional so older saved projects still load.
+    var suggestedDates: [KeyDate]?
+    /// Suggestions she turned down ("review:2027-03-04"), so Lens doesn't offer them again.
+    var skippedKeyDates: [String]?
 
     init(name: String, client: String = "", shootDate: Date? = nil, location: String = "",
          folderPath: String? = nil, stage: ProjectStage = .lead) {
@@ -210,6 +218,7 @@ struct Project: Codable, Identifiable, Hashable {
         self.stage = stage
         self.events = [ProjectEvent(text: "Project created")]
         self.createdAt = Date()
+        self.keyDates = shootDate.map { [KeyDate(kind: .shoot, date: $0)] } ?? []
     }
 
     var folderURL: URL? { folderPath.map { URL(fileURLWithPath: $0) } }
@@ -222,5 +231,254 @@ struct Project: Codable, Identifiable, Hashable {
         guard let folderPath else { return [] }
         let prefix = folderPath.hasSuffix("/") ? folderPath : folderPath + "/"
         return all.filter { $0.path.hasPrefix(prefix) }
+    }
+}
+
+// MARK: - Key dates
+
+/// What a key date is for.
+enum KeyDateKind: String, Codable, CaseIterable, Identifiable {
+    case discovery, shoot, delivery, review, revision, event, payment, other
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .discovery: return "Discovery call"
+        case .shoot: return "Shoot day"
+        case .delivery: return "Delivery due"
+        case .review: return "Client review due"
+        case .revision: return "Revision due"
+        case .event: return "Event or go-live"
+        case .payment: return "Payment due"
+        case .other: return "Other"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .discovery: return "phone.fill"
+        case .shoot: return "video.fill"
+        case .delivery: return "shippingbox.fill"
+        case .review: return "eye.fill"
+        case .revision: return "pencil"
+        case .event: return "star.fill"
+        case .payment: return "dollarsign.circle.fill"
+        case .other: return "calendar"
+        }
+    }
+
+    /// A type saved by a newer Lens that this one doesn't know reads as Other, so the file still loads.
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = KeyDateKind(rawValue: raw) ?? .other
+    }
+
+    /// The type a calendar event or email subject points to, from its words.
+    static func guess(_ text: String) -> KeyDateKind? {
+        let t = text.lowercased()
+        let words: [(KeyDateKind, [String])] = [
+            (.discovery, ["discovery", "intro call", "introductory", "consult", "get to know", "kickoff", "kick-off"]),
+            (.review, ["review", "feedback", "rough cut", "first cut", "screening"]),
+            (.revision, ["revision", "changes due", "recut", "re-cut"]),
+            (.payment, ["invoice", "payment", "balance due", "deposit"]),
+            (.delivery, ["deliver", "final cut", "hand off", "handoff"]),
+            (.event, ["launch", "go-live", "go live", "premiere", "event", "wedding", "gala", "conference"]),
+            (.shoot, ["shoot", "film", "filming", "b-roll", "broll", "interview", "on set", "photo"])
+        ]
+        return words.first { $0.1.contains { t.contains($0) } }?.0
+    }
+}
+
+/// How long a shoot day is.
+enum ShootLength: String, Codable, CaseIterable, Identifiable {
+    case full, half, hours
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .full: return "Full day"
+        case .half: return "Half day"
+        case .hours: return "Hours"
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = ShootLength(rawValue: raw) ?? .full
+    }
+}
+
+/// One important date on a project, with what it's for.
+struct KeyDate: Codable, Hashable, Identifiable {
+    var id = UUID()
+    var kind: KeyDateKind
+    var date: Date
+    /// True when the time of day matters (a call at 2pm); otherwise only the day shows.
+    var hasTime: Bool?
+    /// Her own name for it, for Other ("Music licence sorted").
+    var label: String?
+    var note: String?
+    /// For a shoot day: full, half or a number of hours.
+    var length: ShootLength?
+    var hours: Double?
+    /// Where a suggested date came from ("email"); nil for one she added.
+    var source: String?
+
+    init(kind: KeyDate.Kind, date: Date, hasTime: Bool? = nil, label: String? = nil, note: String? = nil) {
+        self.kind = kind
+        self.date = date
+        self.hasTime = hasTime
+        self.label = label
+        self.note = note
+        if kind == .shoot { length = .full }
+    }
+
+    typealias Kind = KeyDateKind
+
+    /// What it's called on screen: "Half shoot day", "Delivery due", or her own label.
+    var title: String {
+        switch kind {
+        case .shoot:
+            switch length ?? .full {
+            case .full: return "Shoot day"
+            case .half: return "Half shoot day"
+            case .hours:
+                guard let h = hours, h > 0 else { return "Shoot day" }
+                return "Shoot day, \(h.formatted(.number.precision(.fractionLength(0...1)))) hours"
+            }
+        case .other:
+            let own = (label ?? "").trimmingCharacters(in: .whitespaces)
+            return own.isEmpty ? "Other" : own
+        default: return kind.label
+        }
+    }
+
+    /// "Tue, Mar 3" or "Tue, Mar 3, 2:00 PM".
+    var when: String {
+        let day = date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        return hasTime == true ? day + ", " + date.formatted(date: .omitted, time: .shortened) : day
+    }
+
+    var isAhead: Bool { date >= Calendar.current.startOfDay(for: Date()) }
+
+    /// The type and the day, for telling whether a suggestion is already in or was turned down.
+    var dayKey: String {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return "\(kind.rawValue):\(c.year ?? 0)-\(c.month ?? 0)-\(c.day ?? 0)"
+    }
+}
+
+extension Project {
+    /// Every key date, earliest first.
+    var dates: [KeyDate] { (keyDates ?? []).sorted { $0.date < $1.date } }
+
+    /// Only the entries typed as Shoot day, earliest first.
+    var shootDays: [KeyDate] { dates.filter { $0.kind == .shoot } }
+
+    /// The next key date from today on.
+    var nextKeyDate: KeyDate? { dates.first(where: \.isAhead) }
+
+    /// The next shoot day from today on, or the last one if they're all past.
+    var nextShootDay: Date? { shootDays.first(where: \.isAhead)?.date ?? shootDays.last?.date }
+
+    /// True when one of the shoot days falls on this day.
+    func shoots(on day: Date) -> Bool {
+        shootDays.contains { Calendar.current.isDate($0.date, inSameDayAs: day) }
+    }
+
+    /// True when there's already a date of this type on that day, or she turned it down.
+    func knows(_ k: KeyDate) -> Bool {
+        let cal = Calendar.current
+        return (keyDates ?? []).contains { $0.kind == k.kind && cal.isDate($0.date, inSameDayAs: k.date) }
+            || (skippedKeyDates ?? []).contains(k.dayKey)
+    }
+
+    /// Offers a date Lens found, unless it's already there, already offered or turned down.
+    mutating func suggest(_ k: KeyDate) {
+        guard !knows(k) else { return }
+        let cal = Calendar.current
+        var list = suggestedDates ?? []
+        guard !list.contains(where: { cal.isDate($0.date, inSameDayAs: k.date) && $0.kind == k.kind }) else { return }
+        list.append(k)
+        suggestedDates = list.sorted { $0.date < $1.date }
+    }
+
+    /// Puts in new key dates and keeps the first and last shoot day (`shootDate`, `shootEndDate`) in step.
+    mutating func setKeyDates(_ list: [KeyDate]) {
+        keyDates = list.sorted { $0.date < $1.date }
+        syncShootDates()
+    }
+
+    private mutating func syncShootDates() {
+        let shoots = shootDays
+        shootDate = shoots.first?.date
+        if let first = shoots.first, let last = shoots.last, !Calendar.current.isDate(first.date, inSameDayAs: last.date) {
+            shootEndDate = last.date
+        } else {
+            shootEndDate = nil
+        }
+    }
+
+    /// Fills key dates from the old first and last shoot day the first time, and picks up a shoot date
+    /// set somewhere else in Lens (a won deal, the edit sheet), so the two never disagree.
+    mutating func settleKeyDates() {
+        let cal = Calendar.current
+        guard var list = keyDates else {
+            var made: [KeyDate] = []
+            if let start = shootDate {
+                made.append(KeyDate(kind: .shoot, date: start))
+                if let end = shootEndDate, end > start {
+                    // Every day of the old range, up to two weeks; past that, only the first and last.
+                    var day = cal.date(byAdding: .day, value: 1, to: start) ?? end
+                    let days = cal.dateComponents([.day], from: cal.startOfDay(for: start), to: cal.startOfDay(for: end)).day ?? 0
+                    if days <= 14 {
+                        while cal.startOfDay(for: day) <= cal.startOfDay(for: end) {
+                            made.append(KeyDate(kind: .shoot, date: day))
+                            day = cal.date(byAdding: .day, value: 1, to: day) ?? end.addingTimeInterval(86400)
+                        }
+                    } else {
+                        made.append(KeyDate(kind: .shoot, date: end))
+                    }
+                }
+            }
+            keyDates = made
+            syncShootDates()
+            return
+        }
+        let first = shootDays.first?.date
+        guard first != shootDate else { return }
+        // Something else changed the shoot date: move the first shoot day, add one, or clear them.
+        if let new = shootDate {
+            if let i = list.firstIndex(where: { $0.kind == .shoot && $0.date == first }) {
+                list[i].date = new
+            } else {
+                list.append(KeyDate(kind: .shoot, date: new))
+            }
+        } else {
+            list.removeAll { $0.kind == .shoot }
+        }
+        setKeyDates(list)
+    }
+}
+
+/// One key date with the project it belongs to, for lists across every project (Today, the week).
+struct ProjectKeyDate: Identifiable {
+    let project: Project
+    let date: KeyDate
+    var id: UUID { date.id }
+}
+
+extension Array where Element == Project {
+    /// Every key date from these projects that falls on this day, earliest first.
+    func keyDates(on day: Date) -> [ProjectKeyDate] {
+        let cal = Calendar.current
+        return flatMap { p in p.dates.filter { cal.isDate($0.date, inSameDayAs: day) }.map { ProjectKeyDate(project: p, date: $0) } }
+            .sorted { $0.date.date < $1.date.date }
+    }
+
+    /// Every key date from these projects from `start` up to (not including) `end`, earliest first.
+    func keyDates(from start: Date, to end: Date) -> [ProjectKeyDate] {
+        flatMap { p in p.dates.filter { $0.date >= start && $0.date < end }.map { ProjectKeyDate(project: p, date: $0) } }
+            .sorted { $0.date.date < $1.date.date }
     }
 }

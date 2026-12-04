@@ -145,7 +145,7 @@ struct ProjectStageView<Footage: View>: View {
             return SimpleProject.nextLine(project)
         }
         if stage.order > project.stage.order {
-            if stage == .shoot, let d = project.shootDate, d > Date() {
+            if stage == .shoot, let d = project.nextShootDay, d > Date() {
                 return "Shoot day is \(SimpleProject.when(d))\(project.location.isEmpty ? "" : " at \(project.location)"). " + stage.collects
             }
             return stage.collects
@@ -165,26 +165,32 @@ struct ProjectStageView<Footage: View>: View {
 
     private var hasMain: Bool { [.lead, .booked, .deposit, .shoot, .edit, .delivered, .revisions, .paid, .archived].contains(stage) }
 
-    /// The deposit and the shoot days, for Planning, Deposit paid and Shooting.
+    /// The deposit and the key dates, for Planning, Deposit paid and Shooting.
     @ViewBuilder private var moneyAndDates: some View {
         if stage == .shoot {
-            ShootDatesCard(project: project)
+            KeyDatesCard(project: project)
         } else {
             DepositCard(project: project, books: books)
-            ShootDatesCard(project: project)
+            KeyDatesCard(project: project)
         }
     }
 
     @ViewBuilder private var main: some View {
         switch stage {
-        case .lead: quoteCard
+        case .lead:
+            quoteCard
+            KeyDatesCard(project: project)
         case .booked, .deposit: moneyAndDates
         case .shoot, .edit:
             if stage == .shoot { moneyAndDates }
             footage
-            if stage == .edit { ProjectTimePanel(project: project, books: books) }
+            if stage == .edit {
+                KeyDatesCard(project: project)
+                ProjectTimePanel(project: project, books: books)
+            }
         case .delivered: ProjectMoneyPanel(project: project, books: books)
         case .revisions:
+            KeyDatesCard(project: project)
             ProjectTimePanel(project: project, books: books)
             DepositCard(project: project, books: books)
         case .paid, .archived:
@@ -354,7 +360,7 @@ struct ProjectStageView<Footage: View>: View {
 
     private var planCard: some View {
         listCard("The plan", count: nil, tab: nil) {
-            planRow("calendar", project.shootDate.map { $0.formatted(date: .complete, time: .shortened) } ?? "No shoot date yet")
+            planRow("calendar", project.nextKeyDate.map { "Next: \($0.title), \($0.when)" } ?? "No key dates yet")
             planRow("mappin.and.ellipse", project.location.isEmpty ? "No place set" : project.location)
             if let price = books.price { planRow("dollarsign.circle", "Booked at \(Money.string(price))") }
         }

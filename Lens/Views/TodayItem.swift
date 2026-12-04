@@ -44,10 +44,13 @@ extension TodayItem {
         }
 
         for project in projects.active {
-            if let date = project.shootDate, TodayItem.isSoon(date), project.stage != .lead, project.stage.order <= ProjectStage.shoot.order {
-                result.append(TodayItem(tone: .soon, kicker: TodayItem.relativeDay(date), title: project.name,
-                                   detail: project.location.isEmpty ? "Shoot day" : "Shoot at \(project.location)",
-                                   actionTitle: "Open project", projectID: project.id) { navigator.openProject(project.id) })
+            // The project's next shoot day this week, and any other key date this week (a call, a delivery, a review).
+            let soon = project.dates.filter { TodayItem.isSoon($0.date) }
+            let shootsAhead = project.stage != .lead && project.stage.order <= ProjectStage.shoot.order
+            for k in soon where k.kind != .shoot || (shootsAhead && k.id == soon.first(where: { $0.kind == .shoot })?.id) {
+                let detail = k.kind == .shoot && !project.location.isEmpty ? "\(k.title) at \(project.location)" : k.title
+                result.append(TodayItem(tone: .soon, kicker: TodayItem.relativeDay(k), title: project.name,
+                                   detail: detail, actionTitle: "Open project", projectID: project.id) { navigator.openProject(project.id) })
             }
             if project.stage == .delivered {
                 result.append(TodayItem(tone: .overdue, kicker: "Waiting on payment", title: project.name,
@@ -147,6 +150,14 @@ extension TodayItem {
         let start = Calendar.current.startOfDay(for: Date())
         guard let end = Calendar.current.date(byAdding: .day, value: 7, to: start) else { return false }
         return date >= start && date < end
+    }
+
+    /// "Tomorrow", "Today · 2:00 PM", "Thursday": the time only when the key date has one.
+    static func relativeDay(_ k: KeyDate) -> String {
+        if k.hasTime == true { return relativeDay(k.date) }
+        if Calendar.current.isDateInToday(k.date) { return "Today" }
+        if Calendar.current.isDateInTomorrow(k.date) { return "Tomorrow" }
+        return k.date.formatted(.dateTime.weekday(.wide))
     }
 
     static func relativeDay(_ date: Date) -> String {

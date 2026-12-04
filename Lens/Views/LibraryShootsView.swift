@@ -1165,12 +1165,14 @@ struct ShootFilesView: View {
             .filter { !links.isRejected($0, project.id) }
         let guessed = loose.filter { ShootGuess.project(for: $0, among: projects.projects, links: links)?.id == project.id }
         let nearby: [LibraryFolder] = {
-            guard let shoot = project.shootDate else { return [] }
+            // Near any of the shoot days, closest first.
+            let days = project.shootDays.map(\.date)
+            guard !days.isEmpty else { return [] }
+            func gap(_ f: LibraryFolder) -> TimeInterval { days.map { abs(f.first.timeIntervalSince($0)) }.min() ?? .infinity }
             return loose.filter { f in
-                f.first != .distantFuture && !guessed.contains(f)
-                    && abs(f.first.timeIntervalSince(shoot)) < 14 * 86_400
+                f.first != .distantFuture && !guessed.contains(f) && gap(f) < 14 * 86_400
             }
-            .sorted { abs($0.first.timeIntervalSince(shoot)) < abs($1.first.timeIntervalSince(shoot)) }
+            .sorted { gap($0) < gap($1) }
         }()
         let likely = Array((guessed + nearby).prefix(6))
         return VStack(alignment: .leading, spacing: 18) {

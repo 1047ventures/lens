@@ -281,10 +281,11 @@ enum ShootGuess {
             let named = p.matches(text)
             if named { score += 10 }
             var days = Int.max
-            if let shoot = p.shootDate, folder.first != .distantFuture {
+            // The closest of the project's shoot days to when the folder's photos and videos were taken.
+            if !p.shootDays.isEmpty, folder.first != .distantFuture {
                 let cal = Calendar.current
-                let a = cal.startOfDay(for: shoot), b = cal.startOfDay(for: folder.first)
-                days = abs(cal.dateComponents([.day], from: a, to: b).day ?? Int.max)
+                let b = cal.startOfDay(for: folder.first)
+                days = p.shootDays.map { abs(cal.dateComponents([.day], from: cal.startOfDay(for: $0.date), to: b).day ?? Int.max) }.min() ?? Int.max
                 if days == 0 { score += 6 } else if days <= 1 { score += 5 } else if days <= 3 { score += 3 }
                 else if days <= 7 && named { score += 1 }
             }

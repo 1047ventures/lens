@@ -13,6 +13,10 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.21", [
+            Item(icon: "calendar.badge.clock", title: "Key dates on every project",
+                 detail: "Shoot days is now Key dates. Add as many dates as you need, each with a label: discovery call, full or half shoot day, review due, delivery, payment and more. The project shows what's next, Today shows the week's dates across all projects, and dates Lens finds in your calendar or email are offered with the right label."),
+        ]),
         ("2.0.19", [
             Item(icon: "arrow.left.and.right", title: "Money fits, for real",
                  detail: "On Everything, Money no longer runs off both sides of the window. The numbers grid was quietly asking for more room than there was; now every box fits, and a narrow window stacks them."),
