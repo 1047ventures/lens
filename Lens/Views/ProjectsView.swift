@@ -385,8 +385,8 @@ enum SimpleProject {
 
     /// One plain sentence about what comes next.
     static func nextLine(_ p: Project) -> String {
-        let day = p.shootDate.map { when($0) }
-        let ahead = p.shootDate.map { $0 >= Calendar.current.startOfDay(for: Date()) } ?? false
+        let day = p.nextShootDay.map { when($0) }
+        let ahead = p.nextShootDay.map { $0 >= Calendar.current.startOfDay(for: Date()) } ?? false
         switch p.stage {
         case .lead: return "Follow up and get this one booked."
         case .booked, .deposit:

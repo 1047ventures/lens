@@ -189,6 +189,17 @@ final class EmailHistory: ObservableObject {
             let keywords = (w["keywords"] as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.count >= 2 }
             let dates = (w["dates"] as? [String] ?? []).compactMap { day.date(from: $0) }.sorted()
             let upcoming = dates.first(where: { $0 > Date().addingTimeInterval(-86400) })
+            // Each date with what it's for, offered on the project for her to say yes to (never put in as a shoot day by itself).
+            var typed: [KeyDate] = (w["key_dates"] as? [[String: Any]] ?? []).compactMap { d in
+                guard let date = day.date(from: (d["date"] as? String) ?? "") else { return nil }
+                var k = KeyDate(kind: KeyDateKind(rawValue: (d["type"] as? String) ?? "") ?? .other, date: date)
+                k.source = "email"
+                return k
+            }
+            if typed.isEmpty {
+                typed = dates.map { var k = KeyDate(kind: .other, date: $0); k.source = "email"; return k }
+            }
+            typed = typed.filter(\.isAhead)
 
             // Already in Lens: add keywords and the date. Emma decides who is on it, so no people are added.
             if let id = UUID(uuidString: s("existing_id")) {
@@ -197,7 +208,7 @@ final class EmailHistory: ObservableObject {
                         var words = p.keywords ?? []
                         for k in keywords where !words.contains(where: { $0.lowercased() == k.lowercased() }) { words.append(k) }
                         p.keywords = words.isEmpty ? nil : words
-                        if p.shootDate == nil, let upcoming { p.shootDate = upcoming }
+                        for k in typed { p.suggest(k) }
                     }
                 }
                 continue
@@ -217,8 +228,8 @@ final class EmailHistory: ObservableObject {
                 deals.add(deal)
                 found.insert(Found(id: deal.id, name: name, isProject: false, why: why, added: Date()), at: 0)
             } else {
-                var project = Project(name: name, client: s("client"), shootDate: upcoming ?? dates.first,
-                                      stage: status == "ongoing" ? .edit : .booked)
+                var project = Project(name: name, client: s("client"), stage: status == "ongoing" ? .edit : .booked)
+                for k in typed { project.suggest(k) }
                 project.people = people.isEmpty ? nil : people
                 project.keywords = keywords.isEmpty ? nil : keywords
                 projects.add(project)

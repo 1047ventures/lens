@@ -235,10 +235,7 @@ struct ProjectDetailView: View {
                 if let price = headerPrice { HeadlineNumber(text: price, size: 26) }
             }
             let meta = [project.client,
-                        project.shootDate.map { start in
-                            project.shootEndDate.map { "\(start.formatted(date: .abbreviated, time: .omitted)) to \($0.formatted(date: .abbreviated, time: .omitted))" }
-                                ?? start.formatted(date: .complete, time: .shortened)
-                        } ?? "",
+                        project.nextKeyDate.map { "Next: \($0.title), \($0.when)" } ?? "",
                         project.location,
                         project.stage == .lead && !(quote?.source ?? "").isEmpty ? "came in by \(quote!.source.lowercased())" : ""]
                 .filter { !$0.isEmpty }
@@ -451,7 +448,7 @@ struct ProjectDetailView: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionLabel("Details")
             detailRow("Client", project.client)
-            detailRow("Shoot", project.shootDate?.formatted(date: .abbreviated, time: .shortened) ?? "")
+            detailRow("Shoot", project.nextShootDay?.formatted(date: .abbreviated, time: .omitted) ?? "")
             detailRow("Location", project.location)
             detailRow("Keywords", (project.keywords ?? []).joined(separator: ", "))
             detailRow("Price", books.price.map { Money.string($0) } ?? "")
@@ -579,7 +576,7 @@ extension ProjectDetailView {
 
     private var simpleHeader: some View {
         VStack(alignment: .leading, spacing: 8) {
-            let when = [project.shootDate?.formatted(.dateTime.month(.wide).day()) ?? "", project.location]
+            let when = [project.nextShootDay?.formatted(.dateTime.month(.wide).day()) ?? "", project.location]
                 .filter { !$0.isEmpty }.joined(separator: ", ")
             let meta = [project.client, when].filter { !$0.isEmpty }.joined(separator: " · ")
             if !meta.isEmpty {

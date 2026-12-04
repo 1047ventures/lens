@@ -359,44 +359,57 @@ struct DepositCard: View {
     }
 }
 
-/// The shoot days: first and last day, changed right here. When her calendar has the shoot on it,
-/// Lens offers those dates.
-struct ShootDatesCard: View {
+/// Every important date on a project, each on its own line with what it's for: a discovery call,
+/// shoot days (full, half or a few hours, as many as she needs), deliveries, reviews, payments.
+/// Dates Lens finds in her calendar or email are offered with their type, one Use button each.
+struct KeyDatesCard: View {
     let project: Project
     @EnvironmentObject private var projects: ProjectStore
     @EnvironmentObject private var logins: ConnectionStore
-    @EnvironmentObject private var deals: DealStore
-    @State private var found: (start: Date, end: Date, title: String)?
+    @State private var fromCalendar: [KeyDate] = []
     @State private var looked = false
+    /// The type she picked for a suggestion before pressing Use, by the suggestion's id.
+    @State private var chosen: [UUID: KeyDateKind] = [:]
+
+    private var suggestions: [KeyDate] {
+        let cal = Calendar.current
+        var all = (project.suggestedDates ?? []).filter { $0.isAhead && !project.knows($0) }
+        for k in fromCalendar where !project.knows(k)
+            && !all.contains(where: { $0.kind == k.kind && cal.isDate($0.date, inSameDayAs: k.date) }) { all.append(k) }
+        return Array(all.sorted { $0.date < $1.date }.prefix(6))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionLabel("Shoot days")
-            HStack(spacing: 16) {
-                if let start = project.shootDate {
-                    DatePicker("First day", selection: Binding(get: { start }, set: { new in setDates(new, project.shootEndDate.flatMap { $0 >= new ? $0 : nil }) }),
-                               displayedComponents: [.date, .hourAndMinute])
-                    DatePicker("Last day", selection: Binding(get: { project.shootEndDate ?? start },
-                                                              set: { setDates(start, $0 < start ? start : $0) }),
-                               displayedComponents: .date)
-                    Button("Clear") { setDates(nil, nil) }.buttonStyle(.link).font(Theme.font(size: 12))
-                } else {
-                    Text("No shoot date yet.").font(Theme.font(size: 13)).foregroundStyle(Theme.text3)
-                    Button("Set the shoot date") {
-                        let start = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date().addingTimeInterval(7 * 86400)) ?? Date()
-                        setDates(start, nil)
+            HStack {
+                SectionLabel("Key dates")
+                Spacer()
+                Menu {
+                    ForEach(KeyDateKind.allCases) { kind in
+                        Button { add(kind) } label: { Label(kind.label, systemImage: kind.icon) }
                     }
-                    .buttonStyle(SecondaryButtonStyle())
+                } label: {
+                    Label("Add a date", systemImage: "plus")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Add a shoot day, a call, a delivery or any other date for this project")
+            }
+            let dates = project.dates
+            if dates.isEmpty {
+                Text("No dates yet. Add the shoot days, calls, reviews and deliveries for this project, each on its own line.")
+                    .font(Theme.font(size: 13)).foregroundStyle(Theme.text3).fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(dates) { k in row(k) }
                 }
             }
-            if let found, !sameAsSaved(found) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Image(systemName: "calendar.badge.exclamationmark").foregroundStyle(Theme.amber)
-                    Text("Your calendar has \"\(found.title)\" \(Self.span(found.start, found.end)).")
-                        .font(Theme.font(size: 13)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
-                    Button("Use these dates") { setDates(found.start, Calendar.current.isDate(found.start, inSameDayAs: found.end) ? nil : found.end) }
-                        .buttonStyle(PrimaryButtonStyle())
+            let offers = suggestions
+            if !offers.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(offers) { k in suggestion(k) }
                 }
+                .padding(.top, 4)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -404,41 +417,174 @@ struct ShootDatesCard: View {
         .task(id: project.id) { await look() }
     }
 
-    private func sameAsSaved(_ f: (start: Date, end: Date, title: String)) -> Bool {
-        guard let s = project.shootDate else { return false }
-        let cal = Calendar.current
-        return cal.isDate(s, inSameDayAs: f.start) && cal.isDate(project.shootEndDate ?? s, inSameDayAs: f.end)
+    // MARK: A date
+
+    private func row(_ k: KeyDate) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: k.kind.icon).font(Theme.font(size: 12)).foregroundStyle(Self.color(k.kind)).frame(width: 18)
+            Menu {
+                ForEach(KeyDateKind.allCases) { kind in
+                    Button(kind.label) { change(k.id) { $0.kind = kind; if kind == .shoot && $0.length == nil { $0.length = .full } } }
+                }
+            } label: {
+                Text(k.kind == .other ? "Other" : k.kind.label)
+            }
+            .menuStyle(.borderlessButton).fixedSize()
+            .help("What this date is for")
+            if k.kind == .other {
+                TextField("What it is", text: Binding(get: { k.label ?? "" }, set: { v in change(k.id) { $0.label = v.isEmpty ? nil : v } }))
+                    .textFieldStyle(.roundedBorder).frame(width: 140)
+            }
+            if k.kind == .shoot {
+                Picker("", selection: Binding(get: { k.length ?? .full }, set: { v in change(k.id) { $0.length = v; if v == .hours && $0.hours == nil { $0.hours = 4 } } })) {
+                    ForEach(ShootLength.allCases) { Text($0.label).tag($0) }
+                }
+                .labelsHidden().fixedSize()
+                if k.length == .hours {
+                    Stepper("\((k.hours ?? 4).formatted(.number.precision(.fractionLength(0...1)))) hours",
+                            value: Binding(get: { k.hours ?? 4 }, set: { v in change(k.id) { $0.hours = v } }), in: 0.5...12, step: 0.5)
+                        .font(Theme.font(size: 12)).fixedSize()
+                }
+            }
+            DatePicker("", selection: Binding(get: { k.date }, set: { v in change(k.id) { $0.date = v } }),
+                       displayedComponents: k.hasTime == true ? [.date, .hourAndMinute] : [.date])
+                .labelsHidden().fixedSize()
+            Button(k.hasTime == true ? "No time" : "Add a time") {
+                change(k.id) { $0.hasTime = $0.hasTime == true ? nil : true }
+            }
+            .buttonStyle(.link).font(Theme.font(size: 12))
+            TextField("Note", text: Binding(get: { k.note ?? "" }, set: { v in change(k.id) { $0.note = v.isEmpty ? nil : v } }))
+                .textFieldStyle(.roundedBorder).frame(minWidth: 80)
+            Button { remove(k.id) } label: {
+                Image(systemName: "trash").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+            }
+            .buttonStyle(.plain).help("Take this date off")
+        }
+        .opacity(k.isAhead ? 1 : 0.6)
     }
 
-    private func setDates(_ start: Date?, _ end: Date?) {
+    // MARK: A suggestion
+
+    private func suggestion(_ k: KeyDate) -> some View {
+        let kind = chosen[k.id] ?? k.kind
+        let what = k.source == "calendar" ? "Your calendar has \"\(k.note ?? "an event")\"" : "An email mentions \(Self.phrase(k.kind))"
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: k.source == "calendar" ? "calendar.badge.plus" : "envelope.badge").foregroundStyle(Theme.amber)
+            Text("\(what) on \(k.when). Add as \(kind.label)?")
+                .font(Theme.font(size: 13)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            Menu {
+                ForEach(KeyDateKind.allCases) { option in
+                    Button(option.label) { chosen[k.id] = option }
+                }
+            } label: { Text("Change type") }
+            .menuStyle(.borderlessButton).fixedSize()
+            Button("Use") { use(k, as: kind) }.buttonStyle(PrimaryButtonStyle())
+            Button("Not this") { skip(k) }.buttonStyle(.link).font(Theme.font(size: 12))
+        }
+    }
+
+    private static func phrase(_ kind: KeyDateKind) -> String {
+        switch kind {
+        case .discovery: return "a discovery call"
+        case .shoot: return "a shoot day"
+        case .delivery: return "a delivery"
+        case .review: return "a client review"
+        case .revision: return "revisions"
+        case .event: return "an event"
+        case .payment: return "a payment"
+        case .other: return "a date"
+        }
+    }
+
+    static func color(_ kind: KeyDateKind) -> Color {
+        switch kind {
+        case .discovery: return Palette.blue
+        case .shoot: return Theme.teal
+        case .delivery: return Palette.violet
+        case .review: return Theme.amber
+        case .revision: return Palette.orchid
+        case .event: return Palette.gold
+        case .payment: return Palette.lime
+        case .other: return Palette.slate
+        }
+    }
+
+    // MARK: Changes
+
+    private func edit(_ change: (inout Project) -> Void) {
         guard var p = projects.project(id: project.id) else { return }
-        p.shootDate = start
-        p.shootEndDate = start == nil ? nil : end.flatMap { Calendar.current.isDate($0, inSameDayAs: start!) ? nil : $0 }
+        change(&p)
         projects.update(p)
     }
 
-    /// Calendar events in the next six months (and the last two) whose title names this project or its client.
+    private func change(_ id: UUID, _ f: @escaping (inout KeyDate) -> Void) {
+        edit { p in
+            var list = p.keyDates ?? []
+            guard let i = list.firstIndex(where: { $0.id == id }) else { return }
+            f(&list[i])
+            p.setKeyDates(list)
+        }
+    }
+
+    private func remove(_ id: UUID) {
+        edit { p in p.setKeyDates((p.keyDates ?? []).filter { $0.id != id }) }
+    }
+
+    /// A new line: a shoot day lands the day after the last one, anything else a week from today.
+    private func add(_ kind: KeyDateKind) {
+        let cal = Calendar.current
+        let base = kind == .shoot ? project.shootDays.last.flatMap { cal.date(byAdding: .day, value: 1, to: $0.date) } : nil
+        let date = base ?? cal.date(bySettingHour: 9, minute: 0, second: 0, of: Date().addingTimeInterval(7 * 86400)) ?? Date()
+        edit { p in p.setKeyDates((p.keyDates ?? []) + [KeyDate(kind: kind, date: date)]) }
+    }
+
+    private func use(_ k: KeyDate, as kind: KeyDateKind) {
+        var new = KeyDate(kind: kind, date: k.date, hasTime: k.hasTime)
+        if k.source == "calendar" { new.note = k.note }
+        edit { p in
+            p.suggestedDates = (p.suggestedDates ?? []).filter { $0.id != k.id }
+            if p.suggestedDates?.isEmpty == true { p.suggestedDates = nil }
+            p.setKeyDates((p.keyDates ?? []) + [new])
+        }
+        chosen[k.id] = nil
+    }
+
+    private func skip(_ k: KeyDate) {
+        edit { p in
+            p.suggestedDates = (p.suggestedDates ?? []).filter { $0.id != k.id }
+            if p.suggestedDates?.isEmpty == true { p.suggestedDates = nil }
+            p.skippedKeyDates = (p.skippedKeyDates ?? []) + [k.dayKey]
+        }
+        chosen[k.id] = nil
+    }
+
+    /// Calendar events coming up in the next six months whose title names this project or its client,
+    /// each offered with the type its title points to (a discovery call, a shoot, a review).
     private func look() async {
         guard !looked else { return }
         looked = true
-        let events = await logins.calendarEvents(from: Date().addingTimeInterval(-60 * 86400), to: Date().addingTimeInterval(180 * 86400))
+        let cal = Calendar.current
+        let events = await logins.calendarEvents(from: cal.startOfDay(for: Date()), to: Date().addingTimeInterval(180 * 86400))
         let hits = events.filter { e in
             let t = e.title.lowercased()
             return project.matches(e.title) || (t.contains("shoot") && !project.client.isEmpty && t.contains(project.client.lowercased()))
-        }.sorted { $0.start < $1.start }
-        // Prefer events called a shoot; otherwise every matching event.
-        let shoots = hits.filter { $0.title.lowercased().contains("shoot") || $0.title.lowercased().contains("film") }
-        let pick = shoots.isEmpty ? hits : shoots
-        guard let first = pick.first else { return }
-        // Days in a row from the first one: a two-day shoot is two events, or one all-day event over two days.
-        var last = first
-        for e in pick.dropFirst() where e.start.timeIntervalSince(last.end) < 36 * 3600 { last = e }
-        let end = last.allDay ? last.end.addingTimeInterval(-1) : last.end
-        found = (first.start, end, first.title)
-    }
-
-    static func span(_ a: Date, _ b: Date) -> String {
-        let f: (Date) -> String = { $0.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) }
-        return Calendar.current.isDate(a, inSameDayAs: b) ? "on \(f(a))" : "from \(f(a)) to \(f(b))"
+        }
+        var found: [KeyDate] = []
+        for e in hits {
+            let kind = KeyDateKind.guess(e.title) ?? .other
+            // An all-day event over several days is one line per day (a three-day shoot is three shoot days).
+            var day = e.start
+            let last = e.allDay ? e.end.addingTimeInterval(-1) : e.start
+            repeat {
+                var k = KeyDate(kind: kind, date: day, hasTime: e.allDay ? nil : true)
+                k.source = "calendar"
+                k.note = e.title
+                found.append(k)
+                guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+                day = next
+            } while cal.startOfDay(for: day) <= cal.startOfDay(for: last) && found.count < 30
+        }
+        fromCalendar = found
     }
 }

@@ -108,6 +108,9 @@ final class LensAI: ObservableObject {
     per job, merging all the emails and calls about it. Give a short name as she would say it ("river \
     documentary", "nonprofit family photography", "med spa content", "Maya Lopez shoot"), \
     the client, status (booked, ongoing, upcoming, potential, done), any shoot or event dates (YYYY-MM-DD), \
+    and in key_dates every important date with its type: discovery (a discovery or intro call), shoot (a filming \
+    or photo day), delivery, review (client review or feedback due), revision, event (event or go-live), payment, \
+    or other. Only call a date a shoot when it is clearly a filming or photo day. Then \
     the people on it with name, email and role (Client, Director, Producer, Crew, Interviewee, Editor, \
     Planning), keywords that show an email or call is about it (the client's name, the film's title, short \
     names like "RFD" or "MLS"), and one sentence on why you think so. If the job is already in Lens, set \
@@ -128,6 +131,18 @@ final class LensAI: ObservableObject {
                         "client": ["type": "string"],
                         "status": ["type": "string", "enum": ["booked", "ongoing", "upcoming", "potential", "done"]],
                         "dates": ["type": "array", "items": ["type": "string"]],
+                        "key_dates": [
+                            "type": "array",
+                            "items": [
+                                "type": "object",
+                                "properties": [
+                                    "date": ["type": "string"],
+                                    "type": ["type": "string", "enum": KeyDateKind.allCases.map(\.rawValue)],
+                                ],
+                                "required": ["date", "type"],
+                                "additionalProperties": false,
+                            ],
+                        ],
                         "people": [
                             "type": "array",
                             "items": [
@@ -142,7 +157,7 @@ final class LensAI: ObservableObject {
                         "sure": ["type": "boolean"],
                         "why": ["type": "string"],
                     ],
-                    "required": ["name", "client", "status", "dates", "people", "keywords", "existing_id", "sure", "why"],
+                    "required": ["name", "client", "status", "dates", "key_dates", "people", "keywords", "existing_id", "sure", "why"],
                     "additionalProperties": false,
                 ],
             ],
@@ -1396,6 +1411,13 @@ final class LensAI: ObservableObject {
                                 "hours_total": (p.totalHours * 10).rounded() / 10]
         if p.isTiming { d["timer_running"] = true }
         if let end = p.shootEndDate { d["last_shoot_day"] = end.formatted(date: .abbreviated, time: .omitted) }
+        let dates = p.dates
+        if !dates.isEmpty {
+            d["key_dates"] = dates.map { k -> String in
+                let day = k.date.formatted(date: .abbreviated, time: k.hasTime == true ? .shortened : .omitted)
+                return "\(k.title): \(day)" + ((k.note ?? "").isEmpty ? "" : " (\(k.note!))")
+            }
+        }
         if let money, let deals {
             let b = ProjectBooks.make(p, money: money, deals: deals)
             d["spent"] = b.spent
