@@ -1,7 +1,6 @@
 import Foundation
 
 /// the user's prices and rules of thumb. Set once; every proposal is calculated from them.
-/// Defaults are worked back from her CEJ options packet (Option B and C budgets).
 struct RateCard: Codable, Hashable {
     // Who the proposals come from
     var ownerName = ""

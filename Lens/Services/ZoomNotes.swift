@@ -726,7 +726,7 @@ final class ZoomNotes: ObservableObject {
         return keys
     }
 
-    /// "CU documentary check-in 3" and "CU documentary check-in 4" are the same series. Zoom's
+    /// "River documentary check-in 3" and "River documentary check-in 4" are the same series. Zoom's
     /// default names ("the user's Zoom Meeting") are too general to count.
     static func series(_ title: String) -> String? {
         let t = title.lowercased()

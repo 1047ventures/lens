@@ -400,7 +400,7 @@ struct RateCardSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Rates & profile")
                 .font(Theme.font(size: 20, weight: .bold))
-            Text("Every proposal is calculated from these. The starting numbers were worked back from the CEJ options budgets.")
+            Text("Every proposal is calculated from these.")
                 .font(Theme.font(size: 12))
                 .foregroundStyle(Theme.muted)
             Form {

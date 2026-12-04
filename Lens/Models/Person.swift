@@ -134,7 +134,7 @@ struct Person: Codable, Identifiable, Hashable {
 
     var primaryEmail: String { emails.first ?? "" }
 
-    /// "Director at CU Boulder", "CU Boulder", "Director"…
+    /// "Director at State University", "State University", "Director"…
     var subtitle: String {
         switch (role.isEmpty, company.isEmpty) {
         case (false, false): return "\(role) at \(company)"

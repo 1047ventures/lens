@@ -108,6 +108,7 @@ FILES = [
     (f"{APP_NAME}/Services/VoiceInput.swift",             f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Services/Attachments.swift",            f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Services/LensAI.swift",                 f"{APP_NAME}/Services"),
+    (f"{APP_NAME}/Services/BusinessMemory.swift",         f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Services/LensScreen.swift",             f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Services/QuoteStore.swift",             f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Views/QuotesView.swift",                f"{APP_NAME}/Views"),

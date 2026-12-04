@@ -3,7 +3,7 @@
 - a 3.2 GB disk image that mounts as its own drive, "Emma SSD"
 - real video clips in project folders, loose card dumps, duplicates, Premiere cache
 - a "Home Server" folder with one archived project
-- projects.json (Colorado gigs at every stage) and deals.json (the pipeline, led by the real CEJ pitch)
+- projects.json (Colorado gigs at every stage) and deals.json (the pipeline, led by a sample anniversary-film pitch)
 """
 import json, os, subprocess, uuid, shutil, time
 from datetime import datetime, timezone
@@ -202,95 +202,95 @@ def deal(client, title, source, stage, last_touch, events, options=(), contacts=
             "originalLinks": list(links), "events": events, "lastTouch": last_touch,
             "lostReason": lost, "projectID": project_id, "createdAt": events[0]["date"]}
 
-# The real CEJ pitch, rebuilt from Emma's working proposal and options packet.
-cej_story = {
-    "headline": "Thirty Years of Memories. A World Full of Stories.",
-    "logline": "An anniversary documentary celebrating the visionary people behind 30 years of environmental journalism and the impact of their reporting on the world.",
-    "callout": "A film about those who move mountains to pursue their life's purpose and uncover the stories that shed light on the impact we make on our environment.",
-    "whyTitle": "A monumental milestone worth celebrating.",
+# A made-up flagship pitch (fictional client) that exercises every proposal field.
+trust_story = {
+    "headline": "Twenty Years of Open Land. A Valley Full of Stories.",
+    "logline": "An anniversary documentary about the neighbors who protected a river valley, and what that land means to the people who use it today.",
+    "callout": "A film about ordinary people who decided a place was worth keeping.",
+    "whyTitle": "A milestone worth celebrating.",
     "why": [
-        "30 years is a long run! An opportunity to honor the Fellowship's legacy and share what this program is all about.",
-        "The Ted Scripps Fellowship empowers journalists to deepen their understanding of environmental issues and bring that knowledge and reporting to the rest of the world, keeping us connected to the things that really matter.",
-        "As a CU Journalism alum, this topic is highly personal to me. My approach to photojournalism shares core tenets with the Fellowship as we uncover local stories with big impact, shining light on voices that would otherwise go unheard and connecting communities across the world.",
-        "I look forward to bringing this same care, intention and dedication to the current, past and future Fellows, the Scripps family, and the broader CEJ community behind this world-renowned program.",
+        "Twenty years is a long run. A chance to honor the trust's legacy and show what it protects.",
+        "The trust keeps farmland, trails and river access open for everyone, and most people who enjoy them don't know why they're still there.",
+        "I care about stories where small local decisions add up to something big, told by the people who lived them.",
+        "I'd bring that same care to the founders, volunteers and families who make up this community.",
     ],
-    "feelings": ["A connection to the people.", "An understanding of why this Fellowship matters.",
-                 "A sense of possibility and hope for the future of environmental journalism."],
+    "feelings": ["A connection to the people.", "An understanding of why the land matters.",
+                 "A sense of possibility for the next twenty years."],
     "approachTitle": "Meet the people first; let the stories unfold from there.",
     "pillars": [
-        point("The people behind it", "Explore why the Fellowship was created and what has made it special for 30 years. Cindy, Meredith, and selected fellows can speak to the commitment to journalism that drives this program."),
-        point("The Fellowship in action", "Follow current fellows into field trips, research and conversations. Pair these moments with interviews that show what they are learning and how the experience is shaping their reporting."),
-        point("The impact on fellows", "Bring former fellows into the story through specific career milestones and personal experiences that show how the Fellowship has impacted them."),
+        point("The people behind it", "Founders and long-time volunteers explain why the trust started and what kept it going."),
+        point("The land in action", "Follow a season of stewardship days, school visits and river cleanups, paired with short interviews."),
+        point("The impact", "Families, farmers and trail users share specific moments that show what open land changed for them."),
     ],
     "choices": [
-        point("Which voices?", "Plan around five to six interviewees for a five- to seven-minute film. Together, choose the mix of current and former fellows, and confirm Cindy and Meredith's participation."),
-        point("Which moments?", "Prioritize field trips, interviews, and meaningful activity that shows the Fellowship in action. Five local filming days are the proposed baseline."),
-        point("Where do we film?", "One filming day in Nevada and one in Cincinnati, with one outbound travel/preparation day per trip. Confirm participant availability, locations and flights before booking."),
-        point("How do we allocate coverage?", "If interview arrangements allow one trip instead of two, explore redirecting time toward one or two additional Colorado filming days."),
+        point("Which voices?", "Plan around five to six interviewees for a five- to seven-minute film."),
+        point("Which moments?", "Prioritize stewardship days and interviews on the land. Five local filming days are the baseline."),
+        point("Where do we film?", "One filming day each with two former board members who moved away, with one travel day per trip."),
+        point("How do we allocate coverage?", "If interviews allow one trip instead of two, put that time into extra local filming days."),
     ],
 }
-cej = deal("Center for Environmental Journalism", "Ted Scripps Fellowship 30th Anniversary Film", "Referral", 2,
+trust = deal("Riverbend Land Trust", "20th Anniversary Film", "Referral", 2,
     "2026-10-23T22:00:00Z",
-    [ev("2026-10-06T16:00:00Z", "Intro to the CEJ through a CU Journalism referral"),
-     ev("2026-10-09T18:30:00Z", "Discovery call with Cindy and Meredith"),
-     ev("2026-10-14T20:00:00Z", "Working proposal sent · $49,000"),
+    [ev("2026-10-06T16:00:00Z", "Intro through a past client's referral"),
+     ev("2026-10-09T18:30:00Z", "Discovery call with the director and board chair"),
+     ev("2026-10-14T20:00:00Z", "Working proposal sent · $32,000"),
      ev("2026-10-20T17:15:00Z", "They asked to see a range of options"),
-     ev("2026-10-23T22:00:00Z", "Options packet sent · A $44k + travel, B $29k, C $18k")],
+     ev("2026-10-23T22:00:00Z", "Options packet sent · A $28k + travel, B $19k, C $12k")],
     options=[
         option("Option A", "Full vision", "The full vision, plus every asset for a multi-channel campaign.",
                5, 2, 6, 7, 3, ["trailer", "socialCut", "verticalCut", "interviewLibrary", "rawFootage"],
-               travel=2, places="Nevada, Cincinnati", allowance=5000, quote=44000, hand_off=["planning", "media"]),
+               travel=2, places="Two out-of-state interviews", allowance=4000, quote=28000, hand_off=["planning", "media"]),
         option("Option B", "Close to full vision", "Close to the full vision, with a smaller team and fewer days. The main film only.",
-               4, 2, 5, 6, 2, quote=29000, hand_off=["planning", "media"]),
+               4, 2, 5, 6, 2, quote=19000, hand_off=["planning", "media"]),
         option("Option C", "Bare bones", "The essentials, simply told. The main film only.",
-               3, 1, 4, 5, 2, quote=18000, hand_off=["planning", "media"], client_tasks=[
-                   "Research and select the fellows with the strongest stories, with backgrounds and key milestones",
-                   "Arrange participants, interview times, quiet campus rooms and filming access",
-                   "Supply background materials and any archives, with permission information"],
-               note="With one collaborator, camera, sound and lighting overlap while Emma directs. Setup is more sequential, simultaneous coverage is limited and the edit is simpler."),
+               3, 1, 4, 5, 2, quote=12000, hand_off=["planning", "media"], client_tasks=[
+                   "Pick the people with the strongest stories, with short backgrounds",
+                   "Arrange participants, interview times and filming access",
+                   "Supply archive photos and documents, with permission information"],
+               note="With one collaborator, camera, sound and lighting overlap while the director runs the interview. Simultaneous coverage is limited and the edit is simpler."),
     ],
-    contacts=[("Cindy", "CEJ", ""), ("Meredith", "CEJ", "")],
-    location="Boulder and Denver, plus Nevada and Cincinnati",
+    contacts=[("Dana", "Riverbend Land Trust", ""), ("Luis", "Riverbend Land Trust", "")],
+    location="Front Range, plus two out-of-state interviews",
     budget="Open; asked to see a range",
-    notes="30th anniversary of the Ted Scripps Fellowship. Want something that feels alive: honest voices, field trips, cinematic footage. Cindy and Meredith may both appear. Former fellows in Nevada and Cincinnati; one trip instead of two is possible if interviews line up. Premiere in spring 2027.",
-    story=cej_story,
+    notes="20th anniversary of a local land trust. Want something that feels alive: honest voices, time on the land, cinematic footage. Premiere at the spring members' event.",
+    story=trust_story,
     milestones=[("Research + planning", "After approval / fall 2026"), ("Filming", "Fall 2026 – February 2027"),
                 ("Post-production", "January – March 2027"), ("First delivery", "Early March 2027"),
                 ("Final delivery", "By end of March 2027")],
     steps=[("Finalize the scope and budget together", False), ("Complete contracting and confirm the payment schedule", False),
            ("Sign the project agreement and begin pre-production", False)],
-    links=["https://claude.ai/artifact/DPQFCVkDiThGpaRNnT61yc", "https://claude.ai/artifact/MQg6JDRMWVSy62bf2UC2i5"])
-cej["milestones"] = [{"id": uid(), "phase": p, "when": w} for p, w in [
+    links=[])
+trust["milestones"] = [{"id": uid(), "phase": p, "when": w} for p, w in [
     ("Kickoff call", "Nov 20, 2026"), ("Research + planning", "Nov 20 – Dec 11, 2026"),
     ("Filming", "Dec 1, 2026 – Feb 12, 2027"), ("Rough cut", "Mar 2, 2027"),
     ("Your feedback due", "Mar 9, 2027"), ("Final delivery", "Mar 26, 2027")]]
-cej.update({
+trust.update({
     "discovery": {
-        "goal": "Celebrate 30 years of the Ted Scripps Fellowship and show why it matters, through the people behind it",
-        "audience": "Current and former fellows, the Scripps family, CU and the wider environmental journalism community",
-        "whereWatched": "The 30th anniversary celebration, the CEJ website and social channels",
-        "onCamera": "Cindy, Meredith and 3–4 current and former fellows",
-        "locations": "Boulder and Denver, plus former fellows in Nevada and Cincinnati",
+        "goal": "Celebrate 20 years of the land trust and show why it matters, through the people behind it",
+        "audience": "Members, donors, volunteers and the wider valley community",
+        "whereWatched": "The anniversary event, the trust's website and social channels",
+        "onCamera": "The director, the board chair and 3–4 members and volunteers",
+        "locations": "Local trails and farms, plus two out-of-state interviews",
         "formats": "One anniversary film, a trailer, social cutdowns and an interview library",
         "goLive": "2027-04-01T16:00:00Z", "callDate": "2026-10-09T18:30:00Z"},
-    "exclusions": ["Location permits and fees", "Travel beyond the $5,000 allowance", "Additional interview sessions", "Rush turnaround"],
+    "exclusions": ["Location permits and fees", "Travel beyond the $4,000 allowance", "Additional interview sessions", "Rush turnaround"],
     "formats": ["4K master", "Web-ready version (1080p)", "Captions file (SRT)", "Vertical 9:16 versions"],
     "shootStart": "2026-12-01T16:00:00Z",
     "addOns": [{"id": uid(), "name": "Extra revision round", "price": 500, "note": "One more round of consolidated feedback"},
                {"id": uid(), "name": "Drone footage", "price": 400, "note": "Where permitted, per shoot day"}],
     "terms": {"depositPercent": 30,
               "paymentSchedule": "30% to begin pre-production, 40% when filming starts, 30% on final delivery.",
-              "usageRights": "CEJ can use the finished films anywhere, forever. Emma keeps the copyright and may show the work in her portfolio.",
+              "usageRights": "The client can use the finished films anywhere, forever. The filmmaker keeps the copyright and may show the work in a portfolio.",
               "cancellation": "Payments for completed phases are non-refundable. Filming dates can move with a week's notice.",
               "weather": "If weather makes an outdoor shoot unsafe or unusable, we reschedule together at no extra cost."},
     "proofProjectIDs": [restoration["id"], foodbank["id"], ortiz["id"]],
-    "testimonial": "\u201cEmma found the people behind the project and let them tell it. Our donors still bring it up.\u201d (sample, replace with a real quote) — Boulder Watershed Collective",
+    "testimonial": "\u201cThey found the people behind the project and let them tell it. Our donors still bring it up.\u201d (sample, replace with a real quote) — Boulder Watershed Collective",
     "acceptHow": "Reply to say which option you'd like. I'll send the agreement and the first invoice the same day.",
     "expiresOn": "2026-11-20T23:00:00Z", "nameChecked": True, "shortProposal": False,
 })
 
 deals = [
-    cej,
+    trust,
     deal("Anh & Tom Nguyen", "Nguyen Wedding Film", "Email", 1, "2026-10-30T19:30:00Z",
          [ev("2026-10-29T17:00:00Z", "Inquiry came in by email"), ev("2026-10-30T19:30:00Z", "Proposal sent · $6,500")],
          options=[option("Option A", "Wedding day", "Ceremony, toasts and a six-minute highlight film.", 1, 1, 0, 6, 1, ["socialCut"], quote=6500)],
@@ -354,7 +354,7 @@ txns = [
     t("2026-10-05", -59.99, "ADOBE *CREATIVE CLOUD", "card", "software"),
     t("2026-10-06", -15.00, "FRAME.IO PRO", "card", "software"),
     t("2026-10-07", -1998.00, "B&H PHOTO · Sony FE 24-70mm GM II", "card", "gear"),
-    t("2026-10-09", -42.50, "Lunch with Cindy + Meredith (CEJ)", "card", "meals"),
+    t("2026-10-09", -42.50, "Lunch with Dana + Luis (land trust)", "card", "meals"),
     t("2026-10-10", -300, "Venmo to Alex Moreno · second shooter, Lopez", "venmo", "crew", "Lopez Engagement"),
     t("2026-10-12", -24.99, "SQUARESPACE INC", "card", "marketing"),
     t("2026-10-15", 1600, "Zelle from Wei Chen · balance", "checking", "weddings", "Chen Anniversary"),
@@ -412,8 +412,8 @@ with open(os.path.join(APP_SUPPORT, "money.json"), "w") as f:
 with open(os.path.join(APP_SUPPORT, "deals.json"), "w") as f:
     json.dump(deals, f, indent=2)
 with open(os.path.join(APP_SUPPORT, "rate_card.json"), "w") as f:
-    json.dump({"ownerName": "Emma Pion-Berlin", "businessName": "Visual Storytelling",
-               "email": "emmapionberlin@gmail.com", "website": "emmapionberlin.com"}, f)
+    json.dump({"ownerName": "Sample Owner", "businessName": "Sample Studio",
+               "email": "owner@example.com", "website": "example.com"}, f)
 with open(os.path.join(APP_SUPPORT, "trust_settings.json"), "w") as f:
     json.dump({"staleAfterDays": 180, "checkpointGigabytes": 100, "checkpointFileCount": 200,
                "archiveDestinationPath": SERVER,
