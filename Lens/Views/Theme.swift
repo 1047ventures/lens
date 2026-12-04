@@ -461,15 +461,20 @@ struct EvenGrid: Layout {
     var spacing: CGFloat = 16
 
     private func columns(_ width: CGFloat, _ count: Int) -> Int {
-        guard width.isFinite, width > 0 else { return max(1, min(count, most)) }
-        return max(1, min(count, most, Int((width + spacing) / (minimum + spacing))))
+        guard count > 0 else { return 1 }
+        guard width.isFinite, width > 0 else { return 1 }
+        let fit = max(1, min(count, most, Int((width + spacing) / (minimum + spacing))))
+        // Balance the rows so the last one isn't left with a lonely tile (19 tiles in 9s → 7, 7, 5).
+        let rowCount = (count + fit - 1) / fit
+        return (count + rowCount - 1) / rowCount
     }
 
-    /// The width to lay out in: what's offered, or the natural width when it's open-ended.
+    /// The width to lay out in: what's offered, or one column when it's open-ended.
+    /// Never claim a wide natural width: a parent asking "how wide would you like to be?"
+    /// would otherwise stretch the whole page past the window's edges.
     private func usable(_ offered: CGFloat?, _ count: Int) -> CGFloat {
         if let offered, offered.isFinite, offered > 0 { return offered }
-        let cols = CGFloat(max(1, min(count, most)))
-        return minimum * cols + spacing * (cols - 1)
+        return minimum
     }
 
     private func rows(_ width: CGFloat, _ subviews: Subviews) -> (width: CGFloat, rows: [(range: Range<Int>, height: CGFloat)]) {
