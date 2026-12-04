@@ -466,8 +466,11 @@ struct EvenGrid: Layout {
     }
 
     /// The width to lay out in: what's offered, or the natural width when it's open-ended.
+    /// Asked how narrow it can go (a zero width), it answers one column, so it never forces
+    /// the page wider than the window.
     private func usable(_ offered: CGFloat?, _ count: Int) -> CGFloat {
         if let offered, offered.isFinite, offered > 0 { return offered }
+        if let offered, offered == 0 { return minimum }
         let cols = CGFloat(max(1, min(count, most)))
         return minimum * cols + spacing * (cols - 1)
     }
