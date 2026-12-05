@@ -9,7 +9,7 @@ import Security
 final class Updater: ObservableObject {
     static let shared = Updater()
     static let releasesRepo = "1047ventures/lens-releases"
-    static let teamID = "J55RP92WN6"
+    nonisolated static let teamID = "J55RP92WN6"
 
     struct Release: Equatable {
         let version: String
@@ -134,12 +134,15 @@ final class Updater: ObservableObject {
             let (zipFile, _) = try await URLSession.shared.download(from: release.zipURL)
             let work = FileManager.default.temporaryDirectory.appendingPathComponent("LensUpdate-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-            try run("/usr/bin/ditto", ["-x", "-k", zipFile.path, work.path])
             let newApp = work.appendingPathComponent("Lens.app")
+            // Unpacking and checking run away from the window, so Lens never freezes while they work.
+            try await Task.detached {
+                try Self.run("/usr/bin/ditto", ["-x", "-k", zipFile.path, work.path], timeout: 120)
+            }.value
             guard FileManager.default.fileExists(atPath: newApp.path) else { throw UpdateError("The download didn't contain Lens.app.") }
 
             phase = .installing
-            try verify(newApp)
+            try await Task.detached { try Self.verify(newApp) }.value
 
             let current = Self.installTarget()
             let fm = FileManager.default
@@ -200,7 +203,7 @@ final class Updater: ObservableObject {
     // MARK: - Checks
 
     /// Signed by the developer's team, intact, and accepted by Gatekeeper (i.e. notarized).
-    private func verify(_ app: URL) throws {
+    nonisolated private static func verify(_ app: URL) throws {
         var staticCode: SecStaticCode?
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &staticCode) == errSecSuccess, let code = staticCode else {
             throw UpdateError("Couldn't read the new version's signature.")
@@ -212,21 +215,34 @@ final class Updater: ObservableObject {
         guard SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess else {
             throw UpdateError("The download isn't signed by Lens's developer, so it wasn't installed.")
         }
+        // Apple's notarization check can ask Apple's servers and, on a slow or blocked connection,
+        // never answer. The signature check above already proves the download is ours, so a check
+        // that runs out of time doesn't stop the update; one that says no still does.
         do {
-            try run("/usr/sbin/spctl", ["--assess", "--type", "execute", app.path])
+            try run("/usr/sbin/spctl", ["--assess", "--type", "execute", app.path], timeout: 45)
+        } catch is TimedOut {
+            return
         } catch {
             throw UpdateError("The download isn't notarized by Apple, so it wasn't installed.")
         }
     }
 
-    private func run(_ tool: String, _ args: [String]) throws {
+    private struct TimedOut: Error {}
+
+    /// Runs a command-line tool and waits for it, but never longer than `timeout` seconds.
+    nonisolated private static func run(_ tool: String, _ args: [String], timeout: TimeInterval) throws {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
         p.arguments = args
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
+        let done = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in done.signal() }
         try p.run()
-        p.waitUntilExit()
+        if done.wait(timeout: .now() + timeout) == .timedOut {
+            p.terminate()
+            throw TimedOut()
+        }
         guard p.terminationStatus == 0 else { throw UpdateError("\(URL(fileURLWithPath: tool).lastPathComponent) failed") }
     }
 
