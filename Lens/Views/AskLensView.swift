@@ -399,7 +399,7 @@ struct AskLensView: View {
                 TextField("Ask Lens…", text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(Theme.font(size: 13))
-                    .lineLimit(1...8)
+                    .lineLimit(1...10)
                     .focused($focused)
                     .padding(10)
                     .background(Theme.panel)
@@ -430,8 +430,13 @@ struct AskLensView: View {
                 .keyboardShortcut(.return, modifiers: .command)
             }
             if voice.listening {
-                Text("Listening… tap stop when you're done, then send.")
-                    .font(Theme.font(size: 11)).foregroundStyle(Theme.text2)
+                HStack(spacing: 6) {
+                    Image(systemName: "waveform").font(Theme.font(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.coral)
+                        .symbolEffect(.variableColor.iterative, isActive: true)
+                    Text("Listening. Pause as long as you like, then tap stop when you're done.")
+                        .font(Theme.font(size: 11)).foregroundStyle(Theme.text2)
+                }
             } else if let problem = voice.problem {
                 Text(problem).font(Theme.font(size: 11)).foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
             }
