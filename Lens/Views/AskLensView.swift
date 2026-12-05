@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 /// The Ask Lens panel (⌘J): a conversation with Claude that can look things up across Lens,
 /// propose changes the user approves with one tap, and learn how she likes to work.
@@ -18,6 +19,10 @@ struct AskLensView: View {
     @State private var filedDrafts: Set<UUID> = []
     @State private var draftProblem: String?
     @FocusState private var focused: Bool
+    /// A file or picture is being dragged over the panel (and over the drop sheet once it shows).
+    @State private var dragOver = false
+    @State private var dragOverSheet = false
+    @State private var dropSheet = false
 
     private let suggestions = [
         "What needs my attention this week?",
@@ -39,6 +44,32 @@ struct AskLensView: View {
             composer
         }
         .background(Theme.ground)
+        // Drop anywhere on the panel. Once a drag is over it, a sheet covers everything (the text box
+        // included, which would otherwise take the drop as text) so the drop always attaches.
+        .onDrop(of: Self.dropTypes, isTargeted: $dragOver) { take($0) }
+        .overlay {
+            if dropSheet {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14).fill(Theme.ground.opacity(0.92))
+                    RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.violet, style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
+                    VStack(spacing: 8) {
+                        Image(systemName: "paperclip.circle.fill").font(Theme.font(size: 34)).foregroundStyle(Palette.violet)
+                        Text("Drop to attach").font(Theme.font(size: 15, weight: .bold)).foregroundStyle(Theme.text)
+                        Text("Photos, screenshots, PDFs or files").font(Theme.font(size: 12)).foregroundStyle(Theme.text2)
+                    }
+                }
+                .padding(8)
+                .onDrop(of: Self.dropTypes, isTargeted: $dragOverSheet) { take($0) }
+            }
+        }
+        .onChange(of: dragOver || dragOverSheet) { _, on in
+            // The panel hands the drag to the sheet as it appears: wait a moment before hiding so it doesn't flicker.
+            if on { dropSheet = true; return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(150))
+                if !dragOver && !dragOverSheet { dropSheet = false }
+            }
+        }
         .onAppear { takeDraft(); focused = true }
         .onChange(of: navigator.askDraft) { _, _ in takeDraft() }
     }
@@ -408,14 +439,49 @@ struct AskLensView: View {
                 .font(Theme.font(size: 10)).foregroundStyle(Theme.muted)
         }
         .padding(12)
-        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            for p in providers {
+    }
+
+    // MARK: Drag and drop
+
+    private static let dropTypes: [UTType] = [.fileURL, .image]
+
+    /// Files come in as they are. Pictures with no file behind them (from Photos or a web page)
+    /// are saved as a PNG in a temporary folder and attached from there.
+    private func take(_ providers: [NSItemProvider]) -> Bool {
+        var took = false
+        for p in providers {
+            if p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                took = true
                 _ = p.loadObject(ofClass: URL.self) { url, _ in
-                    if let url { Task { @MainActor in if !attached.contains(url) { attached.append(url) } } }
+                    if let url { Task { @MainActor in attach(url) } }
+                }
+            } else if p.canLoadObject(ofClass: NSImage.self) {
+                took = true
+                let name = p.suggestedName
+                _ = p.loadObject(ofClass: NSImage.self) { image, _ in
+                    guard let image = image as? NSImage, let url = Self.savePicture(image, name: name) else { return }
+                    Task { @MainActor in attach(url) }
                 }
             }
-            return true
         }
+        if took { focused = true }
+        return took
+    }
+
+    private func attach(_ url: URL) {
+        if !attached.contains(url) { attached.append(url) }
+    }
+
+    nonisolated private static func savePicture(_ image: NSImage, name: String?) -> URL? {
+        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { return nil }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Lens drops", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var base = (name ?? "").trimmingCharacters(in: .whitespaces)
+        if base.isEmpty { base = "Picture" }
+        base = URL(fileURLWithPath: base).deletingPathExtension().lastPathComponent
+        let url = folder.appendingPathComponent("\(base) \(UUID().uuidString.prefix(4)).png")
+        do { try png.write(to: url); return url } catch { return nil }
     }
 
     private var canSend: Bool {
