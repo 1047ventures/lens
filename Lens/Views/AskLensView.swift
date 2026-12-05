@@ -1,5 +1,7 @@
 import SwiftUI
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 
 /// The Ask Lens panel (⌘J): a conversation with Claude that can look things up across Lens,
 /// propose changes the user approves with one tap, and learn how she likes to work.
@@ -10,6 +12,11 @@ struct AskLensView: View {
     @State private var draft = ""
     @State private var voiceBase = ""
     @State private var attached: [URL] = []
+    /// A file was dragged over the panel: show the drop area.
+    @State private var dropTargeted = false
+    /// Why a dropped, pasted or picked file couldn't be attached.
+    @State private var attachProblem: String?
+    @State private var pasteMonitor: Any?
     @StateObject private var voice = VoiceInput()
     @State private var showLearned = false
     @EnvironmentObject private var logins: ConnectionStore
@@ -39,7 +46,13 @@ struct AskLensView: View {
             composer
         }
         .background(Theme.ground)
-        .onAppear { takeDraft(); focused = true }
+        .overlay { if dropTargeted { dropArea } }
+        .onDrop(of: [.fileURL, .image, .pdf, .url], isTargeted: $dropTargeted) { take($0) }
+        .onAppear { takeDraft(); focused = true; watchPaste() }
+        .onDisappear {
+            if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
+            pasteMonitor = nil
+        }
         .onChange(of: navigator.askDraft) { _, _ in takeDraft() }
     }
 
@@ -344,19 +357,22 @@ struct AskLensView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(attached, id: \.self) { url in
-                            HStack(spacing: 4) {
-                                Image(systemName: "paperclip").font(Theme.font(size: 10))
-                                Text(url.lastPathComponent).font(Theme.font(size: 11)).lineLimit(1)
-                                Button { attached.removeAll { $0 == url } } label: {
-                                    Image(systemName: "xmark").font(Theme.font(size: 9, weight: .bold))
-                                }.buttonStyle(.plain).help("Remove")
-                            }
-                            .foregroundStyle(Theme.text2)
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(Theme.raised).clipShape(Capsule())
+                            AttachmentChip(url: url) { attached.removeAll { $0 == url } }
                         }
                     }
+                    .padding(.top, 4)
                 }
+            }
+            if let attachProblem {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.circle").font(Theme.font(size: 11))
+                    Text(attachProblem).font(Theme.font(size: 11)).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button { self.attachProblem = nil } label: {
+                        Image(systemName: "xmark").font(Theme.font(size: 9, weight: .bold))
+                    }.buttonStyle(.plain).help("Dismiss")
+                }
+                .foregroundStyle(Theme.amber)
             }
             HStack(alignment: .bottom, spacing: 8) {
                 Button { pickFiles() } label: {
@@ -408,14 +424,116 @@ struct AskLensView: View {
                 .font(Theme.font(size: 10)).foregroundStyle(Theme.muted)
         }
         .padding(12)
-        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            for p in providers {
+    }
+
+    // MARK: Attaching files
+
+    /// Shown over the whole panel while files are dragged over it.
+    private var dropArea: some View {
+        ZStack {
+            Theme.ground.opacity(0.9)
+            VStack(spacing: 8) {
+                Image(systemName: "paperclip").font(Theme.font(size: 28, weight: .semibold))
+                Text("Drop to attach").font(Theme.font(size: 15, weight: .bold))
+                Text("Photos, PDFs and documents").font(Theme.font(size: 11)).foregroundStyle(Theme.text2)
+            }
+            .foregroundStyle(Palette.violet)
+        }
+        .overlay(RoundedRectangle(cornerRadius: 12)
+            .strokeBorder(Palette.violet, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+            .padding(8))
+        .allowsHitTesting(false)
+    }
+
+    /// Adds files to the message being written, the same way the paperclip does, and says why any can't go.
+    private func add(_ urls: [URL]) {
+        var problems: [String] = []
+        for url in urls where !attached.contains(url) {
+            if let problem = Attachments.problem(with: url) {
+                problems.append(problem)
+            } else {
+                attached.append(url)
+            }
+        }
+        attachProblem = problems.isEmpty ? nil : problems.joined(separator: " ")
+        focused = true
+    }
+
+    /// Files dropped on the panel: from Finder or the desktop, pictures from Photos, or images from a web page.
+    private func take(_ providers: [NSItemProvider]) -> Bool {
+        var handled = false
+        for p in providers {
+            if p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                handled = true
                 _ = p.loadObject(ofClass: URL.self) { url, _ in
-                    if let url { Task { @MainActor in if !attached.contains(url) { attached.append(url) } } }
+                    guard let url else { return }
+                    Task { @MainActor in add([url]) }
+                }
+            } else if let typeID = p.registeredTypeIdentifiers.first(where: {
+                guard let t = UTType($0) else { return false }
+                return t.conforms(to: .image) || t.conforms(to: .pdf)
+            }) {
+                // Photos and browsers hand over a copy that only lasts a moment, so keep our own.
+                handled = true
+                let name = p.suggestedName
+                _ = p.loadFileRepresentation(forTypeIdentifier: typeID) { file, _ in
+                    let kept = file.flatMap { Attachments.keep($0, name: name, type: UTType(typeID)) }
+                    Task { @MainActor in
+                        if let kept { add([kept]) } else { attachProblem = "That picture couldn't be attached. Save it to your desktop, then drag it in from there." }
+                    }
+                }
+            } else if p.canLoadObject(ofClass: URL.self) {
+                // A link: attach what it points to when it's a picture or PDF, otherwise put the link in the message.
+                handled = true
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    Task { @MainActor in
+                        if let file = await Attachments.download(url) {
+                            add([file])
+                        } else {
+                            let link = url.absoluteString
+                            draft = draft.isEmpty ? link : draft + " " + link
+                            focused = true
+                        }
+                    }
                 }
             }
+        }
+        return handled
+    }
+
+    /// Cmd+V in the chat box with a picture or files copied: attach them. Text pastes as usual.
+    private func watchPaste() {
+        guard pasteMonitor == nil else { return }
+        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard focused,
+                  event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                  event.charactersIgnoringModifiers?.lowercased() == "v",
+                  pasteAttachments() else { return event }
+            return nil
+        }
+    }
+
+    /// Attaches copied files or a copied picture. False when there's only text to paste.
+    private func pasteAttachments() -> Bool {
+        let board = NSPasteboard.general
+        if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            add(urls)
             return true
         }
+        // Copied text (which can carry a picture of itself) pastes as text.
+        if let text = board.string(forType: .string), !text.isEmpty { return false }
+        let png = board.data(forType: .png)
+            ?? board.data(forType: .tiff).flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
+        guard let png else { return false }
+        let count = attached.filter { $0.lastPathComponent.hasPrefix("Pasted picture") }.count
+        let name = count == 0 ? "Pasted picture" : "Pasted picture \(count + 1)"
+        if let file = Attachments.save(png, name: name, type: .png) {
+            add([file])
+        } else {
+            attachProblem = "That picture couldn't be attached. Save it to your desktop, then drag it in from there."
+        }
+        return true
     }
 
     private var canSend: Bool {
@@ -428,7 +546,7 @@ struct AskLensView: View {
         panel.canChooseDirectories = false
         panel.prompt = "Attach"
         panel.message = "Photos, PDFs or text files for Lens to look at."
-        if panel.runModal() == .OK { attached.append(contentsOf: panel.urls.filter { !attached.contains($0) }) }
+        if panel.runModal() == .OK { add(panel.urls) }
     }
 
     private func takeDraft() {
@@ -446,11 +564,71 @@ struct AskLensView: View {
         draft = ""
         voiceBase = ""
         attached = []
+        attachProblem = nil
         Task { await ai.send(text, attachments: files) }
     }
 
     private func markdown(_ s: String) -> AttributedString {
         (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+    }
+}
+
+/// One attachment above the chat box: a small picture for photos, a chip with the name for other files.
+private struct AttachmentChip: View {
+    let url: URL
+    let remove: () -> Void
+    @State private var thumbnail: CGImage?
+
+    private var type: UTType? { UTType(filenameExtension: url.pathExtension.lowercased()) }
+
+    var body: some View {
+        if type?.conforms(to: .image) == true {
+            ZStack(alignment: .topTrailing) {
+                Group {
+                    if let thumbnail {
+                        Image(decorative: thumbnail, scale: 2).resizable().scaledToFill()
+                    } else {
+                        Theme.raised.overlay(Image(systemName: "photo").foregroundStyle(Theme.text3))
+                    }
+                }
+                .frame(width: 52, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line))
+                Button(action: remove) {
+                    Image(systemName: "xmark.circle.fill").font(Theme.font(size: 15))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, .black.opacity(0.6))
+                }
+                .buttonStyle(.plain).help("Remove")
+                .offset(x: 5, y: -5)
+            }
+            .help(url.lastPathComponent)
+            .task(id: url) {
+                let url = url
+                thumbnail = await Task.detached { Self.smallImage(url) }.value
+            }
+        } else {
+            HStack(spacing: 4) {
+                Image(systemName: type?.conforms(to: .pdf) == true ? "doc.richtext" : "doc.text").font(Theme.font(size: 11))
+                Text(url.lastPathComponent).font(Theme.font(size: 11)).lineLimit(1).truncationMode(.middle)
+                Button(action: remove) {
+                    Image(systemName: "xmark").font(Theme.font(size: 9, weight: .bold))
+                }.buttonStyle(.plain).help("Remove")
+            }
+            .foregroundStyle(Theme.text2)
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .background(Theme.raised).clipShape(Capsule())
+            .frame(maxWidth: 220)
+        }
+    }
+
+    /// A small copy of a photo for the preview, without loading the whole thing.
+    private static func smallImage(_ url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: 120]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 }
 
