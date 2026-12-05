@@ -12,6 +12,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     case helper = "Helper"
     case logins = "Log-ins"
     case settings = "Settings"
+    case calendar = "Calendar"
 
     var id: String { rawValue }
 
@@ -27,6 +28,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .helper: return "tray.full"
         case .logins: return "key"
         case .settings: return "gearshape"
+        case .calendar: return "calendar"
         }
     }
 
@@ -181,6 +183,7 @@ struct ContentView: View {
                 case .helper: HelperView()
                 case .logins: LoginsView()
                 case .settings: SettingsView(viewModel: viewModel)
+                case .calendar: CalendarView()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

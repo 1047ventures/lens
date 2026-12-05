@@ -66,6 +66,7 @@ FILES = [
     (f"{APP_NAME}/Views/ProjectTimeMoneyView.swift",     f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/Theme.swift",                     f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/TodayView.swift",                 f"{APP_NAME}/Views"),
+    (f"{APP_NAME}/Views/CalendarView.swift",              f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/TodayItem.swift",                 f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/FindBar.swift",                   f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/MorningCards.swift",              f"{APP_NAME}/Views"),
