@@ -404,7 +404,7 @@ enum ProjectRelevance {
         return all.contains { people.contains($0) } || ruleMatch(t, p) != nil
     }
 
-    /// The project rule this conversation matches, in plain words ("sam@bloomco.example" or "everyone at
+    /// The project rule this conversation matches, in plain words ("sam at bloomco.example" or "everyone at
     /// bloomco.example"), or nil.
     static func ruleMatch(_ t: EmailThread, _ p: Project) -> String? {
         let rules = Set((p.mailFrom ?? []).map { $0.lowercased() })

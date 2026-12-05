@@ -242,7 +242,7 @@ struct Project: Codable, Identifiable, Hashable {
     var foundDetails: [FoundDetail]?
     /// Details she skipped or added (`FoundDetail.key`), so Lens doesn't offer them again.
     var settledDetails: [String]?
-    /// Mail from these goes on this project by itself: an address ("sam@bloomco.example") or everyone at an
+    /// Mail from these goes on this project by itself: an address ("sam at bloomco.example") or everyone at an
     /// organisation ("@bloomco.example"). Optional so older saved projects still load.
     var mailFrom: [String]?
 
