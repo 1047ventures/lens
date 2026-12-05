@@ -4,12 +4,13 @@ import Combine
 enum SidebarSection: String, CaseIterable, Identifiable {
     case today = "Today"
     case pipeline = "Pipeline"
+    case email = "Email"
     case people = "People"
     case projects = "Projects"
     case footage = "Library"
     case gear = "Gear"
     case money = "Money"
-    case helper = "Helper"
+    case helper = "Outreach"
     case logins = "Log-ins"
     case settings = "Settings"
     case calendar = "Calendar"
@@ -20,6 +21,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         switch self {
         case .today: return "sun.max"
         case .pipeline: return "line.3.horizontal.decrease"
+        case .email: return "envelope"
         case .people: return "person.2"
         case .projects: return "folder"
         case .footage: return "photo.stack"
@@ -175,6 +177,7 @@ struct ContentView: View {
                 switch navigator.section ?? .today {
                 case .today: TodayView()
                 case .pipeline: ProjectsView()
+                case .email: EmailView()
                 case .people: PeopleView()
                 case .projects: ProjectsView()
                 case .footage: FootageView()
@@ -341,9 +344,12 @@ struct ContentView: View {
             history.attachWork(deals: deals, projects: projects, zoom: zoom)
             // FreshBooks invoices and estimates, hourly once connected.
             freshbooks.attach(money: money, quotes: quotes, projects: projects)
-            // The Helper: inquiry replies, prospect pitches and Zelle payments, hourly.
-            BackOffice.shared.attach(gmail: gmail, deals: deals, projects: projects, people: people, money: money, logins: logins)
+            // The Helper: every message to clients and leads (replies, follow-ups, check-ins, thank-yous,
+            // past clients, pitches), written hourly. Zelle payments, in Money, checked hourly too.
+            BackOffice.shared.attach(gmail: gmail, deals: deals, projects: projects, people: people, logins: logins, history: history)
             BackOffice.shared.start()
+            ZelleBook.shared.attach(deals: deals, projects: projects, people: people, money: money, logins: logins)
+            ZelleBook.shared.start()
             history.start()
             logins.importZoomClient()
             zoom.start()
@@ -369,7 +375,7 @@ struct ContentView: View {
             Task {
                 await Updater.shared.checkSoon()
                 await freshbooks.syncSoon()
-                await BackOffice.shared.checkZelleSoon()
+                await ZelleBook.shared.checkSoon()
             }
         }
         .onChange(of: logins.zoomConnected) { _, connected in

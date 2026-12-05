@@ -343,7 +343,7 @@ struct ProposalBuilderView: View {
             }
             HStack(alignment: .top, spacing: 14) {
                 BField("Who's on camera, and how many?", "Carla, Monica and 3–4 members", bind(\.disc.onCamera))
-                BField("How many locations and shoot days?", "Boulder campus, Denver, one trip", bind(\.disc.locations))
+                BField("How many locations and shoot days?", "Main office and one park, one day", bind(\.disc.locations))
             }
             BField("What formats do they need?", "One hero film, a trailer, vertical clips, stills", bind(\.disc.formats))
             HStack(alignment: .top, spacing: 14) {
@@ -902,7 +902,7 @@ struct ProposalBuilderView: View {
                         .font(Theme.font(size: 13)).foregroundStyle(due < Date() ? Theme.coral : Theme.amber)
                 }
             }
-            Text("After it's sent, follow-up nudges appear on Today when they go quiet.")
+            Text("After it's sent, Lens writes a follow-up for you in Outreach if they haven't answered in a few days.")
                 .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
         }
     }

@@ -7,6 +7,10 @@ struct RateCard: Codable, Hashable {
     var businessName = ""
     var email = ""
     var website = ""
+    /// Where she works and what she does, in her words ("Wedding and brand photographer"). Optional so older
+    /// saved rate cards still load. Helper's writing uses them so it never assumes a person or a place.
+    var ownerCity: String? = nil
+    var ownerWork: String? = nil
 
     // Day rates charged to the client
     var emmaDayRate: Double = 1500

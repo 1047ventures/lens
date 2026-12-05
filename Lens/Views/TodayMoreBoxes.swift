@@ -986,11 +986,13 @@ private struct WeekChecklistBox: View {
         let quotes = deals.open.filter { $0.stage == .proposalOut || $0.stage == .talking }
         let quiet = quotes.filter { $0.daysSinceTouch() >= 7 }.sorted { $0.daysSinceTouch() > $1.daysSinceTouch() }
         if let first = quiet.first {
+            // Helper writes the follow-up, so point there when one is ready.
+            let written = quiet.contains { BackOffice.shared.readyOutreach(deal: $0.id) != nil }
             list.append(Check(id: "quotes", done: false,
                               text: quiet.count == 1 ? "\(first.title) hasn't heard from you in \(Ago.daysText(first.daysSinceTouch())). A quick check-in could help."
                                                      : "\(quiet.count) quotes have gone a week without a follow-up. A quick check-in could help.",
-                              fix: quiet.count == 1 ? "Open the project" : "Open Projects",
-                              go: quiet.count == 1 ? { navigator.openDeal(first.id) } : { navigator.open(.projects) }))
+                              fix: written ? "See the follow-up" : quiet.count == 1 ? "Open the project" : "Open Projects",
+                              go: written ? { navigator.open(.helper) } : quiet.count == 1 ? { navigator.openDeal(first.id) } : { navigator.open(.projects) }))
         } else {
             list.append(Check(id: "quotes", done: true,
                               text: quotes.isEmpty ? "No quotes waiting on a follow-up." : "Every quote out has been followed up within a week."))

@@ -22,7 +22,7 @@ extension ProjectStore {
         switch d.kind {
         case .person:
             let e = (d.email ?? "").lowercased()
-            if e.contains("@") && (GmailSync.isOwn(e) || PeopleStore.isAutomated(e) || (p.notPeople ?? []).contains(e)) { return }
+            if e.contains("@") && (GmailSync.isOwn(e) || Senders.isAutomated(e) || (p.notPeople ?? []).contains(e)) { return }
             if (p.people ?? []).contains(where: { (!e.isEmpty && $0.email.lowercased() == e) || $0.name.lowercased() == d.value.lowercased() }) { return }
         case .location:
             if p.location.lowercased().contains(d.value.lowercased()) { return }
@@ -244,7 +244,7 @@ struct ProjectPeopleTab: View {
         var found: [String: (name: String, count: Int)] = [:]
         func note(_ name: String, _ email: String) {
             let e = email.lowercased()
-            guard e.contains("@"), e != me, !known.contains(e), !PeopleStore.isAutomated(e),
+            guard e.contains("@"), e != me, !known.contains(e), !Senders.isAutomated(e),
                   !["noreply", "no-reply", "donotreply", "notifications", "calendar-notification", "mailer-daemon"].contains(where: e.contains),
                   !e.hasSuffix("zoom.us") else { return }
             let current = found[e]
@@ -342,7 +342,10 @@ struct ProjectNotesTab: View {
 struct ProjectEmailsTab: View {
     let project: Project
     @EnvironmentObject private var gmail: GmailSync
+    @EnvironmentObject private var projects: ProjectStore
     @State private var search = ""
+    @State private var openRow: String?
+    @State private var replying: EmailItem?
 
     private var threads: [EmailThread] {
         let all = (project.emails ?? []).sorted { $0.lastDate > $1.lastDate }
@@ -363,16 +366,56 @@ struct ProjectEmailsTab: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 220)
             }
+            rules
             if threads.isEmpty {
                 Text(search.isEmpty
-                     ? "No emails yet. Only conversations with the people on this project's People list show up here."
+                     ? "No emails yet. Mail from the senders above and from anyone on this project's People list shows up here."
                      : "No emails mention \"\(search)\".")
                     .font(Theme.font(size: 14)).foregroundStyle(Theme.muted)
             } else {
-                EmailThreadsList(threads: threads) { gmail.removeFromProject($0.id, projectID: project.id) }
+                // The same rows as the Email page, so mail looks the same everywhere.
+                VStack(spacing: 0) {
+                    ForEach(Array(threads.enumerated()), id: \.element.id) { n, t in
+                        if n > 0 { Divider().padding(.horizontal, 14) }
+                        let item = EmailItem(thread: t, projectID: project.id, place: project.name)
+                        MailRow(item: item, place: .project(project.id), open: openRow == t.id,
+                                toggle: { openRow = openRow == t.id ? nil : t.id },
+                                onReply: { replying = item })
+                    }
+                }
+                .padding(.horizontal, -14)
             }
         }
         .panel(padding: 22)
+        .sheet(item: $replying) { ReplySheet(item: $0) }
+    }
+
+    /// The one home for this project's mail rules: who files here by themselves, each removable.
+    private var rules: some View {
+        let list = project.mailFrom ?? []
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Mail from these goes here").font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.text2)
+            ForEach(list, id: \.self) { rule in
+                HStack(spacing: 8) {
+                    Image(systemName: rule.hasPrefix("@") ? "building.2" : "person").foregroundStyle(Theme.teal).frame(width: 16)
+                    Text(rule.hasPrefix("@") ? "Everyone at \(rule.dropFirst())" : rule)
+                        .font(Theme.font(size: 13)).foregroundStyle(Theme.text)
+                    Spacer()
+                    Button("Remove") { projects.removeMailRule(rule, from: project.id) }
+                        .buttonStyle(.plain).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                        .help("Stop filing this mail here. Emails that are only here because of it come off.")
+                }
+                .padding(.vertical, 6).padding(.horizontal, 10)
+                .background(Theme.raised.opacity(0.5))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            Text(list.isEmpty
+                 ? "Anyone on this project's People list. Move an email here from the Email page and that sender's mail files here too."
+                 : "Plus anyone on this project's People list.")
+                .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.bottom, 6)
     }
 }
 

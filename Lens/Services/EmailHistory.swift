@@ -349,14 +349,19 @@ final class EmailHistory: ObservableObject {
 
     private func read(_ batch: [(GmailAPI.Thread, String)], me: String, ai: LensAI, gmail: GmailSync) async throws {
         let conversations: [[String: Any]] = batch.map { thread, _ in
-            ["thread_id": thread.id,
+            var c: [String: Any] = ["thread_id": thread.id,
              "subject": thread.messages.first(where: { !$0.subject.isEmpty })?.subject ?? "",
              "messages": thread.messages.suffix(10).map { m -> [String: Any] in
                  ["from": m.from, "to": m.to, "date": m.date.formatted(.iso8601), "text": String(m.text.prefix(3000))]
              }]
+            // The same work check as new mail: what she said about this conversation wins.
+            if let said = gmail.saidWork(thread.id) { c["emma_said"] = said ? "work" : "not work" }
+            return c
         }
-        let payload: [String: Any] = ["emma_email": me, "today": Date().formatted(.iso8601.year().month().day()),
-                                      "conversations": conversations]
+        var payload: [String: Any] = gmail.teaching
+        payload["emma_email"] = me
+        payload["today"] = Date().formatted(.iso8601.year().month().day())
+        payload["conversations"] = conversations
         let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         let answers = try await ai.readConversations(String(decoding: data, as: UTF8.self))
         let byID = Dictionary(answers.compactMap { a in (a["thread_id"] as? String).map { ($0, a) } }, uniquingKeysWith: { a, _ in a })
@@ -365,7 +370,8 @@ final class EmailHistory: ObservableObject {
         day.locale = Locale(identifier: "en_US_POSIX")
 
         for (thread, history) in batch {
-            guard let a = byID[thread.id], (a["is_work"] as? Bool) == true else {
+            // Her own No always wins.
+            guard let a = byID[thread.id], (a["is_work"] as? Bool) == true, gmail.saidWork(thread.id) != false else {
                 // Not about work (or Claude skipped it): remember it was read, keep nothing.
                 var empty = Summary(summary: "", decisions: [], updated: Date(), history: history)
                 empty.detailsRead = true
@@ -374,6 +380,7 @@ final class EmailHistory: ObservableObject {
             }
             func s(_ k: String) -> String { ((a[k] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
             let link = gmail.threadLink(thread, me: me)
+            gmail.historyFoundWork(link)
             var summary = Summary(summary: s("summary"), decisions: (a["decisions"] as? [String] ?? []).filter { !$0.isEmpty },
                                   updated: Date(), history: history)
             summary.subject = link.subject

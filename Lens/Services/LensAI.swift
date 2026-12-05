@@ -198,7 +198,9 @@ final class LensAI: ObservableObject {
     You read email conversations of a freelance filmmaker and videographer (Emma, emma_email) to build her \
     business records. For each conversation decide is_work: true when it's about her film or video work \
     (inquiries, clients, collaborators, crew, vendors, bookings, quotes, projects), false for personal mail, \
-    newsletters, receipts, logins and admin. For work conversations give: the main other person (name, email, \
+    newsletters, receipts, logins and admin. When a conversation has emma_said, that is what she told Lens: \
+    follow it for is_work. emma_rules and emma_past_choices are what she taught Lens about her email; follow them \
+    over your own judgement. For work conversations give: the main other person (name, email, \
     phone, company, role such as Client, Director, Producer, Crew, Vendor) using signatures for phone and \
     company; the client or company the work is for; kind_of_work (Wedding, Documentary, Brand film, Event, \
     Music video, Commercial, Other); a summary of two to four sentences of what was discussed; decisions as \
@@ -325,7 +327,13 @@ final class LensAI: ObservableObject {
     /// One request, separate from the Ask Lens chat; the answer comes back as JSON matching `emailSchema`.
     /// Nothing is changed here. GmailSync files a conversation by itself only when Claude is sure it belongs
     /// to a project already in Lens; everything else waits for the user.
-    func sortEmails(_ payload: String) async throws -> [[String: Any]] {
+    /// `context` (her projects, rules and past choices) is the same for every batch in one check, so it is
+    /// cached; only `conversations` changes.
+    func sortEmails(context: String, conversations: String) async throws -> [[String: Any]] {
+        let payload: [[String: Any]] = [
+            ["type": "text", "text": context, "cache_control": ["type": "ephemeral"]],
+            ["type": "text", "text": conversations],
+        ]
         guard let answer = try await structured(system: Self.emailPrompt, schema: Self.emailSchema, payload: payload) else {
             throw AIError("Claude's answer about your email didn't come through. Lens will try again later.")
         }
@@ -542,12 +550,29 @@ final class LensAI: ObservableObject {
     - "existing": about a deal or project already in Lens. Put its id in existing_id.
       sure: true only when it clearly belongs to that one deal or project and to no other. When two could fit,
       or the link is a guess, set sure to false. For every other kind, sure is false.
-    - "other": everything else (newsletters, receipts, personal mail, notifications, spam, her own reminders).
-    When unsure between inquiry or project and other, choose other. Never invent details: use "" when unknown.
+    - "other": not work (newsletters, receipts, personal mail, notifications, spam, her own reminders).
+    Every conversation in conversations gets exactly one answer. Role addresses (support@, billing@, orders@, info@) and \
+    mail from the Promotions, Social or Updates tabs can still be work: a vendor, a client's office, a booking, a payment \
+    for a job. Judge by what it says. mailing_list: true only means it was sent to a list.
+    When unsure between inquiry or project and other, choose other, unless it looks like a person asking to hire the \
+    owner: a missed inquiry is the worst mistake. Never invent details: use "" when unknown.
+    summary: for every kind, one short plain line (under 12 words) on what the latest message wants from the owner, \
+    starting with a verb, like "Wants to move the interviews to Thursday morning", "Asks if you're free on June 14 \
+    and for a price" or "Sent the signed contract". When the owner wrote last, what she asked or sent, like \
+    "You asked which music track they prefer". No em dashes.
+    The details, for every kind, only when the conversation actually says them; otherwise "". Never guess. \
+    dates: dates or shoot days mentioned, short, like "Mar 12" or "Mar 12 to 14". money: a budget, price, amount \
+    owed or paid, like "Budget $X" or "Paid $X deposit". location: the place, short. deadline: when they need an \
+    answer or something done, like "Answer by Fri" or "Files due Mar 20".
+    already_filed: true means it is already on a project. Answer kind "existing" with that project's id from \
+    already_in_lens if you can tell; only summary and the details matter for it.
     emma_rules are things the owner told Lens; follow them over your own judgement. emma_past_choices show what Lens \
     did (lens_guessed) and what she said (she): added, ignored, right, or a correction such as "said it is not work" or \
     "said it belongs to X", with her reason or note when she gave one. Never repeat a mistake she corrected, and treat \
     similar conversations the same way (same sender, same kind of sender, same kind of request).
+    only_these_projects: the sender works on each of these projects. Answer kind "existing" with existing_id set to \
+    the one this conversation is about, judging by what it says. sure: true only when the content makes it clear. \
+    Never pick a project outside that list.
     title: a short name for the job, like "Hartley wedding film" or "Bloom Co. brand video".
     client: the person or organisation. wants: one or two plain sentences on what they want.
     event_date: the shoot or event date as YYYY-MM-DD, or "". source: one of Email, Website form, The Knot,
@@ -575,9 +600,13 @@ final class LensAI: ObservableObject {
                         "location": ["type": "string"],
                         "budget": ["type": "string"],
                         "source": ["type": "string"],
+                        "summary": ["type": "string"],
+                        "dates": ["type": "string"],
+                        "money": ["type": "string"],
+                        "deadline": ["type": "string"],
                     ],
                     "required": ["thread_id", "kind", "existing_id", "sure", "person", "email", "client", "title", "wants",
-                                 "event_date", "location", "budget", "source"],
+                                 "event_date", "location", "budget", "source", "summary", "dates", "money", "deadline"],
                     "additionalProperties": false,
                 ],
             ],
@@ -1501,10 +1530,11 @@ final class LensAI: ObservableObject {
             parts.append("Looking at project \"\(p.name)\" (project_id \(p.id.uuidString))")
         }
         switch navigator.section {
+        case .email: parts.append("Email shows her incoming mail by what needs her: New inquiries, Waiting on you (someone wrote and she hasn't answered), Waiting on them (she wrote last), Filed, and Set aside (judged not work, with It's work to rescue). Reply there puts a draft in Gmail; Lens never sends")
         case .footage: parts.append("The Library lists her drives, Mac and Photos; use get_library and search_library for what's there")
         case .gear: parts.append("Gear lists her kit; use get_gear")
-        case .money: parts.append("Money shows her books; use get_money")
-        case .helper: parts.append("Helper shows drafted replies to new inquiries, researched prospects with pitches, and Zelle payments matched to invoices or projects (she picks the project on each payment card; a project can take several payments). Drafts only go to Gmail drafts when she clicks; Lens never sends")
+        case .money: parts.append("Money shows her books; use get_money. Zelle payments are here too: Lens matches them to invoices or projects, and she picks the project on any it wasn't sure about (a project can take several payments)")
+        case .helper: parts.append("Outreach is the one home for every message to clients and leads: replies to new inquiries, quote follow-ups, check-ins with quiet leads, thank-yous with a review request, hellos to past clients and pitches to researched prospects, each with Put in Gmail drafts, Edit, Skip and Not now. Lens writes these on its own every hour; Lens never sends")
         case .logins: parts.append("Log-ins is where she connects email, calendar, bank and Claude")
         default: break
         }
@@ -1841,6 +1871,9 @@ final class LensAI: ObservableObject {
     history. Use it to prepare for calls and proposals, and say briefly where a fact came from.
     - People: list_people and get_person know everyone she works with, when she was last in touch, their deals, \
     projects, emails, Zoom notes and what they've paid. For a check-in to several people, write one draft_email each.
+    - Helper writes quote follow-ups, check-ins with quiet leads, thank-yous with review requests and past-client \
+    hellos on its own, hourly. When she asks about following up in general, point her to Helper rather than \
+    writing the same messages again; draft_email is for the one she asks you for.
     """
 
     static let tools: [[String: Any]] = [
@@ -1866,7 +1899,7 @@ final class LensAI: ObservableObject {
         tool("get_money", "The books for a period (This month, Last month, This year, All time): revenue and costs by category, what she kept, cash in and out, who owes her, gear value, what the business is worth.",
              ["period": ["type": "string"]], []),
         tool("get_rates", "the owner's rate card: day rates, hourly rates, deposit percent, target take-home per hour.", [:], []),
-        tool("open_screen", "Show something in Lens: a person, a quote (opens its project), a project, or a section (Today, People, Projects, Library, Gear, Money, Helper, Log-ins).",
+        tool("open_screen", "Show something in Lens: a person, a quote (opens its project), a project, or a section (Today, People, Projects, Library, Gear, Money, Outreach, Log-ins).",
              ["person_id": ["type": "string"], "deal_id": ["type": "string"], "project_id": ["type": "string"], "section": ["type": "string"]], []),
         tool("list_people", "Everyone in People with tags, company, last time in touch, follow-up date, open deals and projects. All filters optional: query matches names, companies, notes, and also email subjects and Zoom notes (\"the festival\"); tag (Client, Director, Interviewee, Crew, Vendor, Lead); on = a deal or project name; quiet_days = not in touch for at least that many days; follow_up_due.",
              ["query": ["type": "string"], "tag": ["type": "string"], "on": ["type": "string"],

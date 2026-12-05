@@ -10,7 +10,7 @@ struct DepositCard: View {
     @EnvironmentObject private var money: MoneyStore
     @EnvironmentObject private var deals: DealStore
     @EnvironmentObject private var projects: ProjectStore
-    @ObservedObject private var office = BackOffice.shared
+    @ObservedObject private var zelle = ZelleBook.shared
     @State private var adding = false
     @State private var amount = ""
     @State private var date = Date()
@@ -42,11 +42,11 @@ struct DepositCard: View {
     /// Other projects for the same client (the same client name, or the same words in the name).
     private var siblings: [Project] {
         let client = project.client.trimmingCharacters(in: .whitespaces).lowercased()
-        let words = Set(BackOffice.significantWords(project.name + " " + project.client))
+        let words = Set(ZelleBook.significantWords(project.name + " " + project.client))
         return projects.projects.filter { p in
             guard p.id != project.id else { return false }
             if !client.isEmpty && p.client.trimmingCharacters(in: .whitespaces).lowercased() == client { return true }
-            return Set(BackOffice.significantWords(p.name + " " + p.client)).intersection(words).count >= 2
+            return Set(ZelleBook.significantWords(p.name + " " + p.client)).intersection(words).count >= 2
         }
     }
 
@@ -61,7 +61,7 @@ struct DepositCard: View {
 
     /// Zelle payments still waiting for her that look like they're for this project.
     private var waiting: [ZellePayment] {
-        office.paymentsNeedingYou.filter { office.suggestedProject(for: $0)?.id == project.id }
+        zelle.needingYou.filter { zelle.suggestedProject(for: $0)?.id == project.id }
     }
 
     var body: some View {
@@ -213,8 +213,8 @@ struct DepositCard: View {
             }
         }
         ForEach(waiting) { p in
-            row(p.date, p.amount, "Zelle from \(p.payer) · waiting in Helper") {
-                Button("Put it on this project") { office.match(p, toProject: project.id) }
+            row(p.date, p.amount, "Zelle from \(p.payer) · waiting in Money") {
+                Button("Put it on this project") { zelle.match(p, toProject: project.id) }
                     .buttonStyle(SecondaryButtonStyle())
             }
         }

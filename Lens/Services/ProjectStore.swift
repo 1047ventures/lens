@@ -78,6 +78,22 @@ final class ProjectStore: ObservableObject {
         update(p)
     }
 
+    /// Mail from this sender (or "@domain") files on the project from now on.
+    func addMailRule(_ rule: String, to projectID: UUID) {
+        guard let p = project(id: projectID), !(p.mailFrom ?? []).contains(rule) else { return }
+        edit(projectID) { $0.mailFrom = ($0.mailFrom ?? []) + [rule] }
+    }
+
+    /// Stops filing this sender's mail on the project. Emails that were only there because of it come off,
+    /// the same as taking someone off People.
+    func removeMailRule(_ rule: String, from projectID: UUID) {
+        edit(projectID) { p in
+            p.mailFrom = (p.mailFrom ?? []).filter { $0 != rule }
+            if p.mailFrom?.isEmpty == true { p.mailFrom = nil }
+        }
+        ProjectRelevance.tidy(self, projectID: projectID)
+    }
+
     /// Links a Gmail conversation to a project, or refreshes it if it's already linked.
     func attachEmail(_ thread: EmailThread, to projectID: UUID) {
         guard var p = project(id: projectID) else { return }
@@ -133,7 +149,7 @@ final class ProjectStore: ObservableObject {
             var found: [String: (name: String, count: Int)] = [:]
             func note(_ name: String, _ email: String, _ counted: inout Set<String>) {
                 let e = email.lowercased()
-                guard e.contains("@"), !PeopleStore.isAutomated(e), counted.insert(e).inserted else { return }
+                guard e.contains("@"), !Senders.isAutomated(e), counted.insert(e).inserted else { return }
                 let current = found[e]
                 let better = (current?.name ?? e) == e ? name : current!.name
                 found[e] = (better, (current?.count ?? 0) + 1)
@@ -370,7 +386,7 @@ enum ProjectRelevance {
     static func personEmails(_ p: Project) -> Set<String> {
         let own = mine.union([me.lowercased()])
         return Set((p.people ?? []).map { $0.email.lowercased().trimmingCharacters(in: .whitespaces) }
-            .filter { $0.contains("@") && !own.contains($0) && !PeopleStore.isAutomated($0) })
+            .filter { $0.contains("@") && !own.contains($0) && !Senders.isAutomated($0) })
     }
 
     /// The email addresses in a conversation.
@@ -378,14 +394,35 @@ enum ProjectRelevance {
         (t.people ?? []).map { GmailAPI.parseAddress($0).email.lowercased() }.filter { $0.contains("@") }
     }
 
-    /// A conversation belongs on a project only when someone on its People list is in it.
+    /// A conversation belongs on a project when someone on its People list is in it, or it matches one of the
+    /// project's mail rules (a sender, or everyone at an organisation).
     static func belongs(_ t: EmailThread, to p: Project) -> Bool {
-        let people = personEmails(p)
-        guard !people.isEmpty else { return false }
         let all = addresses(t)
         // A mass email (a big group, a newsletter list) isn't about one project.
         guard all.count <= 12 else { return false }
-        return all.contains { people.contains($0) }
+        let people = personEmails(p)
+        return all.contains { people.contains($0) } || ruleMatch(t, p) != nil
+    }
+
+    /// The project rule this conversation matches, in plain words ("sam at bloomco.example" or "everyone at
+    /// bloomco.example"), or nil.
+    static func ruleMatch(_ t: EmailThread, _ p: Project) -> String? {
+        let rules = Set((p.mailFrom ?? []).map { $0.lowercased() })
+        guard !rules.isEmpty else { return nil }
+        let own = mine.union([me.lowercased()])
+        for a in addresses(t) where !own.contains(a) && rules.contains(a) { return a }
+        for a in addresses(t) where !own.contains(a) {
+            if let d = Senders.orgDomain(of: a), rules.contains("@" + d) { return "everyone at " + d }
+        }
+        return nil
+    }
+
+    /// The rule to store for a sender: their address, or "@domain" for everyone at their organisation.
+    static func rule(for email: String, everyone: Bool) -> String? {
+        let e = email.lowercased().trimmingCharacters(in: .whitespaces)
+        guard e.contains("@"), !mine.union([me.lowercased()]).contains(e), !Senders.isRobot(e), !Senders.isLeadSender(e) else { return nil }
+        if everyone { return Senders.orgDomain(of: e).map { "@" + $0 } }
+        return e
     }
 
     /// Takes off a project every email that has none of its people in it. Projects with no one on
@@ -413,7 +450,7 @@ enum ProjectRelevance {
             guard !UserDefaults.standard.bool(forKey: key) else { continue }
             UserDefaults.standard.set(true, forKey: key)
             let added = (p.autoFiled ?? []).filter { $0.kind == .person }.map { $0.itemID.lowercased() }
-            for person in p.people ?? [] where added.contains(person.email.lowercased()) || PeopleStore.isAutomated(person.email) {
+            for person in p.people ?? [] where added.contains(person.email.lowercased()) || Senders.isAutomated(person.email) {
                 projects.removePerson(person, from: p.id)
             }
             tidy(projects, projectID: p.id)
