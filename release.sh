@@ -13,16 +13,40 @@ VERSION="${1:?Usage: ./release.sh <version> \"what changed\"}"
 NOTES="${2:-Improvements and fixes.}"
 PLIST=Lens/Info.plist
 
+# A version number already taken (say a release that died halfway) moves up to the next free one,
+# so one failed release can never block the ones after it.
+git fetch -q --tags origin
+while git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; do
+  echo "v$VERSION is taken, using the next number."
+  VERSION="${VERSION%.*}.$(( ${VERSION##*.} + 1 ))"
+done
+
 BUILD_NUM=$(( $(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$PLIST") + 1 ))
 /usr/libexec/PlistBuddy -c "Set CFBundleShortVersionString $VERSION" -c "Set CFBundleVersion $BUILD_NUM" "$PLIST"
 
 ./package.sh
 spctl --assess --type execute build/release/stage/Lens.app || { echo "Not notarized: refusing to publish."; exit 1; }
 
-git add -A
-git commit -m "Release $VERSION" -m "$NOTES"
-git tag "v$VERSION"
-git push origin main --tags
+# Save the new version number to main. Other changes may have merged while this built, so the
+# number goes on top of the newest main (in a scratch copy, so nothing local is touched), and only
+# once that's saved is the version tag claimed.
+SAVE=$(mktemp -d)/lens-save
+for try in 1 2 3 4 5; do
+  git fetch -q origin main
+  git worktree add -q --detach "$SAVE" origin/main
+  /usr/libexec/PlistBuddy -c "Set CFBundleShortVersionString $VERSION" -c "Set CFBundleVersion $BUILD_NUM" "$SAVE/$PLIST"
+  git -C "$SAVE" commit -q -am "Release $VERSION" -m "$NOTES"
+  if git -C "$SAVE" push -q origin HEAD:main; then
+    git -C "$SAVE" tag "v$VERSION"
+    git -C "$SAVE" push -q origin "v$VERSION"
+    git worktree remove --force "$SAVE"
+    break
+  fi
+  git worktree remove --force "$SAVE"
+  [ "$try" = 5 ] && { echo "Couldn't save the version number to main after 5 tries."; exit 1; }
+  echo "main moved while building, trying again."
+  sleep $(( try * 5 ))
+done
 
 gh release create "v$VERSION" "$HOME/Desktop/Lens.zip" --repo 1047ventures/lens-releases \
   --title "Lens $VERSION" --notes "$NOTES"
