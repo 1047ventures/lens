@@ -1139,6 +1139,16 @@ final class GmailSync: ObservableObject {
         return box
     }
 
+    /// New inquiries, newest first: the one list Email's New inquiries and Helper's inquiry replies both come from.
+    var newInquiries: [EmailSuggestion] {
+        suggestions.filter { $0.kind == .inquiry }.sorted { $0.thread.lastDate > $1.thread.lastDate }
+    }
+
+    /// True when she (or Lens) decided this conversation isn't work, so nothing else should write a reply to it.
+    func isSetAside(_ threadID: String) -> Bool {
+        ignored.contains(threadID) || setAside.contains { $0.id == threadID }
+    }
+
     /// New inquiries plus conversations waiting on her: the number on the top bar.
     var needsYou: Int {
         let box = inbox()

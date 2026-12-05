@@ -142,7 +142,7 @@ final class BackOffice: ObservableObject {
     @Published var weekly: Bool { didSet { save() } }
 
     static let defaultBrief = """
-    Purpose-driven organizations, nonprofits, wellness businesses and founders in Denver, Boulder and the Front Range \
+    Purpose-driven organizations, nonprofits, wellness businesses and founders near where I work \
     who would get real value from authentic photo and video storytelling: brand shoots, mission films, event coverage \
     and on-camera confidence. Good signs: a new program, launch, anniversary, event or fundraising campaign coming up, \
     or a website with few real photos of their own people.
@@ -207,7 +207,10 @@ final class BackOffice: ObservableObject {
         status == .ready && (later ?? .distantPast) <= Date()
     }
 
-    var readyReplies: [InquiryReply] { replies.filter { Self.waiting($0.status, $0.later) } }
+    /// Replies waiting on her, minus any to a conversation she has since said isn't work in Email.
+    var readyReplies: [InquiryReply] {
+        replies.filter { Self.waiting($0.status, $0.later) && !(gmail?.isSetAside($0.threadID) ?? false) }
+    }
     var readyProspects: [Prospect] { prospects.filter { Self.waiting($0.status, $0.later) } }
     var readyOutreach: [Outreach] {
         outreach.filter { Self.waiting($0.status, $0.later) }
@@ -252,6 +255,23 @@ final class BackOffice: ObservableObject {
         }
     }
 
+    /// The reply Helper has ready for this Gmail conversation, so Email's Reply can open it instead of starting over.
+    func readyReply(thread: String) -> InquiryReply? { readyReplies.first { $0.threadID == thread } }
+
+    /// The follow-up or check-in Helper has ready for this conversation, or for its project or quote.
+    func readyFollowUp(thread: String, project: UUID?, deal: UUID?) -> Outreach? {
+        readyOutreach.first { $0.threadID == thread } ?? readyOutreach(project: project, deal: deal)
+    }
+
+    /// She wrote a reply to a new inquiry from Email. Kept with Helper's replies (as done), so Helper never
+    /// drafts a second one for the same conversation and its list shows every reply in one place.
+    func noteReplyFromEmail(thread: String, person: String, to: String, title: String, subject: String, body: String) {
+        guard !replies.contains(where: { $0.threadID == thread }) else { return }
+        replies.insert(InquiryReply(threadID: thread, person: person, to: to, title: title, subject: subject,
+                                    body: body, status: .inGmail), at: 0)
+        save()
+    }
+
     var hasClaude: Bool { !(Keychain.get("anthropic.apiKey") ?? "").isEmpty }
     var gmailReady: Bool { logins?.gmailReady ?? false }
     var canDraft: Bool { logins?.gmailCanDraft ?? false }
@@ -290,8 +310,8 @@ final class BackOffice: ObservableObject {
     func draftReplies() async {
         guard !drafting, hasClaude, gmailReady, let gmail, let logins else { return }
         let known = Set(replies.map(\.threadID))
-        let fresh = gmail.suggestions.filter { $0.kind == .inquiry && !known.contains($0.thread.id) }
-            .filter { $0.thread.lastDate > Date().addingTimeInterval(-14 * 86400) }
+        // The same list as Email's New inquiries, so the two always agree.
+        let fresh = gmail.newInquiries.filter { !known.contains($0.thread.id) }
         guard !fresh.isEmpty else { return }
         drafting = true
         defer { drafting = false }
@@ -366,7 +386,7 @@ final class BackOffice: ObservableObject {
         \(ownerFacts())
         Today is \(Date().formatted(date: .complete, time: .omitted)).
 
-        Who to look for (in Emma's words):
+        Who to look for (in the owner's words):
         \(brief)
 
         Find \(max(1, min(perWeek, 10))) new prospects.
@@ -723,28 +743,32 @@ final class BackOffice: ObservableObject {
 
     // MARK: Prompts
 
-    /// Her name, business and website from the rate card, so the writing sounds like her.
+    /// Who she is, from her own Rates & profile: name, what she does, where, business and website, so the
+    /// writing sounds like her. Nothing about a person or a place is ever assumed.
     private func ownerFacts() -> String {
-        let r = deals?.rates
+        let r = deals?.rates ?? RateCard()
+        func clean(_ s: String?) -> String { (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        let name = clean(r.ownerName), work = clean(r.ownerWork), city = clean(r.ownerCity)
         var parts: [String] = []
-        if let r, !r.ownerName.isEmpty { parts.append("The owner is \(r.ownerName).") }
-        if let r, !r.businessName.isEmpty { parts.append("Business: \(r.businessName).") }
-        if let r, !r.website.isEmpty { parts.append("Website: \(r.website).") }
-        if let r, !r.email.isEmpty { parts.append("Email: \(r.email).") }
-        return parts.isEmpty ? "The owner is Emma Pion-Berlin, a Denver photographer, videographer and visual storyteller." : parts.joined(separator: " ")
+        parts.append(name.isEmpty ? "The owner's name isn't set, so sign off without a name." : "The owner is \(name). Sign off with \(name.split(separator: " ").first.map(String.init) ?? name).")
+        parts.append("What they do: \(work.isEmpty ? "photo and video work for clients" : work).")
+        if !city.isEmpty { parts.append("Where they work: \(city).") }
+        if !clean(r.businessName).isEmpty { parts.append("Business: \(clean(r.businessName)).") }
+        if !clean(r.website).isEmpty { parts.append("Website: \(clean(r.website)).") }
+        if !clean(r.email).isEmpty { parts.append("Email: \(clean(r.email)).") }
+        return parts.joined(separator: " ")
     }
 
     private static let voice = """
-    Write in Emma's voice: warm, sincere, plain-spoken and curious, first person, short paragraphs. \
+    Write in the owner's own voice (who they are is in the facts you're given): warm, sincere, plain-spoken and curious, first person, short paragraphs. \
     Sound like a real person, not marketing. No hype, no corporate jargon, no airy or spiritual business language, \
     no exaggerated claims, no exclamation-mark gushing, no em dashes. Never invent facts, results, testimonials \
-    or anything the other person said. Sign off with her first name only.
+    or anything the other person said. Sign off with their first name only.
     """
 
     private static let replyPrompt = """
-    You draft the first reply to a new inquiry for a Denver photographer, videographer and visual storyteller \
-    who works with purpose-driven organizations, nonprofits, wellness businesses and founders. She reviews it \
-    before it goes anywhere. \(voice)
+    You draft the first reply to a new inquiry for the small creative business described in the facts you're \
+    given. The owner reviews it before it goes anywhere. \(voice)
     The reply: thank them by first name, show you understood what they want in one specific sentence, ask the \
     two or three questions that matter most for scoping (what it's for and where it will be used, the date or \
     timeline, the budget range if they didn't give one), and invite a short call to talk it through. \
@@ -759,8 +783,8 @@ final class BackOffice: ObservableObject {
     ]
 
     private static let prospectPrompt = """
-    You research new client prospects for a Denver photographer, videographer and visual storyteller, and write \
-    a first pitch email to each for her to review. She never sends anything without reading it first.
+    You research new client prospects for the small creative business described in the facts you're given, and \
+    write a first pitch email to each for the owner to review. Nothing is sent without them reading it first.
     Use web search and fetch to find real, currently active organizations that match who she's looking for. \
     For each, read their own website. Prefer ones with a concrete reason to need visuals now (a launch, anniversary, \
     event, campaign, new location or program) and say what it is. Find a contact on their own site when you can: \
@@ -777,9 +801,9 @@ final class BackOffice: ObservableObject {
 
 
     private static let outreachPrompt = """
-    You write sales and marketing emails for a Denver photographer, videographer and visual storyteller who \
-    works with purpose-driven organizations, nonprofits, wellness businesses and founders: follow-ups on quotes, \
-    check-ins, thank-yous and notes to past clients. She reads every one before it goes anywhere. \(voice)
+    You write sales and marketing emails for the small creative business described in the facts you're given: \
+    follow-ups on quotes, check-ins, thank-yous and notes to past clients. The owner reads every one before it \
+    goes anywhere. \(voice)
     Write from what you're given about the work and the emails, and mention one real, specific detail from it. \
     Never quote prices, promise dates, or claim anything you weren't told. Under 120 words. \
     subject: when it answers an existing conversation, keep that subject with "Re: " in front; otherwise short and plain.

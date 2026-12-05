@@ -409,6 +409,8 @@ struct RateCardSheet: View {
                     TextField("Business name", text: $card.businessName)
                     TextField("Email", text: $card.email)
                     TextField("Website", text: $card.website)
+                    TextField("Where you work (city or area)", text: Binding(get: { card.ownerCity ?? "" }, set: { card.ownerCity = $0 }))
+                    TextField("What you do, in a few words", text: Binding(get: { card.ownerWork ?? "" }, set: { card.ownerWork = $0 }))
                 }
                 Section("Day rates") {
                     money("Your day rate", $card.emmaDayRate)

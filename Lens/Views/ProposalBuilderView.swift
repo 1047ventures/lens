@@ -343,7 +343,7 @@ struct ProposalBuilderView: View {
             }
             HStack(alignment: .top, spacing: 14) {
                 BField("Who's on camera, and how many?", "Carla, Monica and 3–4 members", bind(\.disc.onCamera))
-                BField("How many locations and shoot days?", "Boulder campus, Denver, one trip", bind(\.disc.locations))
+                BField("How many locations and shoot days?", "Main office and one park, one day", bind(\.disc.locations))
             }
             BField("What formats do they need?", "One hero film, a trailer, vertical clips, stills", bind(\.disc.formats))
             HStack(alignment: .top, spacing: 14) {

@@ -174,6 +174,14 @@ private struct EmailRow: View {
     @EnvironmentObject private var gmail: GmailSync
     @EnvironmentObject private var history: EmailHistory
     @EnvironmentObject private var navigator: Navigator
+    @ObservedObject private var office = BackOffice.shared
+
+    /// Helper writes inquiry replies and follow-ups. When it already has one for this conversation, Email
+    /// points there instead of starting a second message.
+    private var helperReply: InquiryReply? { item.fromYou ? nil : office.readyReply(thread: item.id) }
+    private var helperFollowUp: Outreach? {
+        item.fromYou ? office.readyFollowUp(thread: item.id, project: item.projectID, deal: item.dealID) : nil
+    }
 
     var body: some View {
         Group {
@@ -280,7 +288,17 @@ private struct EmailRow: View {
                     .buttonStyle(PrimaryButtonStyle())
                     .help("Make a project for this, filled in from the email. You can check it before it's saved.")
             }
-            if !gmail.isSocialMessage(item) {
+            if helperReply != nil {
+                Button("Reply ready in Helper") { navigator.open(.helper) }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .help("Helper already wrote a reply to this. Check it there and put it in Gmail drafts.")
+            } else if let o = helperFollowUp {
+                Button(o.kind == .proposalFollowUp || o.kind == .quietLead ? "Follow-up ready in Helper" : "Message ready in Helper") {
+                    navigator.open(.helper)
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .help("Helper already wrote this: \(o.why)")
+            } else if !gmail.isSocialMessage(item) {
                 if waitingOnYou {
                     Button("Reply") { onReply() }.buttonStyle(PrimaryButtonStyle())
                 } else {
@@ -514,6 +532,10 @@ struct ReplySheet: View {
             let token = try await logins.googleAccessToken()
             _ = try await GmailAPI.createDraft(to: to, subject: subject, body: message,
                                                threadID: item.id.contains(":") ? nil : item.id, token: token)
+            if let s = item.suggestion, s.kind == .inquiry {
+                BackOffice.shared.noteReplyFromEmail(thread: item.id, person: s.person.isEmpty ? to : s.person, to: to,
+                                                     title: s.displayTitle, subject: subject, body: message)
+            }
             problem = nil
             done = true
         } catch {
