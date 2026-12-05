@@ -15,7 +15,7 @@ enum WhatsNew {
     static let notes: [(since: String, items: [Item])] = [
         ("2.0.30", [
             Item(icon: "envelope", title: "Email has one home",
-                 detail: "The new envelope at the top shows what people wrote to you: new inquiries, who is waiting on you, who you're waiting on, and which project each email is for. Reply puts a draft in Gmail, and Move puts an email on the right project."),
+                 detail: "The new envelope at the top shows who needs what from you. Each email leads with what the person wants, then who it is, which project, any dates, money, place or deadline it mentions, and how long it has waited. Click one to read the latest message. Reply puts a draft in Gmail."),
             Item(icon: "tray.and.arrow.down", title: "No email slips through",
                  detail: "Lens now reads all your new mail, even on busy days and in the Promotions and Updates tabs. Anything it decides isn't work waits under Set aside. Click It's work to bring one back, and Lens remembers."),
             Item(icon: "arrow.triangle.branch", title: "Mail files itself",

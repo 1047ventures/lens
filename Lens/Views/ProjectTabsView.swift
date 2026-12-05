@@ -344,6 +344,8 @@ struct ProjectEmailsTab: View {
     @EnvironmentObject private var gmail: GmailSync
     @EnvironmentObject private var projects: ProjectStore
     @State private var search = ""
+    @State private var openRow: String?
+    @State private var replying: EmailItem?
 
     private var threads: [EmailThread] {
         let all = (project.emails ?? []).sorted { $0.lastDate > $1.lastDate }
@@ -371,10 +373,21 @@ struct ProjectEmailsTab: View {
                      : "No emails mention \"\(search)\".")
                     .font(Theme.font(size: 14)).foregroundStyle(Theme.muted)
             } else {
-                EmailThreadsList(threads: threads) { gmail.removeFromProject($0.id, projectID: project.id) }
+                // The same rows as the Email page, so mail looks the same everywhere.
+                VStack(spacing: 0) {
+                    ForEach(Array(threads.enumerated()), id: \.element.id) { n, t in
+                        if n > 0 { Divider().padding(.horizontal, 14) }
+                        let item = EmailItem(thread: t, projectID: project.id, place: project.name)
+                        MailRow(item: item, place: .project(project.id), open: openRow == t.id,
+                                toggle: { openRow = openRow == t.id ? nil : t.id },
+                                onReply: { replying = item })
+                    }
+                }
+                .padding(.horizontal, -14)
             }
         }
         .panel(padding: 22)
+        .sheet(item: $replying) { ReplySheet(item: $0) }
     }
 
     /// The one home for this project's mail rules: who files here by themselves, each removable.

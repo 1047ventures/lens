@@ -556,8 +556,16 @@ final class LensAI: ObservableObject {
     for a job. Judge by what it says. mailing_list: true only means it was sent to a list.
     When unsure between inquiry or project and other, choose other, unless it looks like a person asking to hire the \
     owner: a missed inquiry is the worst mistake. Never invent details: use "" when unknown.
-    summary: for every kind, one short plain line (under 15 words) on what the latest message says or asks, like \
-    "Asks if you're free on June 14 and for a price" or "Receipt for a lens rental". No em dashes.
+    summary: for every kind, one short plain line (under 12 words) on what the latest message wants from the owner, \
+    starting with a verb, like "Wants to move the interviews to Thursday morning", "Asks if you're free on June 14 \
+    and for a price" or "Sent the signed contract". When the owner wrote last, what she asked or sent, like \
+    "You asked which music track they prefer". No em dashes.
+    The details, for every kind, only when the conversation actually says them; otherwise "". Never guess. \
+    dates: dates or shoot days mentioned, short, like "Mar 12" or "Mar 12 to 14". money: a budget, price, amount \
+    owed or paid, like "Budget $X" or "Paid $X deposit". location: the place, short. deadline: when they need an \
+    answer or something done, like "Answer by Fri" or "Files due Mar 20".
+    already_filed: true means it is already on a project. Answer kind "existing" with that project's id from \
+    already_in_lens if you can tell; only summary and the details matter for it.
     emma_rules are things the owner told Lens; follow them over your own judgement. emma_past_choices show what Lens \
     did (lens_guessed) and what she said (she): added, ignored, right, or a correction such as "said it is not work" or \
     "said it belongs to X", with her reason or note when she gave one. Never repeat a mistake she corrected, and treat \
@@ -593,9 +601,12 @@ final class LensAI: ObservableObject {
                         "budget": ["type": "string"],
                         "source": ["type": "string"],
                         "summary": ["type": "string"],
+                        "dates": ["type": "string"],
+                        "money": ["type": "string"],
+                        "deadline": ["type": "string"],
                     ],
                     "required": ["thread_id", "kind", "existing_id", "sure", "person", "email", "client", "title", "wants",
-                                 "event_date", "location", "budget", "source", "summary"],
+                                 "event_date", "location", "budget", "source", "summary", "dates", "money", "deadline"],
                     "additionalProperties": false,
                 ],
             ],

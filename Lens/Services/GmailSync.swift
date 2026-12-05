@@ -13,6 +13,8 @@ enum GmailAPI {
         let text: String
         /// Sent to a mailing list (it has an unsubscribe header). A hint for sorting, never a verdict by itself.
         var bulk = false
+        /// File names of anything attached.
+        var attachments: [String] = []
     }
 
     struct Thread {
@@ -74,7 +76,19 @@ enum GmailAPI {
         return Message(from: headers["from"] ?? "", to: [headers["to"], headers["cc"]].compactMap { $0 }.joined(separator: ", "),
                        replyTo: headers["reply-to"] ?? "", subject: headers["subject"] ?? "",
                        date: millis > 0 ? Date(timeIntervalSince1970: millis / 1000) : Date(),
-                       text: bodyText(payload), bulk: headers["list-unsubscribe"] != nil)
+                       text: bodyText(payload), bulk: headers["list-unsubscribe"] != nil, attachments: attachmentNames(payload))
+    }
+
+    /// The names of attached files (inline pictures in a signature have no file name, so they don't count).
+    private static func attachmentNames(_ payload: [String: Any]) -> [String] {
+        var names: [String] = []
+        func walk(_ part: [String: Any]) {
+            if let name = part["filename"] as? String, !name.isEmpty,
+               (part["body"] as? [String: Any])?["attachmentId"] != nil { names.append(name) }
+            for child in part["parts"] as? [[String: Any]] ?? [] { walk(child) }
+        }
+        walk(payload)
+        return names
     }
 
     /// The readable text of a message: the plain part when there is one, otherwise the HTML with tags removed.
@@ -197,6 +211,32 @@ struct SetAsideEmail: Codable, Identifiable, Hashable {
 }
 
 /// One conversation in the Email home: the thread, and the project it belongs to (nil when Lens isn't sure).
+/// What matters in a conversation, pulled out so the Email page can show it at a glance. Claude fills the
+/// first four in the same call that sorts the mail; Lens fills the excerpt and attachments as it reads.
+/// Every field is optional: nil means the email didn't mention it, and no tag is shown.
+struct MailDetails: Codable, Hashable {
+    var dates: String? = nil
+    var money: String? = nil
+    var place: String? = nil
+    var deadline: String? = nil
+    /// The newest message, without the quoted thread under it.
+    var excerpt: String? = nil
+    /// Attached file names in the conversation.
+    var attachments: [String]? = nil
+
+    /// "2 PDFs", "3 photos", "1 file".
+    var attachmentText: String? {
+        guard let names = attachments, !names.isEmpty else { return nil }
+        let exts = names.map { ($0 as NSString).pathExtension.lowercased() }
+        let photos = ["jpg", "jpeg", "png", "heic", "gif", "webp", "tif", "tiff"], videos = ["mov", "mp4", "m4v"]
+        let n = names.count
+        if exts.allSatisfy({ $0 == "pdf" }) { return n == 1 ? "1 PDF" : "\(n) PDFs" }
+        if exts.allSatisfy(photos.contains) { return n == 1 ? "1 photo" : "\(n) photos" }
+        if exts.allSatisfy(videos.contains) { return n == 1 ? "1 video" : "\(n) videos" }
+        return n == 1 ? "1 file" : "\(n) files"
+    }
+}
+
 struct EmailItem: Identifiable, Hashable {
     var thread: EmailThread
     var projectID: UUID?
@@ -231,6 +271,8 @@ final class GmailSync: ObservableObject {
     @Published private(set) var setAside: [SetAsideEmail] = []
     /// One short line on what each conversation says, from the work check.
     @Published private(set) var lines: [String: String] = [:]
+    /// Dates, money, place, deadline, attachments and the latest message for each conversation (see MailDetails).
+    @Published private(set) var details: [String: MailDetails] = [:]
     /// Conversations she marked "No reply needed", with the date of the message she saw then.
     @Published private(set) var handled: [String: Date] = [:]
 
@@ -326,6 +368,7 @@ final class GmailSync: ObservableObject {
             var fresh: [(GmailAPI.Thread, EmailThread)] = []
             var histories: [String: String] = [:]
             var candidates: [String: [UUID]] = [:]
+            var filedOnly: Set<String> = []
             for (n, item) in changed.enumerated() {
                 if n % 20 == 0 { progress = "Reading new email… \(n) of \(changed.count)" }
                 let thread = try await GmailAPI.thread(item.id, token: try await logins.googleAccessToken())
@@ -343,6 +386,7 @@ final class GmailSync: ObservableObject {
                 }
                 let link = threadLink(thread, me: me)
                 noteReplyAddress(thread, me: me)
+                noteExcerpt(thread)
                 // She said this isn't work: it stays set aside (with the newest message) until she rescues it.
                 if ignored.contains(item.id) {
                     keepSetAside(link, thread: thread, me: me, why: "You said it isn't work", byYou: true)
@@ -365,7 +409,14 @@ final class GmailSync: ObservableObject {
                     people?.noteThread(thread, link: link, me: me, onFile: true)
                     suggestions.removeAll { $0.id == item.id && $0.kind != .attach }
                     setAside.removeAll { $0.id == item.id }
-                    seen[item.id] = item.history
+                    // Someone wrote and it waits on her: the same sorting call reads what they want, in the same batch.
+                    if canSortWithClaude, link.from != "You" {
+                        filedOnly.insert(item.id)
+                        fresh.append((thread, link))
+                        histories[item.id] = item.history
+                    } else {
+                        seen[item.id] = item.history
+                    }
                     continue
                 }
                 // Put the conversation on the page of anyone in People, and suggest new people from real two-way conversations.
@@ -390,7 +441,8 @@ final class GmailSync: ObservableObject {
                 let sorted: [EmailSuggestion]
                 var answered = Set(chunk.map { $0.0.id })
                 if canSortWithClaude {
-                    let result = try await sortWithClaude(chunk, deals: deals, projects: projects, me: me, candidates: candidates)
+                    let result = try await sortWithClaude(chunk, deals: deals, projects: projects, me: me, candidates: candidates,
+                                                          filedOnly: filedOnly)
                     sorted = result.suggestions
                     answered = result.answered
                 } else {
@@ -401,7 +453,7 @@ final class GmailSync: ObservableObject {
                         s.candidates = c
                         return s
                     }
-                    for (thread, link) in chunk where !sorted.contains(where: { $0.id == thread.id }) {
+                    for (thread, link) in chunk where !filedOnly.contains(thread.id) && !sorted.contains(where: { $0.id == thread.id }) {
                         keepSetAside(link, thread: thread, me: me, why: "Not sorted yet. Connect Claude in Log-ins and Lens reads these too.", byYou: false)
                     }
                 }
@@ -431,6 +483,20 @@ final class GmailSync: ObservableObject {
         guard let sender = Self.realSender(thread, me: me), !trusted.contains(sender.email) else { return false }
         if thread.messages.contains(where: { Self.isOwn(GmailAPI.parseAddress($0.from).email) || GmailAPI.parseAddress($0.from).email == me }) { return false }
         return Senders.isRobot(sender.email)
+    }
+
+    /// The newest message (without the quoted thread) and every attachment, kept for the Email page.
+    private func noteExcerpt(_ thread: GmailAPI.Thread) {
+        guard let last = thread.messages.last else { return }
+        var d = details[thread.id] ?? MailDetails()
+        let text = Self.newPart(last.text)
+            .replacingOccurrences(of: "[ \\t]+", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "\\n\\s*\\n+", with: "\n\n", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        d.excerpt = text.isEmpty ? nil : String(text.prefix(700))
+        let files = thread.messages.flatMap(\.attachments)
+        d.attachments = files.isEmpty ? nil : files
+        details[thread.id] = d
     }
 
     /// Who she'd answer: the last person who wrote (their Reply-To first). For a form or directory email, the client in it.
@@ -869,7 +935,8 @@ final class GmailSync: ObservableObject {
     /// are filed on their project, and everything Claude calls not work goes under Set aside with what it is.
     /// `answered` is every conversation Claude gave a verdict on.
     private func sortWithClaude(_ fresh: [(GmailAPI.Thread, EmailThread)], deals: DealStore, projects: ProjectStore,
-                                me: String, candidates: [String: [UUID]] = [:]) async throws -> (suggestions: [EmailSuggestion], answered: Set<String>) {
+                                me: String, candidates: [String: [UUID]] = [:], filedOnly: Set<String> = [])
+        async throws -> (suggestions: [EmailSuggestion], answered: Set<String>) {
         guard let ai else { return ([], []) }
         let day = Date().formatted(.iso8601.year().month().day())
         let known: [[String: Any]] = deals.deals.filter { $0.stage != .lost }.map {
@@ -894,6 +961,7 @@ final class GmailSync: ObservableObject {
              }]
             if thread.messages.contains(where: \.bulk) { c["mailing_list"] = true }
             if let only = candidates[thread.id] { c["only_these_projects"] = only.map(\.uuidString) }
+            if filedOnly.contains(thread.id) { c["already_filed"] = true }
             return c
         }
         let contextData = try JSONSerialization.data(withJSONObject: context, options: [.sortedKeys])
@@ -911,8 +979,20 @@ final class GmailSync: ObservableObject {
             func s(_ k: String) -> String { ((a[k] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
             guard let link = links[s("thread_id")] else { return nil }
             answered.insert(link.id)
-            let line = s("summary").replacingOccurrences(of: " — ", with: ", ").replacingOccurrences(of: "—", with: ", ")
-            if !line.isEmpty { lines[link.id] = line }
+            func clean(_ v: String) -> String? {
+                let t = v.replacingOccurrences(of: " — ", with: ", ").replacingOccurrences(of: "—", with: ", ")
+                return t.isEmpty ? nil : t
+            }
+            if let line = clean(s("summary")) { lines[link.id] = line }
+            // The details she sees as tags. Nil when the email didn't say.
+            var d = details[link.id] ?? MailDetails()
+            d.dates = clean(s("dates"))
+            d.money = clean(s("money"))
+            d.place = clean(s("location"))
+            d.deadline = clean(s("deadline"))
+            details[link.id] = d
+            // Already on a project: only what it says was needed.
+            if filedOnly.contains(link.id) { return nil }
             var suggestion = EmailSuggestion(kind: .inquiry, person: s("person"), email: s("email").lowercased(),
                                              client: s("client"), title: s("title"), wants: s("wants"),
                                              eventDate: dayFormat.date(from: s("event_date")), location: s("location"),
@@ -1208,8 +1288,8 @@ final class GmailSync: ObservableObject {
     /// One short line on what the conversation says: the work check's line, the history summary's first
     /// sentence, or the start of the latest message.
     func line(for item: EmailItem, history: EmailHistory) -> String {
-        if let s = item.suggestion, s.kind != .attach, !s.wants.isEmpty { return s.wants }
         if let l = lines[item.id], !l.isEmpty { return l }
+        if let s = item.suggestion, s.kind != .attach, !s.wants.isEmpty { return s.wants }
         if let s = history.summary(for: item.id)?.summary {
             let first = s.split(separator: ".", maxSplits: 1).first.map(String.init) ?? s
             return first.trimmingCharacters(in: .whitespaces) + "."
@@ -1450,6 +1530,7 @@ final class GmailSync: ObservableObject {
         var replyTo: [String: String]?
         var trusted: [String]?
         var pagedSince: Date?
+        var details: [String: MailDetails]?
     }
 
     private func load() {
@@ -1473,6 +1554,7 @@ final class GmailSync: ObservableObject {
         replyTo = saved.replyTo ?? [:]
         trusted = Set(saved.trusted ?? [])
         pagedSince = saved.pagedSince
+        details = saved.details ?? [:]
         // Once: in Teach Lens, Return in the note box used to press "That's right", so a note saying "no" was
         // saved as a yes. Those answers mean "not work".
         if !UserDefaults.standard.bool(forKey: "teachReturnFix.v1") {
@@ -1501,12 +1583,13 @@ final class GmailSync: ObservableObject {
         // Each read starts where the last began, so older bookkeeping can go once the lists get long.
         if seen.count > 8000 { seen = [:] }
         // Lines and reply addresses only matter for conversations Lens still shows.
-        if lines.count > 4000 || replyTo.count > 4000 {
+        if lines.count > 4000 || replyTo.count > 4000 || details.count > 4000 {
             var keep = Set(suggestions.map(\.id) + setAside.map(\.id))
             for p in projects?.projects ?? [] { for t in p.emails ?? [] { keep.insert(t.id) } }
             for d in deals?.deals ?? [] { for t in d.emails ?? [] { keep.insert(t.id) } }
             lines = lines.filter { keep.contains($0.key) }
             replyTo = replyTo.filter { keep.contains($0.key) }
+            details = details.filter { keep.contains($0.key) }
         }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -1515,7 +1598,7 @@ final class GmailSync: ObservableObject {
                           remembered: remembered, notFor: notFor,
                           decisions: decisions, blockedSenders: blockedSenders, blockedDomains: blockedDomains,
                           taught: Array(taught.suffix(3000)), setAside: setAside, lines: lines, handled: handled,
-                          replyTo: replyTo, trusted: Array(trusted), pagedSince: pagedSince)
+                          replyTo: replyTo, trusted: Array(trusted), pagedSince: pagedSince, details: details)
         if let data = try? encoder.encode(saved) { try? data.write(to: DealStore.url("gmail.json"), options: .atomic) }
     }
 }
