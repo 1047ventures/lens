@@ -90,29 +90,37 @@ extension TodayItem {
                                actionTitle: "Open person") { navigator.openPerson(person.id) })
         }
 
-        for item in people.goneQuiet.prefix(4) {
+        for item in people.goneQuiet.prefix(4) where BackOffice.shared.readyOutreach(deal: item.deal.id) == nil {
             result.append(TodayItem(tone: .neutral, kicker: "Not in touch for \(item.days) days", title: item.person.name,
                                detail: "On \(item.deal.title), still open. Worth a hello?",
                                actionTitle: "Open person") { navigator.openPerson(item.person.id) })
         }
 
-        // The Helper: replies, pitches and payments waiting for her.
-        let office = BackOffice.shared
-        for payment in office.paymentsNeedingYou.prefix(3) {
+        // Zelle payments, in Money.
+        let zelle = ZelleBook.shared
+        for payment in zelle.needingYou.prefix(3) {
             result.append(TodayItem(tone: .soon, kicker: "Zelle payment",
                                title: "\(Money.string(payment.amount)) from \(payment.payer.isEmpty ? "someone" : payment.payer)",
                                detail: "Which invoice was this for?",
-                               actionTitle: "Open Helper") { navigator.open(.helper) })
+                               actionTitle: "Open Money") { navigator.open(.money) })
         }
-        for payment in office.recentlyMatched.prefix(3) {
+        for payment in zelle.recentlyMatched.prefix(3) {
             result.append(TodayItem(tone: .neutral, kicker: "Paid by Zelle",
                                title: "\(Money.string(payment.amount)) from \(payment.payer.isEmpty ? "someone" : payment.payer)",
                                detail: "Lens marked \(payment.matchedLabel ?? "the invoice") paid",
-                               actionTitle: "Open Helper") { navigator.open(.helper) })
+                               actionTitle: "Open Money") { navigator.open(.money) })
         }
+
+        // The Helper: messages written and waiting for her.
+        let office = BackOffice.shared
         for reply in office.readyReplies.prefix(3) {
             result.append(TodayItem(tone: .soon, kicker: "Reply ready", title: reply.person,
                                detail: reply.title.isEmpty ? "A first reply is written. Check it and put it in Gmail." : "About \(reply.title). Check it and put it in Gmail.",
+                               actionTitle: "Open Helper") { navigator.open(.helper) })
+        }
+        for item in office.readyOutreach.prefix(3) {
+            result.append(TodayItem(tone: item.kind == .proposalFollowUp ? .soon : .neutral, kicker: "\(item.kind.label) ready",
+                               title: item.person, detail: item.why,
                                actionTitle: "Open Helper") { navigator.open(.helper) })
         }
         let pitches = office.readyProspects.count

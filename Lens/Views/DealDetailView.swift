@@ -858,7 +858,7 @@ struct FollowUpSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Log a follow-up").font(Theme.font(size: 18, weight: .bold))
             TextField("What happened", text: $text, axis: .vertical).lineLimit(2...5).textFieldStyle(.roundedBorder)
-            Text("Once the home server is running, a follow-up draft will be waiting here for you to send.")
+            Text("This only notes what happened. When a quote goes quiet, Lens writes the follow-up for you in Helper.")
                 .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
             HStack {
                 Spacer()

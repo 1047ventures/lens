@@ -245,6 +245,10 @@ struct ProjectStageView<Footage: View>: View {
                  project.isOnServer ? "Footage is on the server." : project.folderPath == nil ? "No footage folder set." : "Footage is still on the working drive.")
             line(project.testimonial?.isEmpty == false ? "checkmark.circle.fill" : "quote.bubble",
                  project.testimonial?.isEmpty == false ? "Testimonial saved." : "No testimonial yet. A kind word from them helps the next quote.")
+            if project.testimonial?.isEmpty != false, BackOffice.shared.readyOutreach(project: project.id)?.kind == .thankYou {
+                Button("A thank-you asking for one is ready in Helper") { navigator.open(.helper) }
+                    .buttonStyle(.link).font(Theme.font(size: 13)).padding(.leading, 26)
+            }
             line(project.portfolioURL?.isEmpty == false ? "checkmark.circle.fill" : "link",
                  project.portfolioURL?.isEmpty == false ? "In your portfolio." : "Not in your portfolio yet.")
         }

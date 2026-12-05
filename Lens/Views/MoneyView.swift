@@ -11,6 +11,7 @@ struct MoneyView: View {
     @EnvironmentObject private var projects: ProjectStore
     @EnvironmentObject private var navigator: Navigator
     @EnvironmentObject private var appearance: Appearance
+    @ObservedObject private var zelle = ZelleBook.shared
 
     /// The books' tab: day, week, month or year. `back` steps to earlier ones (0 is the current one).
     @AppStorage("money.span") private var spanRaw = BooksSpan.month.rawValue
@@ -71,6 +72,10 @@ struct MoneyView: View {
         if money.unsortedCount > 0 {
             boxes.append(PageBox("unsorted", "Things to sort", color: Theme.amber) { unsortedBanner })
         }
+        // Zelle payments Lens couldn't place wait at the top; once placed, they're further down with the rest.
+        if !zelle.needingYou.isEmpty {
+            boxes.append(PageBox("zelle", "Zelle payments", color: Theme.amber) { ZellePaymentsBox() })
+        }
         boxes += [
             PageBox("books", "The books", color: Palette.violet) { books },
             PageBox("numbers", "The numbers that matter", color: Palette.lime) { numbers },
@@ -79,6 +84,9 @@ struct MoneyView: View {
             PageBox("accounts", "Accounts", color: Palette.mint, half: true) { accounts },
             PageBox("transactions", "All transactions", color: Palette.blue) { transactions },
         ]
+        if zelle.needingYou.isEmpty && !zelle.payments.isEmpty {
+            boxes.append(PageBox("zelle", "Zelle payments", color: Palette.mint) { ZellePaymentsBox() })
+        }
         return boxes
     }
 
@@ -95,6 +103,10 @@ struct MoneyView: View {
         let bank = money.balance(.thisMonth).totalCash
         let sortCount = money.unsortedCount
         var boxes: [PageBox] = []
+        // A Zelle payment Lens couldn't place comes first: it's the one thing here that needs her.
+        if !zelle.needingYou.isEmpty {
+            boxes.append(PageBox("zelle", "Zelle payments", color: Theme.amber) { ZellePaymentsBox(simple: true) })
+        }
         boxes.append(PageBox("cameIn", "Came in this month", color: Palette.lime, half: true) {
         simplePanel("Came in this month") {
             HeadlineNumber(text: dollars(cameIn), size: 44)
@@ -160,6 +172,9 @@ struct MoneyView: View {
                             .font(Theme.font(size: 15)).foregroundStyle(Theme.text2)
                     }
             })
+        }
+        if zelle.needingYou.isEmpty && !zelle.recentlyMatched.isEmpty {
+            boxes.append(PageBox("zelle", "Zelle payments", color: Palette.mint) { ZellePaymentsBox(simple: true) })
         }
         if sortCount > 0 {
             boxes.append(PageBox("unsorted", "Things to sort", color: Theme.amber) {

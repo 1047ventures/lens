@@ -148,6 +148,7 @@ struct TopBarPlaces: View {
     // Observed so the Email dot follows emails being filed on projects.
     @EnvironmentObject private var projects: ProjectStore
     @ObservedObject private var office = BackOffice.shared
+    @ObservedObject private var zelle = ZelleBook.shared
 
     private let places: [SidebarSection] = [.email, .helper, .people, .footage, .money, .gear]
 
@@ -166,7 +167,8 @@ struct TopBarPlaces: View {
                         .clipShape(RoundedRectangle(cornerRadius: 7))
                         .overlay(alignment: .topTrailing) {
                             if (place == .people && !people.followUpsDue.isEmpty) || (place == .helper && office.waitingCount > 0)
-                                || (place == .email && gmail.needsYou > 0) {
+                                || (place == .email && gmail.needsYou > 0)
+                                || (place == .money && !zelle.needingYou.isEmpty) {
                                 Circle().fill(Theme.amber).frame(width: 7, height: 7).offset(x: -4, y: 4)
                             }
                         }

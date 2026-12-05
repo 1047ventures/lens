@@ -12,6 +12,7 @@ struct TodayView: View {
     @EnvironmentObject private var appearance: Appearance
     /// So Home updates when the Helper has something new.
     @ObservedObject private var office = BackOffice.shared
+    @ObservedObject private var zelle = ZelleBook.shared
     @State private var scanningCard = false
 
     private typealias Item = TodayItem

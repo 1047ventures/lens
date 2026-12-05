@@ -13,11 +13,19 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
-        ("2.0.29", [
+        ("2.0.30", [
             Item(icon: "envelope", title: "Email has one home",
                  detail: "The new envelope at the top shows what people wrote to you: new inquiries, who is waiting on you, who you're waiting on, and which project each email is for. Reply puts a draft in Gmail, and Move puts an email on the right project."),
             Item(icon: "tray.and.arrow.down", title: "No email slips through",
                  detail: "Lens now reads all your new mail, even on busy days and in the Promotions and Updates tabs. Anything it decides isn't work waits under Set aside. Click It's work to bring one back, and Lens remembers."),
+            Item(icon: "tray.full", title: "Helper writes every message for you",
+                 detail: "Besides replies to new inquiries and pitches, Helper now writes a follow-up when a quote gets no answer, a check-in when a lead goes quiet, a thank-you with a review request when a project wraps, and a hello to past clients. What's ready to send is at the top."),
+            Item(icon: "clock", title: "Not now",
+                 detail: "Not ready to send a message yet? Click Not now and it comes back in a week."),
+            Item(icon: "dollarsign.circle", title: "Zelle payments are in Money",
+                 detail: "Payments are money, not messages, so Zelle payments moved from Helper to Money. Any Lens wasn't sure about wait at the top of Money for you to place."),
+        ]),
+        ("2.0.29", [
             Item(icon: "calendar", title: "A full calendar",
                  detail: "Click Today's calendar on Home to see the whole month: your calendar events and project dates together. Click a day to see everything on it."),
             Item(icon: "info.circle", title: "Event details in one click",

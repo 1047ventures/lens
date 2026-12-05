@@ -344,9 +344,12 @@ struct ContentView: View {
             history.attachWork(deals: deals, projects: projects, zoom: zoom)
             // FreshBooks invoices and estimates, hourly once connected.
             freshbooks.attach(money: money, quotes: quotes, projects: projects)
-            // The Helper: inquiry replies, prospect pitches and Zelle payments, hourly.
-            BackOffice.shared.attach(gmail: gmail, deals: deals, projects: projects, people: people, money: money, logins: logins)
+            // The Helper: every message to clients and leads (replies, follow-ups, check-ins, thank-yous,
+            // past clients, pitches), written hourly. Zelle payments, in Money, checked hourly too.
+            BackOffice.shared.attach(gmail: gmail, deals: deals, projects: projects, people: people, logins: logins, history: history)
             BackOffice.shared.start()
+            ZelleBook.shared.attach(deals: deals, projects: projects, people: people, money: money, logins: logins)
+            ZelleBook.shared.start()
             history.start()
             logins.importZoomClient()
             zoom.start()
@@ -372,7 +375,7 @@ struct ContentView: View {
             Task {
                 await Updater.shared.checkSoon()
                 await freshbooks.syncSoon()
-                await BackOffice.shared.checkZelleSoon()
+                await ZelleBook.shared.checkSoon()
             }
         }
         .onChange(of: logins.zoomConnected) { _, connected in
