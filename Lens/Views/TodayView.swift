@@ -50,9 +50,13 @@ struct TodayView: View {
                              about: "Your wins this week and a little encouragement.") { CheerCard() })
         if logins.googleCalendarReady {
             boxes.append(PageBox("calendar", "Today's calendar", color: Palette.blue) {
-                DashCard(title: "Today", color: Palette.blue) {
+                // Click anywhere on it for the full calendar; click an event for its details.
+                DashCard(title: "Today", color: Palette.blue, open: { navigator.open(.calendar) }) {
                     DayTimeline(events: events, loaded: eventsLoaded)
                 }
+                .contentShape(Rectangle())
+                .onTapGesture { navigator.open(.calendar) }
+                .help("Open your calendar")
             })
         }
         boxes += [
@@ -494,7 +498,14 @@ struct TodayView: View {
 
     private var yourDay: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Your day").font(Theme.display(size: 22)).foregroundStyle(Theme.text)
+            HStack {
+                Text("Your day").font(Theme.display(size: 22)).foregroundStyle(Theme.text)
+                Spacer()
+                Button("Full calendar") { navigator.open(.calendar) }
+                    .buttonStyle(.plain)
+                    .font(Theme.font(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.teal)
+            }
             if !eventsLoaded {
                 ProgressView().controlSize(.small)
             } else if events.isEmpty {
@@ -514,6 +525,7 @@ struct TodayView: View {
                         }
                         Spacer()
                     }
+                    .eventDetails(e)
                 }
             }
         }

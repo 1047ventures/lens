@@ -279,8 +279,38 @@ enum GoogleCalendarAPI {
             return LensCalendarEvent(id: (item["id"] as? String) ?? UUID().uuidString,
                                      title: (item["summary"] as? String) ?? "Busy",
                                      start: start.0, end: end.0, allDay: start.1, calendar: calendar.name,
-                                     location: item["location"] as? String)
+                                     location: item["location"] as? String,
+                                     notes: plainText(item["description"] as? String),
+                                     guests: (item["attendees"] as? [[String: Any]] ?? []).compactMap { a in
+                                         guard (a["self"] as? Bool) != true, (a["resource"] as? Bool) != true else { return nil }
+                                         let name = (a["displayName"] as? String) ?? (a["email"] as? String)
+                                         return name?.isEmpty == false ? name : nil
+                                     },
+                                     meetingLink: meetingLink(item),
+                                     link: (item["htmlLink"] as? String).flatMap(URL.init(string:)))
         }
+    }
+
+    /// Google descriptions can hold a little HTML: line breaks and links. This keeps the words.
+    static func plainText(_ html: String?) -> String? {
+        guard var text = html, !text.isEmpty else { return nil }
+        text = text.replacingOccurrences(of: "<br\\s*/?>|</p>|</div>|</li>", with: "\n", options: [.regularExpression, .caseInsensitive])
+        text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        for (code, char) in [("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&nbsp;", " ")] {
+            text = text.replacingOccurrences(of: code, with: char)
+        }
+        text = text.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    /// Google Meet's link, or the video link from a Zoom (or other) add-on.
+    static func meetingLink(_ item: [String: Any]) -> URL? {
+        if let meet = item["hangoutLink"] as? String, let url = URL(string: meet) { return url }
+        let points = (item["conferenceData"] as? [String: Any])?["entryPoints"] as? [[String: Any]] ?? []
+        if let video = points.first(where: { ($0["entryPointType"] as? String) == "video" }),
+           let uri = video["uri"] as? String { return URL(string: uri) }
+        return nil
     }
 }
 
@@ -293,6 +323,14 @@ struct LensCalendarEvent: Identifiable {
     let allDay: Bool
     let calendar: String
     let location: String?
+    /// The event's description, as plain text.
+    var notes: String? = nil
+    /// Who else is on it (names, or addresses when there's no name). Never her.
+    var guests: [String] = []
+    /// A video call link (Google Meet, Zoom) if the event has one.
+    var meetingLink: URL? = nil
+    /// The event in Google Calendar.
+    var link: URL? = nil
 }
 
 /// Finds the Google client file Claude downloads for Lens, keeps its two values in the Keychain, and trashes the file.
@@ -818,7 +856,9 @@ final class ConnectionStore: ObservableObject {
         let predicate = eventStore.predicateForEvents(withStart: from, end: to, calendars: nil)
         return eventStore.events(matching: predicate).map {
             LensCalendarEvent(id: $0.eventIdentifier ?? UUID().uuidString, title: $0.title ?? "Busy", start: $0.startDate,
-                              end: $0.endDate, allDay: $0.isAllDay, calendar: $0.calendar.title, location: $0.location)
+                              end: $0.endDate, allDay: $0.isAllDay, calendar: $0.calendar.title, location: $0.location,
+                              notes: $0.notes, guests: ($0.attendees ?? []).filter { !$0.isCurrentUser }.compactMap { $0.name },
+                              meetingLink: $0.url)
         }.sorted { $0.start < $1.start }
     }
 

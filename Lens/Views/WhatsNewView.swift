@@ -18,6 +18,10 @@ enum WhatsNew {
                  detail: "The new envelope at the top shows what people wrote to you: new inquiries, who is waiting on you, who you're waiting on, and which project each email is for. Reply puts a draft in Gmail, and Move puts an email on the right project."),
             Item(icon: "tray.and.arrow.down", title: "No email slips through",
                  detail: "Lens now reads all your new mail, even on busy days and in the Promotions and Updates tabs. Anything it decides isn't work waits under Set aside. Click It's work to bring one back, and Lens remembers."),
+            Item(icon: "calendar", title: "A full calendar",
+                 detail: "Click Today's calendar on Home to see the whole month: your calendar events and project dates together. Click a day to see everything on it."),
+            Item(icon: "info.circle", title: "Event details in one click",
+                 detail: "Click any event, on Home or in the calendar, to see when and where it is, who's coming, the call link and the notes."),
         ]),
         ("2.0.27", [
             Item(icon: "paperclip", title: "Drag pictures and files into Ask Lens",
