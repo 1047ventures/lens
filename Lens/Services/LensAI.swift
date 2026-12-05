@@ -1503,8 +1503,8 @@ final class LensAI: ObservableObject {
         switch navigator.section {
         case .footage: parts.append("The Library lists her drives, Mac and Photos; use get_library and search_library for what's there")
         case .gear: parts.append("Gear lists her kit; use get_gear")
-        case .money: parts.append("Money shows her books; use get_money")
-        case .helper: parts.append("Helper shows drafted replies to new inquiries, researched prospects with pitches, and Zelle payments matched to invoices or projects (she picks the project on each payment card; a project can take several payments). Drafts only go to Gmail drafts when she clicks; Lens never sends")
+        case .money: parts.append("Money shows her books; use get_money. Zelle payments are here too: Lens matches them to invoices or projects, and she picks the project on any it wasn't sure about (a project can take several payments)")
+        case .helper: parts.append("Helper is the one home for every message to clients and leads: replies to new inquiries, quote follow-ups, check-ins with quiet leads, thank-yous with a review request, hellos to past clients and pitches to researched prospects, each with Put in Gmail drafts, Edit, Skip and Not now. Lens writes these on its own every hour; Lens never sends")
         case .logins: parts.append("Log-ins is where she connects email, calendar, bank and Claude")
         default: break
         }
@@ -1841,6 +1841,9 @@ final class LensAI: ObservableObject {
     history. Use it to prepare for calls and proposals, and say briefly where a fact came from.
     - People: list_people and get_person know everyone she works with, when she was last in touch, their deals, \
     projects, emails, Zoom notes and what they've paid. For a check-in to several people, write one draft_email each.
+    - Helper writes quote follow-ups, check-ins with quiet leads, thank-yous with review requests and past-client \
+    hellos on its own, hourly. When she asks about following up in general, point her to Helper rather than \
+    writing the same messages again; draft_email is for the one she asks you for.
     """
 
     static let tools: [[String: Any]] = [

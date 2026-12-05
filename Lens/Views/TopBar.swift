@@ -145,6 +145,7 @@ struct TopBarPlaces: View {
     @EnvironmentObject private var navigator: Navigator
     @EnvironmentObject private var people: PeopleStore
     @ObservedObject private var office = BackOffice.shared
+    @ObservedObject private var zelle = ZelleBook.shared
 
     private let places: [SidebarSection] = [.helper, .people, .footage, .money, .gear]
 
@@ -162,7 +163,8 @@ struct TopBarPlaces: View {
                         .background(on ? Theme.teal.opacity(0.14) : .clear)
                         .clipShape(RoundedRectangle(cornerRadius: 7))
                         .overlay(alignment: .topTrailing) {
-                            if (place == .people && !people.followUpsDue.isEmpty) || (place == .helper && office.waitingCount > 0) {
+                            if (place == .people && !people.followUpsDue.isEmpty) || (place == .helper && office.waitingCount > 0)
+                                || (place == .money && !zelle.needingYou.isEmpty) {
                                 Circle().fill(Theme.amber).frame(width: 7, height: 7).offset(x: -4, y: 4)
                             }
                         }

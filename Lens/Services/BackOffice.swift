@@ -22,6 +22,8 @@ struct Prospect: Codable, Identifiable, Hashable {
     var found = Date()
     var status: Status = .ready
     var draftID: String? = nil
+    /// She said Not now: it comes back on this day. Optional so older helper.json files still load.
+    var later: Date? = nil
 }
 
 /// A first reply to a new inquiry, drafted for Emma to check before it goes anywhere.
@@ -36,30 +38,53 @@ struct InquiryReply: Codable, Identifiable, Hashable {
     var made = Date()
     var status: Prospect.Status = .ready
     var draftID: String? = nil
+    /// She said Not now: it comes back on this day. Optional so older helper.json files still load.
+    var later: Date? = nil
 }
 
-/// A Zelle "you received money" email, and what Lens did with it.
-struct ZellePayment: Codable, Identifiable, Hashable {
-    enum Status: String, Codable { case markedPaid, needsYou, dismissed }
+/// A message Lens wrote because her own work says now is a good moment: a quote with no answer yet, a lead
+/// that's gone silent, a project that just wrapped, or a past client worth a hello.
+struct Outreach: Codable, Identifiable, Hashable {
+    enum Kind: String, Codable, CaseIterable {
+        case proposalFollowUp, quietLead, thankYou, pastClient
 
-    var id: String          // the Gmail thread id
-    var payer: String
-    var amount: Double
-    var date: Date
-    var receivableID: UUID?
-    var matchedLabel: String?
-    var status: Status
-    // Added for matching a payment to a project. Optional so older helper.json files still load.
-    /// The project she said this payment was for, when it wasn't an invoice.
+        /// The label on the card.
+        var label: String {
+            switch self {
+            case .proposalFollowUp: return "Quote follow-up"
+            case .quietLead: return "Check-in"
+            case .thankYou: return "Thank you and review"
+            case .pastClient: return "Past client"
+            }
+        }
+    }
+
+    /// What it's about and when ("proposalFollowUp:<deal>:2026-11-28"), so the same moment is never written twice.
+    var id: String
+    var kind: Kind
+    var person: String
+    var to: String
+    var title: String
+    /// Why now, in one plain sentence.
+    var why: String
+    var subject: String
+    var body: String
+    var dealID: UUID? = nil
     var projectID: UUID? = nil
-    /// The line in Money that holds this payment, and whether Lens added it (rather than finding the bank line).
-    var txnID: UUID? = nil
-    var txnAdded: Bool? = nil
+    var personID: UUID? = nil
+    /// The Gmail conversation it answers, so the draft lands as a reply there.
+    var threadID: String? = nil
+    var made = Date()
+    var status: Prospect.Status = .ready
+    var draftID: String? = nil
+    var later: Date? = nil
 }
 
 private struct HelperData: Codable {
     var prospects: [Prospect] = []
     var replies: [InquiryReply] = []
+    /// Zelle payments now live in Money (zelle.json). These three are kept here as they were, so an
+    /// older Lens still finds them, and Money reads them across once.
     var zelle: [ZellePayment] = []
     var zelleSeen: [String] = []
     var lastProspectRun: Date? = nil
@@ -68,28 +93,50 @@ private struct HelperData: Codable {
     var weekly: Bool? = nil
     /// Zelle sender names she tied to someone in People ("bpc collective llc" → their id).
     var payers: [String: UUID]? = nil
+    /// Follow-ups, check-ins, thank-yous and past-client notes. Optional so older helper.json files still load.
+    var outreach: [Outreach]? = nil
+}
+
+/// One message on the Helper page, whatever kind it is, so every card looks and works the same.
+struct HelperMessage: Identifiable {
+    enum Source { case reply(InquiryReply), prospect(Prospect), outreach(Outreach) }
+
+    let source: Source
+    var id: String {
+        switch source {
+        case .reply(let r): return "reply:" + r.id
+        case .prospect(let p): return "prospect:" + p.id.uuidString
+        case .outreach(let o): return o.id
+        }
+    }
 }
 
 // MARK: - The Helper
 
-/// Lens's back office. Once an hour while Lens is open it:
-/// - drafts a warm first reply to each new inquiry Lens spotted in Gmail,
-/// - reads Zelle "you received money" emails and marks the matching invoice paid when it's sure,
+/// Lens's back office, and the one home for every sales and marketing message Emma sends. Once an hour while
+/// Lens is open it writes, in her voice and from her own projects and email:
+/// - a first reply to each new inquiry Lens spotted in Gmail,
+/// - a follow-up when a quote has had no answer for a few days,
+/// - a check-in when a lead has gone silent,
+/// - a thank-you with a review request when a project wraps up,
+/// - a hello to past clients worth hearing from again,
 /// and once a week it researches a few new prospects and writes a pitch for each.
-/// Nothing is ever sent: replies and pitches go to Gmail drafts only when Emma clicks the button.
+/// Nothing is ever sent: messages go to Gmail drafts only when Emma clicks the button.
+/// (Zelle payments used to live here; they're in Money now, see ZelleBook.)
 @MainActor
 final class BackOffice: ObservableObject {
     static let shared = BackOffice()
 
     @Published private(set) var prospects: [Prospect] = []
     @Published private(set) var replies: [InquiryReply] = []
-    @Published private(set) var zelle: [ZellePayment] = []
+    @Published private(set) var outreach: [Outreach] = []
     @Published private(set) var lastProspectRun: Date?
     @Published private(set) var findingProspects = false
     @Published private(set) var drafting = false
-    @Published private(set) var checkingZelle = false
     /// A plain sentence when something didn't work.
     @Published private(set) var problem: String?
+    /// Who the last message put in Gmail drafts was for, so Helper can say it's there.
+    @Published var justPut: String?
     @Published var brief: String { didSet { save() } }
     @Published var perWeek: Int { didSet { save() } }
     @Published var weekly: Bool { didSet { save() } }
@@ -105,32 +152,35 @@ final class BackOffice: ObservableObject {
     private weak var deals: DealStore?
     private weak var projects: ProjectStore?
     private weak var people: PeopleStore?
-    private weak var money: MoneyStore?
     private weak var logins: ConnectionStore?
-    private var zelleSeen: Set<String> = []
-    private var payers: [String: UUID] = [:]
+    private weak var history: EmailHistory?
+    /// Kept only to write back to helper.json unchanged (see HelperData).
+    private var oldZelle: [ZellePayment] = []
+    private var oldZelleSeen: [String] = []
+    private var oldPayers: [String: UUID]?
     private var loop: Task<Void, Never>?
 
     private init() {
         let saved = Self.read()
         prospects = saved.prospects
         replies = saved.replies
-        zelle = saved.zelle
-        zelleSeen = Set(saved.zelleSeen)
-        payers = saved.payers ?? [:]
+        outreach = saved.outreach ?? []
+        oldZelle = saved.zelle
+        oldZelleSeen = saved.zelleSeen
+        oldPayers = saved.payers
         lastProspectRun = saved.lastProspectRun
         brief = saved.brief ?? Self.defaultBrief
         perWeek = saved.perWeek ?? 5
         weekly = saved.weekly ?? true
     }
 
-    func attach(gmail: GmailSync, deals: DealStore, projects: ProjectStore, people: PeopleStore, money: MoneyStore, logins: ConnectionStore) {
+    func attach(gmail: GmailSync, deals: DealStore, projects: ProjectStore, people: PeopleStore, logins: ConnectionStore, history: EmailHistory) {
         self.gmail = gmail
         self.deals = deals
         self.projects = projects
         self.people = people
-        self.money = money
         self.logins = logins
+        self.history = history
     }
 
     /// Starts after Gmail has had a moment to look, then runs every hour while Lens is open.
@@ -145,40 +195,93 @@ final class BackOffice: ObservableObject {
         }
     }
 
-    private var lastQuickCheck: Date?
-
-    /// When Lens comes to the front: look for new Zelle payments if it's been a few minutes.
-    func checkZelleSoon() async {
-        guard (lastQuickCheck ?? .distantPast) < Date().addingTimeInterval(-300) else { return }
-        lastQuickCheck = Date()
-        await checkZelle()
-    }
-
     func runOnce() async {
-        await checkZelle()
         await draftReplies()
+        await draftOutreach()
         if weekly, prospectsDue { await findProspects() }
     }
 
     // MARK: What needs her
 
-    var readyReplies: [InquiryReply] { replies.filter { $0.status == .ready } }
-    var readyProspects: [Prospect] { prospects.filter { $0.status == .ready } }
-    var paymentsNeedingYou: [ZellePayment] { zelle.filter { $0.status == .needsYou } }
-    /// Paid automatically in the last three days, so she hears about it once.
-    var recentlyMatched: [ZellePayment] {
-        zelle.filter { $0.status == .markedPaid && $0.date > Date().addingTimeInterval(-3 * 86400) }
+    private static func waiting(_ status: Prospect.Status, _ later: Date?) -> Bool {
+        status == .ready && (later ?? .distantPast) <= Date()
     }
-    var waitingCount: Int { readyReplies.count + readyProspects.count + paymentsNeedingYou.count }
+
+    var readyReplies: [InquiryReply] { replies.filter { Self.waiting($0.status, $0.later) } }
+    var readyProspects: [Prospect] { prospects.filter { Self.waiting($0.status, $0.later) } }
+    var readyOutreach: [Outreach] {
+        outreach.filter { Self.waiting($0.status, $0.later) }
+            .sorted { Self.rank($0.kind) == Self.rank($1.kind) ? $0.made > $1.made : Self.rank($0.kind) < Self.rank($1.kind) }
+    }
+    var waitingCount: Int { readyReplies.count + readyProspects.count + readyOutreach.count }
+
+    /// Most time-sensitive first: a quote waiting on an answer, then a quiet lead, a thank-you, a past client.
+    private static func rank(_ kind: Outreach.Kind) -> Int { Outreach.Kind.allCases.firstIndex(of: kind) ?? 9 }
+
+    /// Every message ready to send, in the order she should look at them: replies to people waiting on her,
+    /// then follow-ups and check-ins, thank-yous, past clients, and new pitches last.
+    var readyMessages: [HelperMessage] {
+        readyReplies.map { HelperMessage(source: .reply($0)) }
+            + readyOutreach.map { HelperMessage(source: .outreach($0)) }
+            + readyProspects.map { HelperMessage(source: .prospect($0)) }
+    }
+
+    /// Set aside with Not now, soonest back first.
+    var laterMessages: [HelperMessage] {
+        func asleep(_ status: Prospect.Status, _ later: Date?) -> Bool { status == .ready && (later ?? .distantPast) > Date() }
+        var list: [(Date, HelperMessage)] = []
+        list += replies.filter { asleep($0.status, $0.later) }.map { ($0.later!, HelperMessage(source: .reply($0))) }
+        list += outreach.filter { asleep($0.status, $0.later) }.map { ($0.later!, HelperMessage(source: .outreach($0))) }
+        list += prospects.filter { asleep($0.status, $0.later) }.map { ($0.later!, HelperMessage(source: .prospect($0))) }
+        return list.sorted { $0.0 < $1.0 }.map(\.1)
+    }
+
+    /// Put in Gmail or skipped, newest first.
+    var doneMessages: [HelperMessage] {
+        var list: [(Date, HelperMessage)] = []
+        list += replies.filter { $0.status != .ready }.map { ($0.made, HelperMessage(source: .reply($0))) }
+        list += outreach.filter { $0.status != .ready }.map { ($0.made, HelperMessage(source: .outreach($0))) }
+        list += prospects.filter { $0.status != .ready }.map { ($0.found, HelperMessage(source: .prospect($0))) }
+        return list.sorted { $0.0 > $1.0 }.map(\.1)
+    }
+
+    /// The ready message about this project or quote, if Helper has one, so other screens can point here.
+    func readyOutreach(project: UUID? = nil, deal: UUID? = nil, person: UUID? = nil) -> Outreach? {
+        readyOutreach.first { o in
+            (project != nil && o.projectID == project) || (deal != nil && o.dealID == deal) || (person != nil && o.personID == person)
+        }
+    }
 
     var hasClaude: Bool { !(Keychain.get("anthropic.apiKey") ?? "").isEmpty }
     var gmailReady: Bool { logins?.gmailReady ?? false }
     var canDraft: Bool { logins?.gmailCanDraft ?? false }
-    var openInvoices: [Receivable] { (money?.receivables ?? []).filter { $0.paidOn == nil } }
 
     private var prospectsDue: Bool {
         guard let last = lastProspectRun else { return true }
         return Date().timeIntervalSince(last) > 7 * 86400
+    }
+
+    // MARK: Not now
+
+    /// Sets a message aside for a week. It comes back to the top of Helper then.
+    func notNow(_ message: HelperMessage, days: Int = 7) {
+        let until = Calendar.current.startOfDay(for: Date().addingTimeInterval(Double(days) * 86400))
+        switch message.source {
+        case .reply(let r): if let i = replies.firstIndex(where: { $0.id == r.id }) { replies[i].later = until }
+        case .prospect(let p): if let i = prospects.firstIndex(where: { $0.id == p.id }) { prospects[i].later = until }
+        case .outreach(let o): if let i = outreach.firstIndex(where: { $0.id == o.id }) { outreach[i].later = until }
+        }
+        save()
+    }
+
+    /// Brings a set-aside message back now.
+    func bringBack(_ message: HelperMessage) {
+        switch message.source {
+        case .reply(let r): if let i = replies.firstIndex(where: { $0.id == r.id }) { replies[i].later = nil }
+        case .prospect(let p): if let i = prospects.firstIndex(where: { $0.id == p.id }) { prospects[i].later = nil }
+        case .outreach(let o): if let i = outreach.firstIndex(where: { $0.id == o.id }) { outreach[i].later = nil }
+        }
+        save()
     }
 
     // MARK: Replies to new inquiries
@@ -233,6 +336,7 @@ final class BackOffice: ObservableObject {
             let id = try await makeDraft(to: reply.to, subject: subject, body: body, threadID: reply.threadID)
             replies[i].draftID = id
             replies[i].status = .inGmail
+            justPut = reply.person
             problem = nil
         } catch {
             problem = (error as? LocalizedError)?.errorDescription ?? "Lens couldn't put that in Gmail just now."
@@ -298,6 +402,7 @@ final class BackOffice: ObservableObject {
             let id = try await makeDraft(to: to, subject: subject, body: body, threadID: nil)
             prospects[i].draftID = id
             prospects[i].status = .inGmail
+            justPut = prospect.contactName.isEmpty ? prospect.organization : prospect.contactName
             problem = nil
         } catch {
             problem = (error as? LocalizedError)?.errorDescription ?? "Lens couldn't put that in Gmail just now."
@@ -311,306 +416,293 @@ final class BackOffice: ObservableObject {
         save()
     }
 
-    // MARK: Zelle
 
-    /// Reads recent Zelle emails. A payment that clearly matches one open invoice (same client, same amount)
-    /// marks it paid; anything less certain waits for her under Zelle payments.
-    func checkZelle() async {
-        guard !checkingZelle, hasClaude, gmailReady, let logins, let money else { return }
-        checkingZelle = true
-        defer { checkingZelle = false }
+    // MARK: Follow-ups, check-ins, thank-yous and past clients
+
+    /// A moment worth a message, found in her own projects, quotes and People, before it's written.
+    private struct Moment {
+        var key: String
+        var kind: Outreach.Kind
+        var person: String
+        var to: String
+        var title: String
+        var why: String
+        var dealID: UUID? = nil
+        var projectID: UUID? = nil
+        var personID: UUID? = nil
+        var threadID: String? = nil
+        /// What Lens knows about the work, for Claude to write from.
+        var facts: [String] = []
+    }
+
+    /// How many messages Lens writes in one hourly run, so a busy week arrives a few at a time.
+    private static let perRun = 4
+    /// How many past-client hellos Lens writes in a week.
+    private static let pastClientsPerWeek = 3
+
+    /// Finds the moments worth a message and writes the most pressing few.
+    func draftOutreach() async {
+        guard !drafting, hasClaude else { return }
+        tidyOutreach()
+        let moments = findMoments()
+        guard !moments.isEmpty else { return }
+        drafting = true
+        defer { drafting = false }
         do {
-            let token = try await logins.googleAccessToken()
-            let found = try await GmailAPI.threadIDs(
-                matching: "newer_than:45d zelle -in:sent -in:spam -in:trash", max: 25, token: token)
-            let fresh = found.filter { !zelleSeen.contains($0.id) }
-            guard !fresh.isEmpty else { return }
-            var emails: [[String: Any]] = []
-            for item in fresh.prefix(15) {
-                let thread = try await GmailAPI.thread(item.id, token: token)
-                guard let m = thread.messages.first else { zelleSeen.insert(item.id); continue }
-                emails.append(["email_id": item.id, "from": m.from, "subject": m.subject,
-                               "date": m.date.formatted(.iso8601.year().month().day()), "text": String(m.text.prefix(1500))])
-            }
-            let open = money.receivables.filter { $0.paidOn == nil }
-            let invoices: [[String: Any]] = open.map { r in
-                var row: [String: Any] = ["invoice_id": r.id.uuidString, "client": r.client, "label": r.label,
-                                          "amount": r.amount, "due": r.due.formatted(.iso8601.year().month().day())]
-                if let p = projects?.project(id: r.projectID) { row["project"] = p.name; row["project_client"] = p.client }
-                return row
-            }
-            let payload = Self.json(["emails": emails, "open_invoices": invoices])
-            guard let answer = try await HelperAI.structured(system: Self.zellePrompt, schema: Self.zelleSchema, payload: payload) else { return }
-            let byID = Dictionary(emails.compactMap { e -> (String, [String: Any])? in
-                guard let id = e["email_id"] as? String else { return nil }; return (id, e) }, uniquingKeysWith: { a, _ in a })
-            for row in answer["emails"] as? [[String: Any]] ?? [] {
-                guard let id = row["email_id"] as? String, byID[id] != nil else { continue }
-                zelleSeen.insert(id)
-                guard row["received_payment"] as? Bool == true else { continue }
-                let amount = (row["amount"] as? Double) ?? Double((row["amount"] as? Int) ?? 0)
-                guard amount > 0, !zelle.contains(where: { $0.id == id }) else { continue }
-                let payer = (row["payer"] as? String) ?? ""
-                let date = (row["date"] as? String).flatMap(Self.day) ?? Date()
-                let invoiceID = (row["invoice_id"] as? String).flatMap(UUID.init(uuidString:))
-                let sure = row["sure"] as? Bool == true
-                var payment = ZellePayment(id: id, payer: payer, amount: amount, date: date, receivableID: nil, matchedLabel: nil, status: .needsYou)
-                if sure, let invoiceID, let r = open.first(where: { $0.id == invoiceID }), abs(r.amount - amount) < 0.01 {
-                    markPaid(r, on: date, payment: &payment)
+            let token = gmailReady ? try? await logins?.googleAccessToken() : nil
+            var written = 0
+            for m in moments where written < Self.perRun {
+                var facts = m.facts
+                if let threadID = m.threadID, let token {
+                    let thread = try? await GmailAPI.thread(threadID, token: token)
+                    // They wrote last: she owes them a reply, which isn't a follow-up. Look again next time.
+                    if let last = thread?.messages.last, m.kind != .pastClient, !(logins?.isOwner(GmailAPI.parseAddress(last.from).email) ?? true) {
+                        continue
+                    }
+                    if let messages = thread?.messages.suffix(3), !messages.isEmpty {
+                        facts.append("The latest emails, oldest first:\n" + messages.map {
+                            "From: \($0.from)\nDate: \($0.date.formatted(date: .abbreviated, time: .omitted))\n\n\(String($0.text.prefix(1500)))"
+                        }.joined(separator: "\n\n---\n\n"))
+                    }
                 }
-                zelle.insert(payment, at: 0)
+                let payload = """
+                \(ownerFacts())
+                Today is \(Date().formatted(date: .complete, time: .omitted)).
+
+                Write: \(Self.brief(for: m.kind))
+                To: \(m.person)
+                Why now: \(m.why)
+
+                What Lens knows:
+                \(facts.joined(separator: "\n"))
+                """
+                guard let answer = try await HelperAI.structured(system: Self.outreachPrompt, schema: Self.replySchema, payload: payload),
+                      let body = answer["body"] as? String, !body.isEmpty else { continue }
+                let subject = Self.clean((answer["subject"] as? String) ?? "")
+                outreach.insert(Outreach(id: m.key, kind: m.kind, person: m.person, to: m.to, title: m.title, why: m.why,
+                                         subject: subject.isEmpty ? m.title : subject, body: Self.clean(body),
+                                         dealID: m.dealID, projectID: m.projectID, personID: m.personID, threadID: m.threadID), at: 0)
+                written += 1
+                save()
             }
-            for item in fresh.prefix(15) { zelleSeen.insert(item.id) }
-            zelle.sort { $0.date > $1.date }
-            save()
+            problem = nil
         } catch {
-            problem = (error as? LocalizedError)?.errorDescription ?? "Lens couldn't check Zelle payments just now."
+            problem = (error as? LocalizedError)?.errorDescription ?? "Lens couldn't write messages just now. It tries again within the hour."
         }
     }
 
-    /// She picked the invoice a payment was for.
-    func match(_ payment: ZellePayment, to receivableID: UUID) {
-        guard let i = zelle.firstIndex(where: { $0.id == payment.id }),
-              let r = money?.receivables.first(where: { $0.id == receivableID }) else { return }
-        var updated = zelle[i]
-        markPaid(r, on: payment.date, payment: &updated)
-        zelle[i] = updated
-        save()
-    }
-
-    /// Takes back a payment Lens matched: the invoice is open again.
-    func undo(_ payment: ZellePayment) {
-        guard let i = zelle.firstIndex(where: { $0.id == payment.id }) else { return }
-        if let rid = payment.receivableID, let r = money?.receivables.first(where: { $0.id == rid }) {
-            money?.markUnpaid(r)
+    /// Messages that no longer fit come off quietly: the quote was booked or lost, she's been in touch since,
+    /// or the project or person is gone.
+    private func tidyOutreach() {
+        guard let deals, let projects else { return }
+        var changed = false
+        for i in outreach.indices where outreach[i].status == .ready {
+            let o = outreach[i]
+            var stale = false
+            switch o.kind {
+            case .proposalFollowUp, .quietLead:
+                if let id = o.dealID, let d = deals.deal(id: id) {
+                    stale = !d.stage.isOpen || d.lastTouch > o.made
+                } else { stale = true }
+            case .thankYou, .pastClient:
+                if let id = o.projectID { stale = projects.project(id: id) == nil }
+                if o.kind == .pastClient, let id = o.personID, let p = people?.person(id: id),
+                   let last = people?.lastInTouch(p), last > o.made { stale = true }
+            }
+            if stale { outreach[i].status = .skipped; changed = true }
         }
-        if let tid = payment.txnID { money?.unbookPayment(tid, added: payment.txnAdded == true) }
-        zelle[i].status = .needsYou
-        zelle[i].receivableID = nil
-        zelle[i].matchedLabel = nil
-        zelle[i].projectID = nil
-        zelle[i].txnID = nil
-        zelle[i].txnAdded = nil
-        save()
+        if changed { save() }
     }
 
-    /// She picked the project a payment was for (no invoice needed). The money goes in Money on that
-    /// project, so it counts toward what's been paid and what's still owed. A project can take any
-    /// number of payments: deposits, part payments, the balance.
-    func match(_ payment: ZellePayment, toProject projectID: UUID) {
-        guard let i = zelle.firstIndex(where: { $0.id == payment.id }), let money, let projects,
-              let p = projects.project(id: projectID) else { return }
-        let who = payment.payer.isEmpty ? "a client" : Self.pretty(payment.payer)
-        let description = "Zelle from \(who)"
-        let taken = Set(zelle.compactMap(\.txnID))
-        let booked = money.bookPayment(amount: payment.amount, date: payment.date, description: description,
-                                       projectID: p.id, category: incomeCategory(for: p, description: description),
-                                       note: "Zelle", method: "Zelle", skipping: taken)
-        var updated = zelle[i]
-        updated.status = .markedPaid
-        updated.projectID = p.id
-        updated.txnID = booked.id
-        updated.txnAdded = booked.added
-        updated.matchedLabel = p.client.isEmpty ? p.name : "\(p.client), \(p.name)"
-        // The one open invoice on this project for exactly this amount: this payment pays it.
-        if let r = money.linkIfSure(booked.id) { updated.receivableID = r.id }
-        zelle[i] = updated
-        // Whoever sent it is on this project, so it shows on their page too.
-        if let person = sender(of: payment) { people?.link(person, project: p.id) }
-        projects.addEvent("Paid \(Money.string(payment.amount)) by Zelle from \(who)", to: p)
-        if p.stage == .delivered, let deals {
-            let books = ProjectBooks.make(p, money: money, deals: deals)
-            if let price = books.price, books.received >= price - 0.01 {
-                projects.setStage(.paid, for: p, note: "Paid in full by Zelle")
+    /// Every moment worth a message right now, most pressing first, minus ones already written.
+    private func findMoments() -> [Moment] {
+        guard let deals, let projects else { return [] }
+        let taken = Set(outreach.map(\.id))
+        // One message at a time per quote, project or person.
+        let busyDeals = Set(outreach.filter { $0.status == .ready }.compactMap(\.dealID))
+        let busyProjects = Set(outreach.filter { $0.status == .ready }.compactMap(\.projectID))
+        let busyPeople = Set(outreach.filter { $0.status == .ready }.compactMap(\.personID))
+        let now = Date()
+        var found: [Moment] = []
+
+        // Quotes: a follow-up after a few days without an answer, a check-in once it's gone quiet.
+        for d in deals.open.sorted(by: { $0.lastTouch > $1.lastTouch }) where !busyDeals.contains(d.id) {
+            let days = d.daysSinceTouch(now: now)
+            let thread = (d.emails ?? []).max { $0.lastDate < $1.lastDate }
+            if let thread, thread.lastDate > d.lastTouch, !wroteLast(thread) { continue }   // they answered
+            let quoteOut = d.stage == .proposalOut || d.stage == .talking
+            let kind: Outreach.Kind
+            if quoteOut && (4..<21).contains(days) { kind = .proposalFollowUp }
+            else if quoteOut && (21..<120).contains(days) { kind = .quietLead }
+            else if d.stage == .inquiry, (10..<120).contains(days), let thread, wroteLast(thread) { kind = .quietLead }
+            else { continue }
+            let key = "\(kind.rawValue):\(d.id.uuidString):\(Self.dayKey(d.lastTouch))"
+            guard !taken.contains(key), let who = recipient(deal: d) else { continue }
+            let project = projects.project(id: d.projectID)
+            var m = Moment(key: key, kind: kind, person: who.name, to: who.email, title: d.title,
+                           why: kind == .proposalFollowUp
+                               ? "Your quote went out \(Self.daysText(days)) ago and they haven't answered yet."
+                               : "No word for \(Self.daysText(days)). A short, friendly check-in keeps the door open.",
+                           dealID: d.id, projectID: d.projectID, personID: who.person?.id, threadID: thread?.id)
+            m.facts = dealFacts(d) + (project.map(projectFacts) ?? [])
+            found.append(m)
+        }
+
+        // Projects that just wrapped: a thank-you, and a good moment to ask for a review.
+        let recent = now.addingTimeInterval(-120 * 86400)
+        for p in projects.projects where (p.stage == .paid || p.stage == .archived) && p.didntHappen != true
+            && (p.testimonial ?? "").isEmpty && !busyProjects.contains(p.id) {
+            guard let shot = p.shootEndDate ?? p.shootDate, shot > recent, shot < now else { continue }
+            let key = "thankYou:\(p.id.uuidString)"
+            guard !taken.contains(key), let who = recipient(project: p) else { continue }
+            var m = Moment(key: key, kind: .thankYou, person: who.name, to: who.email, title: p.name,
+                           why: "\(p.name) is wrapped up. A thank-you now, while it's fresh, is the best time to ask for a review.",
+                           projectID: p.id, personID: who.person?.id, threadID: latestThread(p.emails)?.id)
+            m.facts = projectFacts(p)
+            found.append(m)
+        }
+
+        // Past clients worth hearing from again: work together six months to two and a half years ago, nothing
+        // going on with them now, and not in touch lately. A few a week.
+        let thisWeek = outreach.filter { $0.kind == .pastClient && $0.made > now.addingTimeInterval(-7 * 86400) }.count
+        if thisWeek < Self.pastClientsPerWeek {
+            let busyClients = Set((projects.active.map(\.client) + deals.open.map(\.client)).map(Person.nameKey).filter { !$0.isEmpty })
+            var seenClients: Set<String> = []
+            let past = projects.projects.filter { ($0.stage == .archived || $0.stage == .paid) && $0.didntHappen != true }
+                .sorted { ($0.shootDate ?? .distantPast) > ($1.shootDate ?? .distantPast) }
+            var added = 0
+            for p in past where added < Self.pastClientsPerWeek - thisWeek {
+                let client = Person.nameKey(p.client)
+                guard !client.isEmpty, !seenClients.contains(client) else { continue }
+                seenClients.insert(client)
+                guard let shot = p.shootEndDate ?? p.shootDate else { continue }
+                let months = Calendar.current.dateComponents([.month], from: shot, to: now).month ?? 0
+                guard (6...30).contains(months), !busyClients.contains(client) else { continue }
+                let key = "pastClient:\(client):\(Calendar.current.component(.year, from: now))"
+                guard !taken.contains(key), let who = recipient(project: p), !who.email.isEmpty else { continue }
+                if let person = who.person {
+                    if busyPeople.contains(person.id) { continue }
+                    if let quiet = people?.daysQuiet(person), quiet < 120 { continue }
+                }
+                var m = Moment(key: key, kind: .pastClient, person: who.name, to: who.email, title: p.name,
+                               why: "You made \(p.name) together about \(months) months ago, and haven't been in touch since.",
+                               projectID: p.id, personID: who.person?.id)
+                m.facts = projectFacts(p)
+                found.append(m)
+                added += 1
             }
         }
+        return found.sorted { Self.rank($0.kind) < Self.rank($1.kind) }
+    }
+
+    /// True when the latest message in a conversation is Emma's own.
+    private func wroteLast(_ t: EmailThread) -> Bool {
+        guard let logins, !logins.ownerEmail.isEmpty else { return true }
+        return logins.isOwner(GmailAPI.parseAddress(t.from).email)
+    }
+
+    private func latestThread(_ list: [EmailThread]?) -> EmailThread? { (list ?? []).max { $0.lastDate < $1.lastDate } }
+
+    private struct Recipient { var name: String; var email: String; var person: Person? }
+
+    /// Who a quote's message goes to: its first contact with an email, else someone on it in People.
+    private func recipient(deal d: Deal) -> Recipient? {
+        if let c = d.contacts.first(where: { $0.email.contains("@") }) {
+            let person = people?.sorted.first { $0.emails.contains(c.email.lowercased()) }
+            return Recipient(name: c.name.isEmpty ? (person?.name ?? d.client) : c.name, email: c.email, person: person)
+        }
+        if let p = people?.people(onDeal: d.id).first(where: { !$0.primaryEmail.isEmpty }) {
+            return Recipient(name: p.name, email: p.primaryEmail, person: p)
+        }
+        if let id = d.projectID, let p = projects?.project(id: id) { return recipient(project: p) }
+        return nil
+    }
+
+    /// Who a project's message goes to: the client on its People list, else whoever in People is on it.
+    private func recipient(project p: Project) -> Recipient? {
+        let members = (p.people ?? []).filter { $0.email.contains("@") }
+        if let m = members.first(where: { $0.role == "Client" }) ?? members.first {
+            return Recipient(name: m.name, email: m.email, person: people?.person(for: m))
+        }
+        if let person = people?.people(onProject: p.id).first(where: { !$0.primaryEmail.isEmpty }) {
+            return Recipient(name: person.name, email: person.primaryEmail, person: person)
+        }
+        return nil
+    }
+
+    private func dealFacts(_ d: Deal) -> [String] {
+        var out = ["Quote: \(d.title), for \(d.client). Stage: \(d.stage.label)."]
+        if let date = d.eventDate { out.append("Their date: \(date.formatted(date: .long, time: .omitted)).") }
+        if !d.location.isEmpty { out.append("Where: \(d.location).") }
+        if let o = d.chosenOption ?? d.options.first, !o.pitch.isEmpty { out.append("What she offered: \(o.pitch)") }
+        if !d.story.headline.isEmpty { out.append("The proposal's headline: \(d.story.headline)") }
+        if !d.disc.goal.isEmpty { out.append("What they want it to do: \(d.disc.goal)") }
+        if !d.callNotes.isEmpty { out.append("Her call notes: \(String(d.callNotes.prefix(800)))") }
+        out += d.events.suffix(4).map { "\($0.date.formatted(date: .abbreviated, time: .omitted)): \($0.text)" }
+        out += emailSummaries(d.emails)
+        return out
+    }
+
+    private func projectFacts(_ p: Project) -> [String] {
+        var out = ["Project: \(p.name), for \(p.client). Step: \(p.stage.label)."]
+        if let shot = p.shootDate { out.append("Shot: \(shot.formatted(date: .long, time: .omitted)).") }
+        if !p.location.isEmpty { out.append("Where: \(p.location).") }
+        if let s = p.summary, !s.isEmpty { out.append("About it: \(String(s.prefix(800)))") }
+        if let k = p.keywords, !k.isEmpty { out.append("Keywords: \(k.joined(separator: ", ")).") }
+        if let url = p.portfolioURL, !url.isEmpty { out.append("Where it lives online: \(url)") }
+        out += emailSummaries(p.emails)
+        return out
+    }
+
+    /// What Lens already learned from their emails (email_history.json), newest conversations first.
+    private func emailSummaries(_ threads: [EmailThread]?) -> [String] {
+        guard let history else { return [] }
+        return (threads ?? []).sorted { $0.lastDate > $1.lastDate }.prefix(3).compactMap { t in
+            guard let s = history.summary(for: t.id), !s.summary.isEmpty else { return nil }
+            let decided = s.decisions.isEmpty ? "" : " Decided: " + s.decisions.joined(separator: "; ")
+            return "Email \"\(t.subject)\" (\(t.lastDate.formatted(date: .abbreviated, time: .omitted))): \(s.summary)\(decided)"
+        }
+    }
+
+    private static func dayKey(_ d: Date) -> String { d.formatted(.iso8601.year().month().day()) }
+
+    func putInGmail(_ item: Outreach, to: String, subject: String, body: String) async {
+        guard let i = outreach.firstIndex(where: { $0.id == item.id }) else { return }
+        outreach[i].to = to
+        outreach[i].subject = subject
+        outreach[i].body = body
+        save()
+        do {
+            let id = try await makeDraft(to: to, subject: subject, body: body, threadID: item.threadID)
+            outreach[i].draftID = id
+            outreach[i].status = .inGmail
+            justPut = item.person
+            problem = nil
+        } catch {
+            problem = (error as? LocalizedError)?.errorDescription ?? "Lens couldn't put that in Gmail just now."
+        }
         save()
     }
 
-    /// The income kind for a payment: what Lens would sort it as, else what this project's other income is, else Other income.
-    private func incomeCategory(for p: Project, description: String) -> MoneyCategory {
-        guard let money else { return .otherIncome }
-        let guess = money.categorize(description, amount: 1)
-        if guess.group == .income { return guess }
-        let used = money.txns.filter { $0.projectID == p.id && $0.amount > 0 && $0.category.group == .income }.map(\.category)
-        return used.first ?? .otherIncome
-    }
-
-    // MARK: Who sent it, and what it was for
-
-    /// The person in People who sent a payment: one she picked before, or one whose name or company is the sender's.
-    func sender(of payment: ZellePayment) -> Person? {
-        let key = Person.nameKey(payment.payer)
-        guard !key.isEmpty, let people else { return nil }
-        if let id = payers[key], let p = people.person(id: id) { return p }
-        let bare = Self.bareName(payment.payer)
-        guard !bare.isEmpty else { return nil }
-        let hits = people.people.filter { p in
-            [p.name, p.company].contains { n in
-                let k = Self.bareName(n)
-                return !k.isEmpty && k == bare
-            }
-        }
-        return hits.count == 1 ? hits[0] : nil
-    }
-
-    /// She says who sent this payment. Lens remembers it for next time.
-    func setSender(_ person: Person?, for payment: ZellePayment) {
-        let key = Person.nameKey(payment.payer)
-        guard !key.isEmpty else { return }
-        payers[key] = person?.id
-        objectWillChange.send()
+    func skip(_ item: Outreach) {
+        guard let i = outreach.firstIndex(where: { $0.id == item.id }) else { return }
+        outreach[i].status = .skipped
         save()
     }
 
-    /// Adds whoever sent a payment to People (as a client), and remembers them as the sender.
-    @discardableResult
-    func addSender(of payment: ZellePayment) -> Person? {
-        guard let people, !payment.payer.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-        let name = Self.pretty(payment.payer)
-        var person = Person(name: name)
-        if Self.looksLikeBusiness(payment.payer) { person.company = name }
-        person.addedFrom = "Zelle"
-        person.addTag("Client")
-        people.add(person)
-        setSender(person, for: payment)
-        return person
-    }
+    private static func daysText(_ n: Int) -> String { n == 1 ? "a day" : "\(n) days" }
 
-    /// The project a payment most likely was for: the sender's own projects, or one whose client, name, people or
-    /// keywords share words with the sender (or the sender's initials: BPC for Bright Path Collective).
-    /// Nil when nothing clearly fits. Projects with money still owed win a tie.
-    func suggestedProject(for payment: ZellePayment) -> Project? {
-        guard let projects, !payment.payer.isEmpty else { return nil }
-        let words = Set(Self.significantWords(payment.payer))
-        let mine = Set(sender(of: payment)?.projectIDs ?? [])
-        func score(_ p: Project) -> Int {
-            var s = mine.contains(p.id) ? 3 : 0
-            var theirs = Self.significantWords(p.client + " " + p.name)
-            theirs += (p.people ?? []).filter { $0.role == "Client" }.flatMap { Self.significantWords($0.name) }
-            theirs += (p.keywords ?? []).flatMap { Self.significantWords($0) }
-            s += Set(theirs).intersection(words).count * 2
-            for n in [p.client, p.name] {
-                let initials = String(Person.nameKey(n).split(separator: " ").compactMap(\.first))
-                if initials.count >= 2, words.contains(initials) { s += 3 }
-            }
-            return s
-        }
-        let scored = projects.projects.map { ($0, score($0)) }.filter { $0.1 > 0 }
-        guard let best = scored.map(\.1).max(), best >= 2 else { return nil }
-        let top = scored.filter { $0.1 == best }.map(\.0)
-        if top.count == 1 { return top[0] }
-        let owing = top.filter { (stillOwed(on: $0) ?? 0) > 0.01 }
-        return owing.count == 1 ? owing[0] : nil
-    }
-
-    /// Projects to choose from: the likely one first, then the rest that aren't put away, then put-away ones.
-    func projectChoices(for payment: ZellePayment) -> [Project] {
-        guard let projects else { return [] }
-        let first = suggestedProject(for: payment)
-        let rest = projects.active.filter { $0.id != first?.id }
-        let away = projects.projects.filter { $0.stage == .archived && $0.id != first?.id }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        return (first.map { [$0] } ?? []) + rest + away
-    }
-
-    func price(of p: Project) -> Double? {
-        guard let money, let deals else { return p.price }
-        return ProjectBooks.make(p, money: money, deals: deals).price
-    }
-
-    /// What's left to pay on a project, when it has a price.
-    func stillOwed(on p: Project) -> Double? {
-        guard let money, let deals else { return nil }
-        let books = ProjectBooks.make(p, money: money, deals: deals)
-        return books.price.map { max(0, $0 - books.received) }
-    }
-
-    /// Lowercased words that say who someone is, without LLC, Inc and everyday words.
-    static func significantWords(_ s: String) -> [String] {
-        let skip: Set<String> = ["llc", "inc", "pbc", "corp", "co", "ltd", "the", "and", "of", "for", "all", "around",
-                                 "company", "group", "media", "llp", "pllc", "foundation", "dr", "mr", "mrs", "ms",
-                                 "photo", "photos", "video", "shoot", "project", "wedding", "event", "session", "with"]
-        return Person.nameKey(s).split(separator: " ").map(String.init).filter { $0.count >= 3 && !skip.contains($0) }
-    }
-
-    /// A sender's name for matching: lowercased, without LLC, Inc and the like.
-    private static func bareName(_ s: String) -> String {
-        let endings: Set<String> = ["llc", "inc", "pbc", "corp", "co", "ltd", "llp", "pllc"]
-        return Person.nameKey(s).split(separator: " ").map(String.init).filter { !endings.contains($0) }.joined(separator: " ")
-    }
-
-    private static func looksLikeBusiness(_ s: String) -> Bool {
-        let words = Set(Person.nameKey(s).split(separator: " ").map(String.init))
-        return !words.isDisjoint(with: ["llc", "inc", "pbc", "corp", "co", "ltd", "llp", "pllc", "collective", "foundation",
-                                        "media", "studio", "studios", "group", "company", "families", "center", "church"])
-            || words.count >= 4
-    }
-
-    /// "SHANA SHOTS MEDIA AND BRANDING LLC" → "Shana Shots Media and Branding LLC". Names already in mixed case stay as they are.
-    static func pretty(_ s: String) -> String {
-        let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed == trimmed.uppercased() else { return trimmed }
-        let upper: Set<String> = ["LLC", "INC", "PBC", "LLP", "PLLC", "LTD", "USA", "CEO"]
-        let small: Set<String> = ["AND", "OF", "THE", "FOR", "AT", "IN", "ON"]
-        return trimmed.split(separator: " ").enumerated().map { i, w in
-            let word = String(w)
-            let bare = word.trimmingCharacters(in: .punctuationCharacters)
-            if upper.contains(bare) { return word }
-            if i > 0, small.contains(bare) { return word.lowercased() }
-            return word.capitalized
-        }.joined(separator: " ")
-    }
-
-    /// She corrected the amount. The line in Money follows when the payment is already on a project.
-    func setAmount(_ payment: ZellePayment, _ amount: Double) {
-        guard amount > 0, let i = zelle.firstIndex(where: { $0.id == payment.id }) else { return }
-        zelle[i].amount = amount
-        if let txn = zelle[i].txnID { money?.setAmount(txn, amount) }
-        save()
-    }
-
-    /// A payment for work that isn't in Lens yet: makes the project (already done, or still going), then
-    /// puts the payment on it. Returns the new project.
-    @discardableResult
-    func newProject(for payment: ZellePayment, name: String, what: String, price: Double?, stage: ProjectStage) -> Project? {
-        guard let projects else { return nil }
-        var p = Project(name: name, client: sender(of: payment)?.name ?? Self.pretty(payment.payer), stage: stage)
-        p.price = price ?? payment.amount
-        p.shootDate = payment.date
-        if !what.trimmingCharacters(in: .whitespaces).isEmpty {
-            p.keywords = [what.trimmingCharacters(in: .whitespaces)]
-            p.events.append(ProjectEvent(date: payment.date, text: what.trimmingCharacters(in: .whitespaces)))
-        }
-        projects.add(p)
-        match(payment, toProject: p.id)
-        return projects.project(id: p.id)
-    }
-
-    func dismiss(_ payment: ZellePayment) {
-        guard let i = zelle.firstIndex(where: { $0.id == payment.id }) else { return }
-        zelle[i].status = .dismissed
-        save()
-    }
-
-    /// The payment is for this invoice: it goes in Money as one payment linked to the invoice (or links the bank
-    /// line already there), so the invoice shows Paid and the money counts once.
-    private func markPaid(_ r: Receivable, on date: Date, payment: inout ZellePayment) {
-        let who = payment.payer.isEmpty ? (r.client.isEmpty ? "a client" : r.client) : Self.pretty(payment.payer)
-        let taken = Set(zelle.compactMap(\.txnID))
-        if let booked = money?.recordInvoicePayment(r.id, amount: payment.amount, date: date, method: "Zelle",
-                                                    description: "Zelle from \(who)", note: "Zelle", skipping: taken) {
-            payment.txnID = booked.id
-            payment.txnAdded = booked.added
-        }
-        if let r = money?.receivables.first(where: { $0.id == r.id }), r.paidOn == nil, abs(r.amount - payment.amount) < 0.01 {
-            money?.markPaid(r, on: date)
-        }
-        payment.status = .markedPaid
-        payment.receivableID = r.id
-        payment.matchedLabel = "\(r.client), \(r.label)"
-        // A delivered job that's now paid moves on to Paid.
-        if let projects, let p = projects.project(id: r.projectID), p.stage == .delivered {
-            projects.setStage(.paid, for: p, note: "Paid by Zelle, \(Money.string(payment.amount))")
+    /// What each kind of message is for, in a sentence Claude writes from.
+    private static func brief(for kind: Outreach.Kind) -> String {
+        switch kind {
+        case .proposalFollowUp:
+            return "a short follow-up on the quote she sent. Check they got it, offer to answer questions or adjust the plan, and suggest a quick call. No pressure and no discounts."
+        case .quietLead:
+            return "a light check-in to a lead who has gone quiet. Make it easy to answer: are they still planning this, has anything changed, is now still a good time. It's fine to say no hard feelings if plans changed."
+        case .thankYou:
+            return "a thank-you now that the project has wrapped. Name one specific thing she enjoyed about working together or about the result. Then ask, simply, whether they'd write a short review or a few words she can share, and say it helps a small business like hers. Leave a clear [review link] placeholder for her to fill in."
+        case .pastClient:
+            return "a warm hello to a past client she hasn't been in touch with for a while. Remember the project you made together in one specific line, ask how things are going for them, and mention lightly that she'd love to help with whatever is coming up next. Not a sales pitch."
         }
     }
 
@@ -683,39 +775,15 @@ final class BackOffice: ObservableObject {
     "sources": ["urls you read"], "subject": "", "body": ""}]</prospects>
     """
 
-    private static let zellePrompt = """
-    You read a freelance photographer's Zelle emails from her bank and match money she received to her open invoices.
-    For every email: received_payment is true only when it says she received money by Zelle (not money she sent, \
-    not requests, not enrollment or security notices, not marketing). payer is the sender's name as the email gives it. \
-    amount is the dollar amount received. date is YYYY-MM-DD. invoice_id is the one open invoice this payment is for, \
-    or "" when none fits. sure is true only when the payer clearly is that invoice's client (or someone at that \
-    client) and the amount equals the invoice amount. When in doubt, sure is false. Never invent ids.
-    """
 
-    private static let zelleSchema: [String: Any] = [
-        "type": "object",
-        "properties": [
-            "emails": [
-                "type": "array",
-                "items": [
-                    "type": "object",
-                    "properties": [
-                        "email_id": ["type": "string"],
-                        "received_payment": ["type": "boolean"],
-                        "payer": ["type": "string"],
-                        "amount": ["type": "number"],
-                        "date": ["type": "string"],
-                        "invoice_id": ["type": "string"],
-                        "sure": ["type": "boolean"],
-                    ],
-                    "required": ["email_id", "received_payment", "payer", "amount", "date", "invoice_id", "sure"],
-                    "additionalProperties": false,
-                ],
-            ],
-        ],
-        "required": ["emails"],
-        "additionalProperties": false,
-    ]
+    private static let outreachPrompt = """
+    You write sales and marketing emails for a Denver photographer, videographer and visual storyteller who \
+    works with purpose-driven organizations, nonprofits, wellness businesses and founders: follow-ups on quotes, \
+    check-ins, thank-yous and notes to past clients. She reads every one before it goes anywhere. \(voice)
+    Write from what you're given about the work and the emails, and mention one real, specific detail from it. \
+    Never quote prices, promise dates, or claim anything you weren't told. Under 120 words. \
+    subject: when it answers an existing conversation, keep that subject with "Re: " in front; otherwise short and plain.
+    """
 
     // MARK: Reading answers
 
@@ -742,18 +810,6 @@ final class BackOffice: ObservableObject {
         s.replacingOccurrences(of: " — ", with: ", ").replacingOccurrences(of: "—", with: ", ")
     }
 
-    private static func day(_ s: String) -> Date? {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        return f.date(from: s)
-    }
-
-    private static func json(_ value: Any) -> String {
-        guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) else { return "{}" }
-        return String(decoding: data, as: UTF8.self)
-    }
-
     // MARK: Saving
 
     private static var fileURL: URL { DealStore.url("helper.json") }
@@ -769,9 +825,9 @@ final class BackOffice: ObservableObject {
     private func save() {
         // Keep the lists from growing forever: the newest 200 of each.
         let data = HelperData(prospects: Array(prospects.prefix(200)), replies: Array(replies.prefix(200)),
-                              zelle: Array(zelle.prefix(200)), zelleSeen: Array(zelleSeen.suffix(1000)),
+                              zelle: oldZelle, zelleSeen: oldZelleSeen,
                               lastProspectRun: lastProspectRun, brief: brief, perWeek: perWeek, weekly: weekly,
-                              payers: payers)
+                              payers: oldPayers, outreach: Array(outreach.prefix(300)))
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = .prettyPrinted

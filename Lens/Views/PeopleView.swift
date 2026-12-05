@@ -323,7 +323,7 @@ struct PeopleView: View {
                     checkInRow(p, detail: followUpText(p))
                 }
                 ForEach(quiet, id: \.person.id) { item in
-                    checkInRow(item.person, detail: "On \(item.deal.title) · not in touch for \(item.days) days")
+                    checkInRow(item.person, detail: "On \(item.deal.title) · not in touch for \(item.days) days", deal: item.deal.id)
                 }
             }
             .panel()
@@ -331,13 +331,18 @@ struct PeopleView: View {
         }
     }
 
-    private func checkInRow(_ p: Person, detail: String) -> some View {
+    private func checkInRow(_ p: Person, detail: String, deal: UUID? = nil) -> some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(p.name).font(Theme.font(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
                 Text(detail).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
             }
             Spacer()
+            // Helper already wrote them a message: that's where to send it from.
+            if BackOffice.shared.readyOutreach(deal: deal, person: p.id) != nil {
+                Button("Message ready in Helper") { navigator.open(.helper) }
+                    .buttonStyle(SecondaryButtonStyle())
+            }
             Button("Open") { navigator.personID = p.id }
                 .buttonStyle(SecondaryButtonStyle())
         }

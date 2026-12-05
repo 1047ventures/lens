@@ -212,3 +212,22 @@ struct MoneyData: Codable {
     /// FreshBooks payments she removed, so the next sync doesn't bring them back. Optional so older books still load.
     var removedNotes: [String]?
 }
+
+/// A Zelle "you received money" email, and what Lens did with it.
+struct ZellePayment: Codable, Identifiable, Hashable {
+    enum Status: String, Codable { case markedPaid, needsYou, dismissed }
+
+    var id: String          // the Gmail thread id
+    var payer: String
+    var amount: Double
+    var date: Date
+    var receivableID: UUID?
+    var matchedLabel: String?
+    var status: Status
+    // Added for matching a payment to a project. Optional so older helper.json files still load.
+    /// The project she said this payment was for, when it wasn't an invoice.
+    var projectID: UUID? = nil
+    /// The line in Money that holds this payment, and whether Lens added it (rather than finding the bank line).
+    var txnID: UUID? = nil
+    var txnAdded: Bool? = nil
+}
