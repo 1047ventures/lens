@@ -147,6 +147,7 @@ struct ContentView: View {
     /// The morning cards, while they're showing.
     @State private var morning: [TodayItem]?
     @ObservedObject private var appearance = Appearance.shared
+    @ObservedObject private var updater = Updater.shared
 
     /// Once a day, at launch: a few cards for what needs her. Nothing to do, nothing shown.
     private func startMorning() {
@@ -162,6 +163,15 @@ struct ContentView: View {
     private func finishMorning() {
         navigator.open(.today)
         withAnimation(.easeOut(duration: 0.25)) { morning = nil }
+    }
+
+    /// Something for the timer and update spot to show right now.
+    private var showsStatus: Bool {
+        if projects.timing != nil || updater.available != nil { return true }
+        switch updater.phase {
+        case .checking, .upToDate, .failed: return true
+        default: return false
+        }
     }
 
     var body: some View {
@@ -204,10 +214,14 @@ struct ContentView: View {
                 ToolbarItem(placement: .navigation) {
                     TopBarLeading()
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    HStack(spacing: 10) {
-                        TimerPill()
-                        UpdatePill()
+                // Only there while a timer runs or an update shows. An empty item still took room,
+                // which left a blank gap on the left of the icons.
+                if showsStatus {
+                    ToolbarItem(placement: .primaryAction) {
+                        HStack(spacing: 10) {
+                            TimerPill()
+                            UpdatePill()
+                        }
                     }
                 }
                 ToolbarItem(placement: .primaryAction) {
