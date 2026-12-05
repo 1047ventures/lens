@@ -13,6 +13,12 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.29", [
+            Item(icon: "calendar", title: "A full calendar",
+                 detail: "Click Today's calendar on Home to see the whole month: your calendar events and project dates together. Click a day to see everything on it."),
+            Item(icon: "info.circle", title: "Event details in one click",
+                 detail: "Click any event, on Home or in the calendar, to see when and where it is, who's coming, the call link and the notes."),
+        ]),
         ("2.0.27", [
             Item(icon: "paperclip", title: "Drag pictures and files into Ask Lens",
                  detail: "Drop a screenshot, receipt, contract or photo anywhere on the Ask Lens panel, from Finder, Photos or a web page, and it's attached."),

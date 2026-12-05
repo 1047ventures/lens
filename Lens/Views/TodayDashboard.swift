@@ -657,6 +657,7 @@ struct DayTimeline: View {
                             .padding(.horizontal, 9).padding(.vertical, 4)
                             .background(Palette.gold.opacity(0.18)).foregroundStyle(Palette.gold)
                             .clipShape(Capsule())
+                            .eventDetails(e)
                     }
                 }
             }
@@ -689,8 +690,8 @@ struct DayTimeline: View {
                         .background(color.opacity(past ? 0.12 : 0.26))
                         .clipShape(RoundedRectangle(cornerRadius: 5))
                         .opacity(past ? 0.6 : 1)
+                        .eventDetails(e)
                         .offset(x: x(e.start), y: 6 + lane * 38)
-                        .help("\(e.title), \(e.start.formatted(date: .omitted, time: .shortened)) to \(e.end.formatted(date: .omitted, time: .shortened))")
                     }
                     if now > r.start && now < r.end {
                         ZStack(alignment: .top) {
