@@ -75,7 +75,7 @@ final class PeopleStore: ObservableObject {
         people.removeAll { p in
             guard p.automatic, p.dealIDs.isEmpty, p.projectIDs.isEmpty, p.notes.isEmpty, p.followUp == nil,
                   p.phone.isEmpty, p.tags.isEmpty, p.touches.isEmpty else { return false }
-            if p.emails.contains(where: Self.isAutomated) { hidden.formUnion(p.emails); return true }
+            if p.emails.contains(where: Senders.isAutomated) { hidden.formUnion(p.emails); return true }
             guard (p.addedFrom ?? "Gmail") == "Gmail" else { return false }
             // No conversation with more than one message: nobody wrote back and forth.
             let realTalk = p.threads.contains { $0.messageCount >= 2 && !Self.isAutoReply($0.subject) }
@@ -302,7 +302,7 @@ final class PeopleStore: ObservableObject {
             for (raw, isSender) in [(m.from, true), (m.replyTo, true), (m.to, false)] {
                 for part in raw.split(separator: ",") {
                     let a = GmailAPI.parseAddress(String(part))
-                    guard a.email.contains("@"), a.email != me, !isMine(a.email), !Self.isAutomated(a.email) else { continue }
+                    guard a.email.contains("@"), a.email != me, !isMine(a.email), !Senders.isAutomated(a.email) else { continue }
                     if everyone[a.email] == nil || everyone[a.email] == a.email { everyone[a.email] = a.name }
                     if isSender { senders.insert(a.email) }
                 }
@@ -316,7 +316,7 @@ final class PeopleStore: ObservableObject {
         // A website form or a wedding directory sent it: the person is in Reply-To.
         let formSource: String? = thread.messages.lazy.compactMap { m -> String? in
             let domain = GmailAPI.parseAddress(m.from).email.split(separator: "@").last.map(String.init) ?? ""
-            return GmailSync.leadSenders.first { domain == $0.domain || domain.hasSuffix("." + $0.domain) }?.source
+            return Senders.leadSenders.first { domain == $0.domain || domain.hasSuffix("." + $0.domain) }?.source
         }.first
         // Booking forms like Acuity send from a no-reply address: the client's email is in the message itself.
         if formSource != nil, senders.isEmpty, let first = thread.messages.first,
@@ -430,7 +430,7 @@ final class PeopleStore: ObservableObject {
         for n in notes {
             var found: [(name: String, email: String)] = (n.people ?? []).map { ($0.name, $0.email.lowercased()) }
             found += (n.attendees ?? []).map { ("", $0.lowercased()) }
-            for (name, email) in found where email.contains("@") && !isMine(email) && !Self.isAutomated(email) && !isBlocked(email) {
+            for (name, email) in found where email.contains("@") && !isMine(email) && !Senders.isAutomated(email) && !isBlocked(email) {
                 if people.contains(where: { $0.emails.contains(email) }) { continue }
                 let clean = name.trimmingCharacters(in: .whitespaces)
                 var p = Person(name: clean.isEmpty ? email : clean, emails: [email], automatic: true)
@@ -452,32 +452,6 @@ final class PeopleStore: ObservableObject {
                 "auto:", "vacation", "thank you for contacting", "thanks for contacting", "we received your",
                 "your order", "order confirmation", "receipt", "verify your", "confirm your", "password", "security alert",
                 "unsubscribe", "newsletter", "webinar", "% off", "sale ends"].contains(where: s.contains)
-    }
-
-    static func isAutomated(_ email: String) -> Bool {
-        let e = email.lowercased()
-        let parts = e.split(separator: "@")
-        guard parts.count == 2 else { return true }
-        let local = String(parts[0]), domain = String(parts[1])
-        let words = ["noreply", "no-reply", "no_reply", "donotreply", "do-not-reply", "do_not_reply", "notification",
-                     "newsletter", "mailer-daemon", "postmaster", "bounce", "unsubscribe", "digest", "automated",
-                     "alerts", "updates", "marketing", "receipts", "billing", "invoice", "calendar-server",
-                     "reply", "orders", "order-", "shop", "store", "promo", "deals", "offers", "rewards", "account",
-                     "security", "verify", "confirm", "feedback", "survey", "community", "events@", "press@"]
-        if words.contains(where: local.contains) { return true }
-        if ["news", "info-news", "notify", "support", "help", "team", "hello-news", "service", "customerservice",
-            "care", "sales", "admin", "accounts", "membership", "members", "jobs", "careers"].contains(local) { return true }
-        let services = ["zoom.us", "calendar.google.com", "mailchimp.com", "mcsv.net", "substack.com", "facebookmail.com",
-                        "sendgrid.net", "mailgun.org", "constantcontact.com", "hubspotemail.net", "klaviyomail.com",
-                        "amazonses.com", "intuit.com", "paypal.com", "venmo.com", "stripe.com",
-                        "google.com", "apple.com", "amazon.com", "linkedin.com", "instagram.com", "facebook.com",
-                        "x.com", "twitter.com", "uber.com", "lyft.com", "airbnb.com", "etsy.com", "shopify.com",
-                        "adobe.com", "dropbox.com", "notion.so", "slack.com", "canva.com", "github.com", "microsoft.com",
-                        "youtube.com", "spotify.com", "netflix.com", "freshbooks.com", "acuityscheduling.com",
-                        "calendly.com", "docusign.net", "eventbrite.com", "squarespace.com", "wix.com", "vimeo.com",
-                        "frame.io", "bhphotovideo.com", "adorama.com", "usps.com", "ups.com", "fedex.com"]
-            + GmailSync.leadSenders.map(\.domain)
-        return services.contains { domain == $0 || domain.hasSuffix("." + $0) }
     }
 
     // MARK: - Building people from deals and projects
@@ -504,7 +478,7 @@ final class PeopleStore: ObservableObject {
                 let rawEmail = contact.email.trimmingCharacters(in: .whitespaces).lowercased()
                 let email = rawEmail.contains("@") ? rawEmail : ""
                 let name = contact.name.trimmingCharacters(in: .whitespaces).isEmpty ? email : contact.name.trimmingCharacters(in: .whitespaces)
-                guard !name.isEmpty, !hide(email: email, name: name), email.isEmpty || (!Self.isAutomated(email) && !isMine(email)) else { continue }
+                guard !name.isEmpty, !hide(email: email, name: name), email.isEmpty || (!Senders.isAutomated(email) && !isMine(email)) else { continue }
                 let i: Int
                 if let found = find(email: email, name: name) {
                     i = found
@@ -541,7 +515,7 @@ final class PeopleStore: ObservableObject {
                 let email = rawEmail.contains("@") ? rawEmail : ""
                 let trimmed = person.name.trimmingCharacters(in: .whitespaces)
                 let name = trimmed.isEmpty ? email : trimmed
-                guard !name.isEmpty, !hide(email: email, name: name), email.isEmpty || (!Self.isAutomated(email) && !isMine(email)) else { continue }
+                guard !name.isEmpty, !hide(email: email, name: name), email.isEmpty || (!Senders.isAutomated(email) && !isMine(email)) else { continue }
                 let i: Int
                 if let found = find(email: email, name: name) {
                     i = found

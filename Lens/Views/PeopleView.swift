@@ -36,7 +36,7 @@ struct PeopleView: View {
 
     /// Real people only: someone Lens made from an automatic email address stays out of sight.
     private func isRobot(_ p: Person) -> Bool {
-        p.automatic && p.dealIDs.isEmpty && p.projectIDs.isEmpty && !p.emails.isEmpty && p.emails.allSatisfy(PeopleStore.isAutomated)
+        p.automatic && p.dealIDs.isEmpty && p.projectIDs.isEmpty && !p.emails.isEmpty && p.emails.allSatisfy(Senders.isAutomated)
     }
 
     private struct Standing {

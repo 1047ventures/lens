@@ -8,6 +8,7 @@ struct TodayView: View {
     @EnvironmentObject private var logins: ConnectionStore
     @EnvironmentObject private var people: PeopleStore
     @EnvironmentObject private var navigator: Navigator
+    @EnvironmentObject private var gmail: GmailSync
     @EnvironmentObject private var appearance: Appearance
     /// So Home updates when the Helper has something new.
     @ObservedObject private var office = BackOffice.shared
@@ -286,9 +287,11 @@ struct TodayView: View {
     private func needsYou(_ all: [Item]) -> some View {
         let top = Array(all.prefix(4))
         let rest = Array(all.dropFirst(4))
+        let mail = gmail.needsYou
         return VStack(alignment: .leading, spacing: 12) {
-            ColorLabel(all.isEmpty ? "Nothing needs you" : "A few things for you", Palette.violet)
-            if all.isEmpty {
+            ColorLabel(all.isEmpty && mail == 0 ? "Nothing needs you" : "A few things for you", Palette.violet)
+            EmailPointer()
+            if all.isEmpty && mail == 0 {
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.circle").foregroundStyle(Theme.teal)
                     Text("All clear. Lens will put anything new here.")
@@ -519,10 +522,12 @@ struct TodayView: View {
 
     private func thingsForYou(_ all: [Item]) -> some View {
         let rest = Array(all.dropFirst(4))
+        let mail = gmail.needsYou
         return VStack(alignment: .leading, spacing: 14) {
-            Text(all.isEmpty ? "Nothing needs you" : "A few things for you")
+            Text(all.isEmpty && mail == 0 ? "Nothing needs you" : "A few things for you")
                 .font(Theme.display(size: 22)).foregroundStyle(Theme.text)
-            if all.isEmpty {
+            EmailPointer()
+            if all.isEmpty && mail == 0 {
                 Text("All clear. Lens will put anything new here.")
                     .font(Theme.font(size: 15)).foregroundStyle(Theme.muted)
             }

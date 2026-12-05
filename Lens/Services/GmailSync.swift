@@ -11,6 +11,8 @@ enum GmailAPI {
         let subject: String
         let date: Date
         let text: String
+        /// Sent to a mailing list (it has an unsubscribe header). A hint for sorting, never a verdict by itself.
+        var bulk = false
     }
 
     struct Thread {
@@ -72,7 +74,7 @@ enum GmailAPI {
         return Message(from: headers["from"] ?? "", to: [headers["to"], headers["cc"]].compactMap { $0 }.joined(separator: ", "),
                        replyTo: headers["reply-to"] ?? "", subject: headers["subject"] ?? "",
                        date: millis > 0 ? Date(timeIntervalSince1970: millis / 1000) : Date(),
-                       text: bodyText(payload))
+                       text: bodyText(payload), bulk: headers["list-unsubscribe"] != nil)
     }
 
     /// The readable text of a message: the plain part when there is one, otherwise the HTML with tags removed.
@@ -177,10 +179,37 @@ struct EmailDecision: Codable, Hashable {
     var date: Date
 }
 
-/// Looks through recent Gmail when Lens opens and every hour after, and turns new inquiries and booked
-/// work into suggestions. Conversations that clearly belong to a project (people on it, the user's earlier
-/// choices, or Claude is sure) are filed there by themselves and listed under "Filed automatically".
-/// When Lens isn't sure it asks "Which project is this for?". No new deal or project is made until the user says so.
+/// A conversation Lens decided isn't work. Kept in Email under "Set aside" so she can look, and rescue
+/// one with a click (which files it and teaches Lens). Never deleted from Gmail.
+struct SetAsideEmail: Codable, Identifiable, Hashable {
+    var thread: EmailThread
+    var senderName: String
+    var senderEmail: String
+    /// Why, in plain words: "Sent automatically", "Lens didn't think it's work", "You said it isn't work".
+    var why: String
+    /// She set it aside herself (Lens never puts it back by itself). Optional so older lists still load.
+    var byYou: Bool?
+    var date: Date
+    var id: String { thread.id }
+}
+
+/// One conversation in the Email home: the thread, and the project it belongs to (nil when Lens isn't sure).
+struct EmailItem: Identifiable, Hashable {
+    var thread: EmailThread
+    var projectID: UUID?
+    var dealID: UUID?
+    /// The project's (or lead's) name, or nil when Lens doesn't know where it goes.
+    var place: String?
+    /// The waiting suggestion, when it isn't on a project yet.
+    var suggestion: EmailSuggestion?
+    var id: String { thread.id }
+    var fromYou: Bool { thread.from == "You" }
+}
+
+/// Reads all new Gmail when Lens opens and every hour after, a page at a time, so nothing is dropped on a busy
+/// day. Conversations that clearly belong to a project (people on it, the user's earlier choices, or Claude is
+/// sure) are filed there. New inquiries and booked work wait for her say-so. Everything judged not work is kept
+/// under Set aside, where she can rescue it. Lens never sends anything.
 @MainActor
 final class GmailSync: ObservableObject {
     @Published private(set) var suggestions: [EmailSuggestion] = []
@@ -188,11 +217,19 @@ final class GmailSync: ObservableObject {
     @Published private(set) var lastChecked: Date?
     /// A plain sentence when the last check didn't work.
     @Published private(set) var problem: String?
+    /// While a check runs: how far it has got, in plain words.
+    @Published private(set) var progress: String?
     /// What went wrong reading Instagram or Facebook messages, if anything.
     @Published private(set) var socialProblem: String?
     @Published private(set) var socialChecked: Date?
     /// Google reviews, from the emails Google sends when someone leaves one. Newest first.
     @Published private(set) var reviews: [Review] = []
+    /// Conversations judged not work, newest first.
+    @Published private(set) var setAside: [SetAsideEmail] = []
+    /// One short line on what each conversation says, from the work check.
+    @Published private(set) var lines: [String: String] = [:]
+    /// Conversations she marked "No reply needed", with the date of the message she saw then.
+    @Published private(set) var handled: [String: Date] = [:]
 
     struct Review: Identifiable, Hashable {
         let id: String
@@ -208,7 +245,7 @@ final class GmailSync: ObservableObject {
     private weak var ai: LensAI?
     private weak var people: PeopleStore?
     private var ignored: Set<String> = []
-    /// Choices the user made on suggestions (newest last, at most 200). Fed to Claude when sorting.
+    /// Choices the user made on suggestions (newest last, at most 300). Fed to Claude when sorting and reading history.
     private var decisions: [EmailDecision] = []
     /// Senders and domains the user said to always ignore.
     @Published private(set) var blockedSenders: [String] = []
@@ -220,18 +257,14 @@ final class GmailSync: ObservableObject {
     /// Conversations the user said aren't for a project: thread id → those projects, so Lens doesn't put them back.
     private var notFor: [String: [UUID]] = [:]
     private var loop: Task<Void, Never>?
-    /// Conversations the user has already been through in Teach Lens, so they aren't shown again.
+    /// Conversations gone through in the old Teach Lens. Kept so the saved file stays the same shape.
     private var taught: Set<String> = []
-
-    /// Website builders and directories whose lead emails count as inquiries.
-    static let leadSenders: [(domain: String, source: String)] = [
-        ("theknot.com", "The Knot"), ("weddingwire.com", "WeddingWire"), ("thumbtack.com", "Thumbtack"),
-        ("zola.com", "Zola"), ("yelp.com", "Yelp"), ("business.google.com", "Google"),
-        ("squarespace.com", "Website form"), ("squarespace-mail.com", "Website form"), ("wix.com", "Website form"),
-        ("wixforms.com", "Website form"), ("showit.co", "Website form"), ("honeybook.com", "Website form"),
-        ("jotform.com", "Website form"), ("typeform.com", "Website form"), ("formspree.io", "Website form"),
-        ("acuityscheduling.com", "Website form"),
-    ]
+    /// Who to answer in each conversation: the last person who wrote (Reply-To first), or the client in a form email.
+    private var replyTo: [String: String] = [:]
+    /// Senders she rescued from Set aside: never set aside by the robot rule again.
+    private var trusted: Set<String> = []
+    /// When the last full read of new mail began. Nil until the first one finishes.
+    private var pagedSince: Date?
 
     init() { load() }
 
@@ -259,46 +292,39 @@ final class GmailSync: ObservableObject {
         }
     }
 
-    func suggestions(for kinds: Set<EmailSuggestion.Kind>, deals forDeals: Bool) -> [EmailSuggestion] {
-        suggestions.filter { s in
-            guard kinds.contains(s.kind) else { return false }
-            if s.kind == .attach {
-                if forDeals { return s.targetDealID != nil && s.targetProjectID == nil }
-                return s.targetProjectID != nil || s.targetDealID == nil
-            }
-            return true
-        }
-    }
-
     // MARK: Checking
+
+    /// How far back the very first read goes. After that, every read starts where the last one began.
+    static let firstWindowDays = 30
+    /// Conversations sent to Claude in one go.
+    static let batchSize = 12
 
     func check() async {
         guard !checking, ready, let logins, let deals, let projects else { return }
         checking = true
-        defer { checking = false }
+        defer { checking = false; progress = nil }
+        let started = Date()
         do {
-            let token = try await logins.googleAccessToken()
             let me = logins.ownerEmail
-            let skip = "-in:chats -in:spam -in:trash"
-            var found = try await GmailAPI.threadIDs(
-                matching: "newer_than:21d \(skip) -category:promotions -category:social", max: 40, token: token)
-            let leadQuery = Self.leadSenders.map { "from:\($0.domain)" }.joined(separator: " ")
-            for extra in try await GmailAPI.threadIDs(
-                matching: "newer_than:21d \(skip) {\(leadQuery) subject:inquiry subject:enquiry subject:\"form submission\" subject:\"new lead\" subject:\"new appointment\"}",
-                max: 20, token: token) where !found.contains(where: { $0.id == extra.id }) {
-                found.append(extra)
-            }
-            // Instagram and Facebook email the user when someone messages her. Those land in Social, so look for them too.
-            for extra in try await GmailAPI.threadIDs(
-                matching: "newer_than:21d \(skip) {from:facebookmail.com from:instagram.com from:mail.instagram.com from:linkedin.com} {subject:message subject:messaged subject:messages}",
-                max: 15, token: token) where !found.contains(where: { $0.id == extra.id }) {
-                found.append(extra)
-            }
+            // Everything since the last read (with an hour's overlap), every category, a page at a time.
+            let since = pagedSince.map { $0.addingTimeInterval(-3600) }
+                ?? Date().addingTimeInterval(-Double(Self.firstWindowDays) * 86400)
+            let q = "after:\(Int(since.timeIntervalSince1970)) -in:chats -in:spam -in:trash -in:drafts"
+            var found: [(id: String, history: String)] = []
+            var page: String?
+            repeat {
+                let r = try await GmailAPI.threadPage(matching: q, pageToken: page, max: 100, token: try await logins.googleAccessToken())
+                for t in r.threads where !found.contains(where: { $0.id == t.id }) { found.append(t) }
+                page = r.next
+            } while page != nil
+            // Only conversations with something new since Lens last read them.
+            let changed = found.filter { seen[$0.id] != $0.history }
 
             var fresh: [(GmailAPI.Thread, EmailThread)] = []
-            for item in found where seen[item.id] != item.history {
-                guard fresh.count < 30 else { break }   // the rest wait for the next check
-                let thread = try await GmailAPI.thread(item.id, token: token)
+            var histories: [String: String] = [:]
+            for (n, item) in changed.enumerated() {
+                if n % 20 == 0 { progress = "Reading new email… \(n) of \(changed.count)" }
+                let thread = try await GmailAPI.thread(item.id, token: try await logins.googleAccessToken())
                 guard !thread.messages.isEmpty else { seen[item.id] = item.history; continue }
                 // Someone messaged the user on Instagram or Facebook: they go in People.
                 if Self.isSocial(thread) {
@@ -312,40 +338,104 @@ final class GmailSync: ObservableObject {
                     continue
                 }
                 let link = threadLink(thread, me: me)
+                noteReplyAddress(thread, me: me)
+                // She said this isn't work: it stays set aside (with the newest message) until she rescues it.
+                if ignored.contains(item.id) {
+                    keepSetAside(link, thread: thread, me: me, why: "You said it isn't work", byYou: true)
+                    seen[item.id] = item.history; continue
+                }
                 // Already linked to a deal or project: just bring the conversation up to date.
                 if linkKnown(link, deals: deals, projects: projects) || linkByMemory(link, deals: deals, projects: projects)
                     || linkByContact(thread, link, me: me, deals: deals, projects: projects) {
                     people?.noteThread(thread, link: link, me: me, onFile: true)
                     suggestions.removeAll { $0.id == item.id && $0.kind != .attach }
+                    setAside.removeAll { $0.id == item.id }
                     seen[item.id] = item.history
                     continue
                 }
                 // Put the conversation on the page of anyone in People, and suggest new people from real two-way conversations.
                 people?.noteThread(thread, link: link, me: me, onFile: false)
-                if ignored.contains(item.id) || isBlocked(thread, me: me) || isFromMachine(thread, me: me) {
+                if isBlocked(thread, me: me) {
+                    keepSetAside(link, thread: thread, me: me, why: "You said to always ignore this sender", byYou: true)
+                    seen[item.id] = item.history; continue
+                }
+                if isRobot(thread, me: me) {
+                    keepSetAside(link, thread: thread, me: me, why: "Sent automatically", byYou: false)
                     seen[item.id] = item.history; continue
                 }
                 fresh.append((thread, link))
+                histories[item.id] = item.history
             }
 
-            if !fresh.isEmpty {
-                let sorted = canSortWithClaude ? try await sortWithClaude(fresh, deals: deals, projects: projects, me: me)
-                                               : fresh.compactMap { leadByRules($0.0, $0.1, me: me) }
+            // The work check, a batch at a time, saving as it goes so a hiccup loses nothing.
+            var done = 0
+            for start in stride(from: 0, to: fresh.count, by: Self.batchSize) {
+                let chunk = Array(fresh[start..<min(start + Self.batchSize, fresh.count)])
+                progress = "Sorting new email… \(done) of \(fresh.count)"
+                let sorted: [EmailSuggestion]
+                var answered = Set(chunk.map { $0.0.id })
+                if canSortWithClaude {
+                    let result = try await sortWithClaude(chunk, deals: deals, projects: projects, me: me)
+                    sorted = result.suggestions
+                    answered = result.answered
+                } else {
+                    sorted = chunk.compactMap { leadByRules($0.0, $0.1, me: me) }
+                    for (thread, link) in chunk where !sorted.contains(where: { $0.id == thread.id }) {
+                        keepSetAside(link, thread: thread, me: me, why: "Not sorted yet. Connect Claude in Log-ins and Lens reads these too.", byYou: false)
+                    }
+                }
                 for s in sorted {
                     suggestions.removeAll { $0.id == s.id }
                     suggestions.append(s)
+                    setAside.removeAll { $0.id == s.id }
                 }
-                let histories = Dictionary(found.map { ($0.id, $0.history) }, uniquingKeysWith: { a, _ in a })
-                for (thread, _) in fresh { seen[thread.id] = histories[thread.id] ?? "" }
+                // A conversation Claude skipped is read again next time.
+                for (thread, _) in chunk where answered.contains(thread.id) { seen[thread.id] = histories[thread.id] ?? "" }
+                done += chunk.count
+                save()
             }
             suggestions.sort { $0.thread.lastDate > $1.thread.lastDate }
-                // Emma decides who is on a project: Lens only suggests people (People tab).
+            pagedSince = started
             lastChecked = Date()
             problem = nil
         } catch {
             problem = (error as? LocalizedError)?.errorDescription ?? "Lens couldn't check your email just now."
         }
         save()
+    }
+
+    /// A robot sent it (no-reply, bounce, newsletter service) and she never wrote in it, and she hasn't said
+    /// that sender matters. Role addresses like support@ or billing@ are not robots: the work check reads those.
+    private func isRobot(_ thread: GmailAPI.Thread, me: String) -> Bool {
+        guard let sender = Self.realSender(thread, me: me), !trusted.contains(sender.email) else { return false }
+        if thread.messages.contains(where: { Self.isOwn(GmailAPI.parseAddress($0.from).email) || GmailAPI.parseAddress($0.from).email == me }) { return false }
+        return Senders.isRobot(sender.email)
+    }
+
+    /// Who she'd answer: the last person who wrote (their Reply-To first). For a form or directory email, the client in it.
+    private func noteReplyAddress(_ thread: GmailAPI.Thread, me: String) {
+        guard let last = thread.messages.last(where: { !Self.isOwn(GmailAPI.parseAddress($0.from).email) && GmailAPI.parseAddress($0.from).email != me })
+        else { return }
+        let from = GmailAPI.parseAddress(last.from).email
+        var to = last.replyTo.isEmpty ? from : GmailAPI.parseAddress(last.replyTo).email
+        if Senders.isLeadSender(to) || Senders.isRobot(to), let client = Self.clientEmail(in: last.text, me: me, sender: from) { to = client }
+        guard to.contains("@") else { return }
+        replyTo[thread.id] = to
+    }
+
+    /// Puts a conversation under Set aside (or refreshes it there), and takes it off the waiting suggestions.
+    private func keepSetAside(_ link: EmailThread, thread: GmailAPI.Thread?, me: String, why: String, byYou: Bool,
+                              sender: (name: String, email: String)? = nil) {
+        let who = sender ?? thread.flatMap { Self.realSender($0, me: me) } ?? (name: link.from, email: "")
+        let old = setAside.first { $0.id == link.id }
+        setAside.removeAll { $0.id == link.id }
+        // Her own choice is kept, even when a later rule would say something else.
+        let mine = old?.byYou == true && !byYou
+        setAside.insert(SetAsideEmail(thread: link, senderName: who.name, senderEmail: who.email,
+                                      why: mine ? old!.why : why, byYou: mine ? true : byYou, date: Date()), at: 0)
+        setAside.sort { $0.thread.lastDate > $1.thread.lastDate }
+        if setAside.count > 400 { setAside.removeLast(setAside.count - 400) }
+        suggestions.removeAll { $0.id == link.id }
     }
 
     // MARK: Instagram and Facebook messages
@@ -364,6 +454,9 @@ final class GmailSync: ObservableObject {
         }
         socialProblem = problems.isEmpty ? nil : problems.joined(separator: " ")
         let me = logins?.ownerEmail ?? ""
+        // Her own messages are labelled with her name from Rates & profile (or "You"), never a hard-coded name.
+        let owner = deals.rates.ownerName.trimmingCharacters(in: .whitespaces)
+        let mine = "\(owner.isEmpty ? "You" : owner) <\(me)>"
         var fresh: [(GmailAPI.Thread, EmailThread)] = []
         var versions: [String: String] = [:]
         for c in conversations {
@@ -375,7 +468,7 @@ final class GmailSync: ObservableObject {
             let address = "\(name) <\(c.site.rawValue.lowercased()):\(them.handle.isEmpty ? name : them.handle)>"
             let subject = "\(c.site.rawValue) message from \(name)"
             let messages = c.messages.map { m in
-                GmailAPI.Message(from: m.mine ? "Emma <\(me)>" : address, to: m.mine ? address : "Emma <\(me)>",
+                GmailAPI.Message(from: m.mine ? mine : address, to: m.mine ? address : mine,
                                  replyTo: "", subject: subject, date: m.date, text: m.text)
             }
             let thread = GmailAPI.Thread(id: key, messages: messages, snippet: String(last.text.prefix(220)))
@@ -391,9 +484,9 @@ final class GmailSync: ObservableObject {
         if !fresh.isEmpty {
             var sorted: [EmailSuggestion] = []
             if canSortWithClaude, let found = try? await sortWithClaude(fresh, deals: deals, projects: projects, me: me) {
-                sorted = found
+                sorted = found.suggestions
             } else {
-                sorted = fresh.compactMap { Self.dmByRules($0.0, $0.1) }
+                sorted = fresh.compactMap { Self.dmByRules($0.0, $0.1, me: me) }
             }
             for var s in sorted {
                 // Say where it came from, not "Email".
@@ -409,8 +502,8 @@ final class GmailSync: ObservableObject {
     }
 
     /// Without Claude: a DM that talks about booking, prices or a shoot becomes an inquiry suggestion.
-    private static func dmByRules(_ thread: GmailAPI.Thread, _ link: EmailThread) -> EmailSuggestion? {
-        guard let first = thread.messages.first(where: { !$0.from.hasPrefix("Emma <") }) else { return nil }
+    private static func dmByRules(_ thread: GmailAPI.Thread, _ link: EmailThread, me: String) -> EmailSuggestion? {
+        guard let first = thread.messages.first(where: { GmailAPI.parseAddress($0.from).email != me }) else { return nil }
         let text = thread.messages.map(\.text).joined(separator: " ").lowercased()
         let asks = ["book", "available", "availability", "price", "pricing", "rate", "quote", "wedding", "shoot", "film",
                     "video", "videographer", "photograph", "hire", "project", "budget", "date"]
@@ -423,7 +516,7 @@ final class GmailSync: ObservableObject {
 
     // MARK: Google reviews
 
-    /// Google emails Emma whenever someone reviews her Business Profile. Lens lists those reviews.
+    /// Google emails the owner whenever someone reviews her Business Profile. Lens lists those reviews.
     func checkReviews() async {
         guard let logins, logins.gmailReady else { return }
         do {
@@ -482,7 +575,7 @@ final class GmailSync: ObservableObject {
                 people.append(a.name == a.email ? a.email : "\(a.name) <\(a.email)>")
             }
         }
-        return EmailThread(id: thread.id, subject: subject, from: from.email == me ? "You" : from.name,
+        return EmailThread(id: thread.id, subject: subject, from: from.email == me || Self.isOwn(from.email) ? "You" : from.name,
                            snippet: String(thread.snippet.prefix(220)), lastDate: last.date,
                            messageCount: thread.messages.count,
                            link: "https://mail.google.com/mail/?authuser=\(account)#all/\(thread.id)",
@@ -555,6 +648,7 @@ final class GmailSync: ObservableObject {
         projects.attachEmail(link, to: projectID)
         if let deal = deals.deals.first(where: { $0.projectID == projectID }) { deals.attachEmail(link, to: deal.id) }
         suggestions.removeAll { $0.id == link.id }
+        setAside.removeAll { $0.id == link.id }
         if !already {
             projects.logAutoFiled(AutoFiled(kind: .email, itemID: link.id, title: link.subject.isEmpty ? "An email" : link.subject,
                                             source: "Email"), on: projectID)
@@ -648,7 +742,7 @@ final class GmailSync: ObservableObject {
         let sender = GmailAPI.parseAddress(first.from)
         guard sender.email != me else { return nil }
         let domain = sender.email.split(separator: "@").last.map(String.init) ?? ""
-        let directory = Self.leadSenders.first { domain == $0.domain || domain.hasSuffix("." + $0.domain) }
+        let directory = Senders.leadSenders.first { domain == $0.domain || domain.hasSuffix("." + $0.domain) }
         let subject = first.subject.lowercased()
         let asks = ["inquiry", "enquiry", "form submission", "new lead", "new appointment", "videographer", "availability", "quote"]
         guard directory != nil || asks.contains(where: subject.contains) else { return nil }
@@ -662,7 +756,7 @@ final class GmailSync: ObservableObject {
                                budget: "", source: directory?.source ?? "Email", thread: link)
     }
 
-    /// The first email address in a form or booking email that isn't Emma's or the form service's.
+    /// The first email address in a form or booking email that isn't the owner's or the form service's.
     static func clientEmail(in text: String, me: String, sender: String) -> String? {
         guard let regex = try? NSRegularExpression(pattern: "[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}") else { return nil }
         let senderDomain = sender.split(separator: "@").last.map(String.init) ?? ""
@@ -670,7 +764,7 @@ final class GmailSync: ObservableObject {
             guard let r = Range(m.range, in: text) else { continue }
             let email = text[r].lowercased()
             if email == me.lowercased() || email.hasSuffix("@" + senderDomain) || email.contains("no-reply") || email.contains("noreply") { continue }
-            if leadSenders.contains(where: { email.hasSuffix("@" + $0.domain) || email.hasSuffix("." + $0.domain) }) { continue }
+            if Senders.leadSenders.contains(where: { email.hasSuffix("@" + $0.domain) || email.hasSuffix("." + $0.domain) }) { continue }
             return email
         }
         return nil
@@ -688,25 +782,10 @@ final class GmailSync: ObservableObject {
         return nil
     }
 
-    private func sortWithClaude(_ fresh: [(GmailAPI.Thread, EmailThread)], deals: DealStore, projects: ProjectStore,
-                                me: String) async throws -> [EmailSuggestion] {
-        guard let ai else { return [] }
-        let day = Date().formatted(.iso8601.year().month().day())
-        let known: [[String: Any]] = deals.deals.filter { $0.stage != .lost }.map {
-            ["id": $0.id.uuidString, "type": "deal", "client": $0.client, "title": $0.title,
-             "people": $0.contacts.map { "\($0.name) \($0.email)" }]
-        } + projects.projects.filter { $0.stage != .archived }.map {
-            ["id": $0.id.uuidString, "type": "project", "client": $0.client, "title": $0.name,
-             "keywords": $0.keywords ?? [], "people": ($0.people ?? []).map { "\($0.name) (\($0.role)) \($0.email)" }]
-        }
-        let conversations: [[String: Any]] = fresh.map { thread, link in
-            ["thread_id": thread.id, "subject": link.subject,
-             "messages": thread.messages.suffix(4).map { m -> [String: Any] in
-                 ["from": m.from, "to": m.to, "reply_to": m.replyTo, "date": m.date.formatted(.iso8601),
-                  "text": String(m.text.prefix(2500))]
-             }]
-        }
-        let rules = ai.notes.map(\.text)
+    /// What she has taught Lens about her email: rules she gave Ask Lens, and her past choices (corrections
+    /// first). The one teaching both the work check on new mail and the reading of her email history use.
+    var teaching: [String: Any] {
+        let rules = ai?.notes.map(\.text) ?? []
         // Her corrections matter most, so more of those go in than plain "right" answers.
         let corrections = decisions.filter { $0.verdict != "right" }.suffix(50)
         let confirmed = decisions.filter { $0.verdict == "right" }.suffix(20)
@@ -716,24 +795,93 @@ final class GmailSync: ObservableObject {
             if let r = d.reason, !r.isEmpty { item["reason"] = r }
             return item
         }
-        let payload: [String: Any] = ["today": day, "emma_email": me, "already_in_lens": known, "conversations": conversations,
-                                      "emma_rules": rules, "emma_past_choices": past]
-        let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
-        let answers = try await ai.sortEmails(String(decoding: data, as: UTF8.self))
+        return ["emma_rules": rules, "emma_past_choices": past]
+    }
+
+    /// What she said about one conversation, if anything: true when she filed, moved or rescued it (or it's
+    /// on a project), false when she said it isn't work. Nil when she hasn't said.
+    func saidWork(_ threadID: String) -> Bool? {
+        if ignored.contains(threadID) { return false }
+        if projects?.projects.contains(where: { ($0.emails ?? []).contains { $0.id == threadID } }) == true { return true }
+        if deals?.deals.contains(where: { ($0.emails ?? []).contains { $0.id == threadID } }) == true { return true }
+        return nil
+    }
+
+    /// Reading her history found that a conversation Lens had set aside is about work after all: it comes back
+    /// as "Which project?" (never over her own No).
+    func historyFoundWork(_ link: EmailThread) {
+        guard let item = setAside.first(where: { $0.id == link.id }), item.byYou != true else { return }
+        setAside.removeAll { $0.id == link.id }
+        if !suggestions.contains(where: { $0.id == link.id }) {
+            suggestions.insert(attachSuggestion(link, sender: (item.senderName, item.senderEmail)), at: 0)
+        }
+        save()
+    }
+
+    /// Only the newest part of a message: quoted earlier replies are cut, so Claude reads (and costs) less.
+    static func newPart(_ text: String) -> String {
+        var t = text
+        for marker in ["\nOn ", "\n-----Original Message", "\nFrom: ", "\n________________________________"] {
+            if let r = t.range(of: marker), t.distance(from: t.startIndex, to: r.lowerBound) > 40 {
+                if marker != "\nOn " || t[r.lowerBound...].prefix(300).contains("wrote:") { t = String(t[..<r.lowerBound]) }
+            }
+        }
+        return t.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The work check on a batch of conversations. Inquiries and booked work come back as suggestions, sure ones
+    /// are filed on their project, and everything Claude calls not work goes under Set aside with what it is.
+    /// `answered` is every conversation Claude gave a verdict on.
+    private func sortWithClaude(_ fresh: [(GmailAPI.Thread, EmailThread)], deals: DealStore, projects: ProjectStore,
+                                me: String) async throws -> (suggestions: [EmailSuggestion], answered: Set<String>) {
+        guard let ai else { return ([], []) }
+        let day = Date().formatted(.iso8601.year().month().day())
+        let known: [[String: Any]] = deals.deals.filter { $0.stage != .lost }.map {
+            ["id": $0.id.uuidString, "type": "deal", "client": $0.client, "title": $0.title,
+             "people": $0.contacts.map { "\($0.name) \($0.email)" }]
+        } + projects.projects.filter { $0.stage != .archived }.map {
+            ["id": $0.id.uuidString, "type": "project", "client": $0.client, "title": $0.name,
+             "keywords": $0.keywords ?? [], "people": ($0.people ?? []).map { "\($0.name) (\($0.role)) \($0.email)" }]
+        }
+        // The same for every batch in a check, so Claude's cache covers it after the first.
+        var context = teaching
+        context["today"] = day
+        context["emma_email"] = me
+        context["already_in_lens"] = known
+        // Only the last three messages, the newest part of each, and less of older ones.
+        let conversations: [[String: Any]] = fresh.map { thread, link in
+            let recent = Array(thread.messages.suffix(3))
+            var c: [String: Any] = ["thread_id": thread.id, "subject": link.subject,
+             "messages": recent.enumerated().map { i, m -> [String: Any] in
+                 ["from": m.from, "to": m.to, "reply_to": m.replyTo, "date": m.date.formatted(.iso8601),
+                  "text": String(Self.newPart(m.text).prefix(i == recent.count - 1 ? 2000 : 700))]
+             }]
+            if thread.messages.contains(where: \.bulk) { c["mailing_list"] = true }
+            return c
+        }
+        let contextData = try JSONSerialization.data(withJSONObject: context, options: [.sortedKeys])
+        let data = try JSONSerialization.data(withJSONObject: ["conversations": conversations], options: [.sortedKeys])
+        let answers = try await ai.sortEmails(context: String(decoding: contextData, as: UTF8.self),
+                                              conversations: String(decoding: data, as: UTF8.self))
 
         let links = Dictionary(fresh.map { ($0.0.id, $0.1) }, uniquingKeysWith: { a, _ in a })
+        let threads = Dictionary(fresh.map { ($0.0.id, $0.0) }, uniquingKeysWith: { a, _ in a })
         let dayFormat = DateFormatter()
         dayFormat.dateFormat = "yyyy-MM-dd"
         dayFormat.locale = Locale(identifier: "en_US_POSIX")
-        return answers.compactMap { a in
+        var answered = Set<String>()
+        let found: [EmailSuggestion] = answers.compactMap { a in
             func s(_ k: String) -> String { ((a[k] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
             guard let link = links[s("thread_id")] else { return nil }
+            answered.insert(link.id)
+            let line = s("summary").replacingOccurrences(of: " — ", with: ", ").replacingOccurrences(of: "—", with: ", ")
+            if !line.isEmpty { lines[link.id] = line }
             var suggestion = EmailSuggestion(kind: .inquiry, person: s("person"), email: s("email").lowercased(),
                                              client: s("client"), title: s("title"), wants: s("wants"),
                                              eventDate: dayFormat.date(from: s("event_date")), location: s("location"),
                                              budget: s("budget"), source: s("source").isEmpty ? "Email" : s("source"),
                                              thread: link)
-            if let sender = fresh.first(where: { $0.0.id == link.id }).flatMap({ Self.realSender($0.0, me: me) }) {
+            if let sender = threads[link.id].flatMap({ Self.realSender($0, me: me) }) {
                 suggestion.senderEmail = sender.email
                 suggestion.senderName = sender.name
             }
@@ -749,7 +897,8 @@ final class GmailSync: ObservableObject {
                 if let projectID, let project = projects.project(id: projectID) {
                     if sure && !(notFor[link.id] ?? []).contains(projectID) {
                         fileOnProject(link, projectID, deals: deals, projects: projects)
-                        return nil
+                        // Not every conversation passes the People check: one that didn't asks where it goes.
+                        if (projects.project(id: projectID)?.emails ?? []).contains(where: { $0.id == link.id }) { return nil }
                     }
                     // Not sure: Lens asks, with this project as its best guess.
                     suggestion.targetProjectID = project.id
@@ -761,15 +910,14 @@ final class GmailSync: ObservableObject {
                     suggestion.targetName = deal.title
                     return suggestion
                 }
-                if let project = projects.project(id: id) {
-                    suggestion.targetProjectID = project.id
-                    suggestion.targetName = project.name
-                    return suggestion
-                }
+                // Work, but Lens doesn't know which job: it asks.
+                return suggestion
+            default:
+                keepSetAside(link, thread: threads[link.id], me: me, why: "Lens didn't think it's work", byYou: false)
                 return nil
-            default: return nil
             }
         }
+        return (found, answered)
     }
 
     // MARK: the user's choices
@@ -779,6 +927,8 @@ final class GmailSync: ObservableObject {
     func add(_ s: EmailSuggestion) -> UUID? {
         guard let deals, let projects else { return nil }
         suggestions.removeAll { $0.id == s.id }
+        setAside.removeAll { $0.id == s.id }
+        ignored.remove(s.id)
         record(s, verdict: "added", reason: nil)
         defer { save() }
         let name = s.client.isEmpty ? s.person : s.client
@@ -808,10 +958,12 @@ final class GmailSync: ObservableObject {
 
     /// the user answered "Which project is this for?". The email goes there (and on its deal), and Lens
     /// remembers the people in it for next time.
-    func file(_ s: EmailSuggestion, into projectID: UUID) {
+    func file(_ s: EmailSuggestion, into projectID: UUID, verdict: String = "added", guessed: String? = nil) {
         guard let deals, let projects else { return }
         suggestions.removeAll { $0.id == s.id }
-        record(s, verdict: "added", reason: nil)
+        setAside.removeAll { $0.id == s.id }
+        ignored.remove(s.id)
+        record(s, verdict: verdict, reason: nil, guessed: guessed)
         projects.attachEmail(s.thread, to: projectID)
         if let deal = deals.deals.first(where: { $0.projectID == projectID }) { deals.attachEmail(s.thread, to: deal.id) }
         notFor[s.id]?.removeAll { $0 == projectID }
@@ -832,7 +984,7 @@ final class GmailSync: ObservableObject {
         }
         for raw in s.thread.people ?? [] {
             let a = GmailAPI.parseAddress(raw)
-            guard a.email.contains("@"), !PeopleStore.isAutomated(a.email), seen.insert(a.email).inserted else { continue }
+            guard a.email.contains("@"), !Senders.isAutomated(a.email), seen.insert(a.email).inserted else { continue }
             people.append(ProjectPerson(name: a.name, email: a.email, role: ""))
         }
         p.people = people.isEmpty ? nil : people
@@ -857,10 +1009,7 @@ final class GmailSync: ObservableObject {
     func notThisProject(_ threadID: String, from projectID: UUID) {
         guard let thread = unfile(threadID, from: projectID) else { return }
         notFor[threadID, default: []].append(projectID)
-        if !suggestions.contains(where: { $0.id == threadID }) {
-            suggestions.insert(EmailSuggestion(kind: .attach, person: thread.from, email: "", client: "", title: "", wants: "",
-                                               eventDate: nil, location: "", budget: "", source: "Email", thread: thread), at: 0)
-        }
+        if !suggestions.contains(where: { $0.id == threadID }) { suggestions.insert(attachSuggestion(thread), at: 0) }
         save()
     }
 
@@ -875,8 +1024,7 @@ final class GmailSync: ObservableObject {
     func move(_ threadID: String, from: UUID, to: UUID) {
         guard let thread = unfile(threadID, from: from) else { return }
         notFor[threadID, default: []].append(from)
-        file(EmailSuggestion(kind: .attach, person: thread.from, email: "", client: "", title: "", wants: "",
-                             eventDate: nil, location: "", budget: "", source: "Email", thread: thread), into: to)
+        file(attachSuggestion(thread), into: to, verdict: "moved it to \(projects?.project(id: to)?.name ?? "another project")")
     }
 
     private func unfile(_ threadID: String, from projectID: UUID) -> EmailThread? {
@@ -898,20 +1046,221 @@ final class GmailSync: ObservableObject {
     }
 
     func ignore(_ s: EmailSuggestion, reason: IgnoreReason? = nil, blockSender: Bool = false, blockDomain: Bool = false) {
-        suggestions.removeAll { $0.id == s.id }
+        let why = reason?.rawValue ?? (blockSender ? "Always ignore this sender" : blockDomain ? "Always ignore this domain" : nil)
+        // Off any project or deal it was on, and never filed there again.
+        if let deals, let projects {
+            for p in projects.projects where (p.emails ?? []).contains(where: { $0.id == s.id }) {
+                _ = unfile(s.id, from: p.id)
+                notFor[s.id, default: []].append(p.id)
+            }
+            for d in deals.deals where (d.emails ?? []).contains(where: { $0.id == s.id }) { deals.removeEmail(s.id, from: d.id) }
+        }
         ignored.insert(s.id)
-        record(s, verdict: "ignored", reason: reason?.rawValue
-               ?? (blockSender ? "Always ignore this sender" : blockDomain ? "Always ignore this domain" : nil))
+        record(s, verdict: "said it is not work", reason: why)
         if let email = senderAddress(of: s) {
             if blockSender, !blockedSenders.contains(email) { blockedSenders.append(email) }
             if blockDomain, let d = Self.domain(of: email), !blockedDomains.contains(d) { blockedDomains.append(d) }
         }
+        keepSetAside(s.thread, thread: nil, me: logins?.ownerEmail ?? "",
+                     why: why.map { "You said it isn't work (\($0.lowercased()))" } ?? "You said it isn't work", byYou: true,
+                     sender: (s.senderName ?? s.person, s.senderEmail ?? s.email))
         // Drop other waiting suggestions from what was just blocked.
         suggestions.removeAll { other in
             guard let e = senderAddress(of: other) else { return false }
             return blockedSenders.contains(e) || (Self.domain(of: e).map(blockedDomains.contains) ?? false)
         }
         save()
+    }
+
+    /// A conversation as a "Which project is this for?" suggestion.
+    func attachSuggestion(_ link: EmailThread, sender: (name: String, email: String)? = nil) -> EmailSuggestion {
+        var s = EmailSuggestion(kind: .attach, person: sender?.name ?? link.from, email: "", client: "", title: "", wants: "",
+                                eventDate: nil, location: "", budget: "", source: "Email", thread: link)
+        s.senderName = sender?.name
+        s.senderEmail = (sender?.email).flatMap { $0.isEmpty ? nil : $0 }
+        return s
+    }
+
+    // MARK: The Email home
+
+    /// Every work conversation, in the four groups of the Email page, newest first.
+    struct Inbox {
+        var inquiries: [EmailItem] = []
+        /// The last message is from someone else and she hasn't replied (or said no reply is needed).
+        var waitingOnYou: [EmailItem] = []
+        /// She wrote last.
+        var waitingOnThem: [EmailItem] = []
+        /// On a project, nothing waiting.
+        var filed: [EmailItem] = []
+    }
+
+    /// How long a conversation counts as waiting. Older ones are under Filed.
+    static let waitingDays = 30
+
+    func inbox() -> Inbox {
+        var box = Inbox()
+        var unsorted: [EmailItem] = []
+        for s in suggestions {
+            switch s.kind {
+            case .inquiry, .project: box.inquiries.append(EmailItem(thread: s.thread, suggestion: s))
+            case .attach: unsorted.append(EmailItem(thread: s.thread, suggestion: s))
+            }
+        }
+        var onFile: [String: EmailItem] = [:]
+        for p in projects?.projects ?? [] where p.stage != .archived {
+            for t in p.emails ?? [] where (onFile[t.id]?.thread.lastDate ?? .distantPast) < t.lastDate {
+                onFile[t.id] = EmailItem(thread: t, projectID: p.id, place: p.name)
+            }
+        }
+        for d in deals?.deals ?? [] where d.stage != .lost {
+            for t in d.emails ?? [] where onFile[t.id] == nil {
+                let p = d.projectID.flatMap { projects?.project(id: $0) }
+                onFile[t.id] = EmailItem(thread: t, projectID: p?.id, dealID: d.id, place: p?.name ?? (d.title.isEmpty ? d.client : d.title))
+            }
+        }
+        let asked = Set(unsorted.map(\.id) + box.inquiries.map(\.id))
+        let parked = Set(setAside.map(\.id))
+        let cutoff = Date().addingTimeInterval(-Double(Self.waitingDays) * 86400)
+        // Not on a project yet: always waiting, so she decides where it goes.
+        for item in unsorted {
+            if item.fromYou { box.waitingOnThem.append(item) } else { box.waitingOnYou.append(item) }
+        }
+        for item in onFile.values where !asked.contains(item.id) && !parked.contains(item.id) {
+            let recent = item.thread.lastDate > cutoff
+            let answered = handled[item.id].map { $0 >= item.thread.lastDate } ?? false
+            if !recent || answered { box.filed.append(item) }
+            else if item.fromYou { box.waitingOnThem.append(item) }
+            else { box.waitingOnYou.append(item) }
+        }
+        box.inquiries.sort { $0.thread.lastDate > $1.thread.lastDate }
+        box.waitingOnYou.sort { $0.thread.lastDate > $1.thread.lastDate }
+        box.waitingOnThem.sort { $0.thread.lastDate > $1.thread.lastDate }
+        box.filed.sort { $0.thread.lastDate > $1.thread.lastDate }
+        return box
+    }
+
+    /// New inquiries plus conversations waiting on her: the number on the top bar.
+    var needsYou: Int {
+        let box = inbox()
+        return box.inquiries.count + box.waitingOnYou.count
+    }
+
+    /// One short line on what the conversation says: the work check's line, the history summary's first
+    /// sentence, or the start of the latest message.
+    func line(for item: EmailItem, history: EmailHistory) -> String {
+        if let s = item.suggestion, s.kind != .attach, !s.wants.isEmpty { return s.wants }
+        if let l = lines[item.id], !l.isEmpty { return l }
+        if let s = history.summary(for: item.id)?.summary {
+            let first = s.split(separator: ".", maxSplits: 1).first.map(String.init) ?? s
+            return first.trimmingCharacters(in: .whitespaces) + "."
+        }
+        return item.thread.snippet
+    }
+
+    /// Who a reply goes to: the last person who wrote (or the client in a form email).
+    func replyAddress(for item: EmailItem) -> String {
+        if let s = item.suggestion, s.kind != .attach, s.email.contains("@") { return s.email }
+        if let e = replyTo[item.id] { return e }
+        let everyone = Self.emails(in: item.thread)
+        return everyone.first { !Senders.isAutomated($0) } ?? everyone.first ?? ""
+    }
+
+    /// The conversation came from Instagram, Facebook or LinkedIn, so it's answered there, not in Gmail.
+    func isSocialMessage(_ item: EmailItem) -> Bool {
+        if item.id.contains(":") { return true }
+        return ["Instagram", "Facebook", "LinkedIn"].contains(item.suggestion?.source ?? "")
+    }
+
+    /// Move: the conversation goes on this project (and its deal), off wherever it was. Lens remembers the people.
+    func move(_ item: EmailItem, to projectID: UUID) {
+        guard let projects, projects.project(id: projectID) != nil else { return }
+        takeOffOthers(item.id, keeping: projectID)
+        let name = projects.project(id: projectID)?.name ?? "another project"
+        file(item.suggestion ?? attachSuggestion(item.thread, sender: senderOf(item)), into: projectID,
+             verdict: item.projectID == nil ? "said it belongs to \(name)" : "moved it to \(name)")
+    }
+
+    /// Turns a conversation into a new lead (a project at its Quoting step). Returns the new deal.
+    @discardableResult
+    func newLead(from item: EmailItem) -> UUID? {
+        takeOffOthers(item.id, keeping: nil)
+        var s = item.suggestion ?? attachSuggestion(item.thread, sender: senderOf(item))
+        if s.kind != .project { s.kind = .inquiry }
+        if !s.email.contains("@") { s.email = replyAddress(for: item) }
+        if s.person.isEmpty || s.person == "You" { s.person = senderOf(item).name }
+        if s.wants.isEmpty { s.wants = lines[item.id] ?? item.thread.snippet }
+        return add(s)
+    }
+
+    /// She has dealt with it, no answer needed. It moves to Filed until someone writes again.
+    func noReplyNeeded(_ item: EmailItem) {
+        handled[item.id] = item.thread.lastDate
+        if handled.count > 3000, let oldest = handled.min(by: { $0.value < $1.value })?.key { handled.removeValue(forKey: oldest) }
+        save()
+    }
+
+    /// Not work, from any group: the conversation goes under Set aside, and Lens learns from it.
+    func notWork(_ item: EmailItem, reason: IgnoreReason? = nil, blockSender: Bool = false, blockDomain: Bool = false) {
+        var s = item.suggestion ?? attachSuggestion(item.thread, sender: senderOf(item))
+        if s.senderEmail == nil, let e = replyTo[item.id] { s.senderEmail = e }
+        ignore(s, reason: reason, blockSender: blockSender, blockDomain: blockDomain)
+    }
+
+    /// The suggestion behind a row, for the Not work menu's "always ignore" choices.
+    func suggestion(for item: EmailItem) -> EmailSuggestion {
+        var s = item.suggestion ?? attachSuggestion(item.thread, sender: senderOf(item))
+        if s.senderEmail == nil, let e = replyTo[item.id] { s.senderEmail = e }
+        return s
+    }
+
+    enum RescueTo { case project(UUID), newInquiry }
+
+    /// "It's work" on something set aside: it comes back where she says, and Lens remembers that sender matters.
+    func rescue(_ item: SetAsideEmail, to place: RescueTo) {
+        setAside.removeAll { $0.id == item.id }
+        ignored.remove(item.id)
+        if !item.senderEmail.isEmpty {
+            trusted.insert(item.senderEmail)
+            blockedSenders.removeAll { $0 == item.senderEmail }
+        }
+        var s = attachSuggestion(item.thread, sender: (item.senderName, item.senderEmail))
+        let guessed = item.byYou == true ? "she had said it is not work" : "set it aside as not work (\(item.why))"
+        switch place {
+        case .project(let id):
+            let name = projects?.project(id: id)?.name ?? "a project"
+            file(s, into: id, verdict: "said it is work: it belongs to \(name)", guessed: guessed)
+        case .newInquiry:
+            s.kind = .inquiry
+            s.person = item.senderName
+            s.client = item.senderName
+            s.email = replyTo[item.id] ?? item.senderEmail
+            s.wants = lines[item.id] ?? item.thread.snippet
+            suggestions.insert(s, at: 0)
+            record(s, verdict: "said it is a new inquiry", reason: nil, guessed: guessed)
+        }
+        save()
+    }
+
+    private func senderOf(_ item: EmailItem) -> (name: String, email: String) {
+        let email = replyTo[item.id] ?? Self.emails(in: item.thread).first ?? ""
+        let name = item.thread.from == "You"
+            ? (item.thread.people?.first.map { GmailAPI.parseAddress($0).name } ?? email)
+            : item.thread.from
+        return (name, email)
+    }
+
+    /// Off every project and deal except `keeping` (and off the waiting suggestions and Set aside).
+    private func takeOffOthers(_ threadID: String, keeping: UUID?) {
+        guard let deals, let projects else { return }
+        for p in projects.projects where p.id != keeping && (p.emails ?? []).contains(where: { $0.id == threadID }) {
+            _ = unfile(threadID, from: p.id)
+            notFor[threadID, default: []].append(p.id)
+        }
+        for d in deals.deals where (keeping == nil || d.projectID != keeping) && (d.emails ?? []).contains(where: { $0.id == threadID }) {
+            deals.removeEmail(threadID, from: d.id)
+        }
+        setAside.removeAll { $0.id == threadID }
+        ignored.remove(threadID)
     }
 
     func unblockSender(_ email: String) { blockedSenders.removeAll { $0 == email }; save() }
@@ -921,22 +1270,18 @@ final class GmailSync: ObservableObject {
     static let mailProviders: Set<String> = ["gmail.com", "googlemail.com", "icloud.com", "me.com", "mac.com", "yahoo.com",
                                              "outlook.com", "hotmail.com", "live.com", "msn.com", "aol.com", "proton.me", "protonmail.com"]
 
-    static func domain(of email: String) -> String? {
-        guard let at = email.lastIndex(of: "@") else { return nil }
-        let d = String(email[email.index(after: at)...]).lowercased()
-        return d.isEmpty ? nil : d
-    }
+    static func domain(of email: String) -> String? { Senders.domain(of: email) }
 
-    /// The sender address a user can choose to block, or nil when it shouldn't be offered. Lead emails from
-    /// directories and website forms are never offered: they come from no-reply addresses shared by every lead.
+    /// The sender address a user can choose to block, or nil when it shouldn't be offered.
     func senderAddress(of s: EmailSuggestion) -> String? {
         guard let e = s.senderEmail, !e.isEmpty else { return nil }
         return e
     }
 
+    /// Lead emails from directories and website forms are never offered: they come from no-reply addresses shared by every lead.
     func canBlockSender(_ s: EmailSuggestion) -> Bool {
         guard let e = senderAddress(of: s) else { return false }
-        return !Self.isLeadSender(e)
+        return !Senders.isLeadSender(e)
     }
 
     /// The domain to offer "Always ignore", or nil for personal mail providers, directories and Instagram/Facebook.
@@ -945,17 +1290,12 @@ final class GmailSync: ObservableObject {
         return d
     }
 
-    private static func isLeadSender(_ email: String) -> Bool {
-        guard let d = domain(of: email) else { return false }
-        return leadSenders.contains { d == $0.domain || d.hasSuffix("." + $0.domain) }
-    }
-
     /// The person who wrote to the user: the From of the first message that isn't hers. Never Reply-To.
     static func realSender(_ thread: GmailAPI.Thread, me: String) -> (name: String, email: String)? {
         let mine = me.lowercased()
         for m in thread.messages {
             let a = GmailAPI.parseAddress(m.from)
-            if a.email.isEmpty || a.email == mine { continue }
+            if a.email.isEmpty || a.email == mine || isOwn(a.email) { continue }
             return a
         }
         return nil
@@ -965,222 +1305,17 @@ final class GmailSync: ObservableObject {
     /// From address counts, so lead emails from directories (no-reply addresses) are never blocked this way.
     private func isBlocked(_ thread: GmailAPI.Thread, me: String) -> Bool {
         guard !blockedSenders.isEmpty || !blockedDomains.isEmpty,
-              let sender = Self.realSender(thread, me: me) else { return false }
+              let sender = Self.realSender(thread, me: me), !trusted.contains(sender.email) else { return false }
         if blockedSenders.contains(sender.email) { return true }
         if let d = Self.domain(of: sender.email), blockedDomains.contains(where: { d == $0 || d.hasSuffix("." + $0) }) { return true }
         return false
     }
 
-    /// Sent by a machine (no-reply, notifications, receipts, newsletters, app alerts), not a person. Never work,
-    /// except website forms and directories, whose lead emails come from no-reply addresses.
-    /// Kept strict on purpose: a real client's address must never match, so only plain robot names and
-    /// sending-only services count (not whole companies, which can be clients).
-    static func isMachine(_ email: String) -> Bool {
-        let e = email.lowercased()
-        guard !isLeadSender(e), let at = e.lastIndex(of: "@") else { return false }
-        let local = String(e[..<at]), domain = String(e[e.index(after: at)...])
-        let robotWords = ["noreply", "no-reply", "no_reply", "donotreply", "do-not-reply", "do_not_reply",
-                          "notification", "mailer-daemon", "postmaster", "bounce", "newsletter", "digest"]
-        if robotWords.contains(where: local.contains) { return true }
-        let robotNames: Set<String> = ["news", "notify", "alerts", "alert", "updates", "billing", "invoice", "invoices",
-                                       "receipts", "receipt", "orders", "marketing", "automated", "support"]
-        if robotNames.contains(local) { return true }
-        let senders = ["github.com", "mcsv.net", "sendgrid.net", "mailgun.org", "amazonses.com",
-                       "hubspotemail.net", "klaviyomail.com", "calendar.google.com", "substack.com", "accounts.google.com"]
-        return senders.contains { domain == $0 || domain.hasSuffix("." + $0) }
-    }
-
-    private func isFromMachine(_ thread: GmailAPI.Thread, me: String) -> Bool {
-        guard let sender = Self.realSender(thread, me: me) else { return false }
-        return Self.isMachine(sender.email)
-    }
-
-    private func record(_ s: EmailSuggestion, verdict: String, reason: String?) {
+    private func record(_ s: EmailSuggestion, verdict: String, reason: String?, guessed: String? = nil) {
         decisions.append(EmailDecision(senderEmail: s.senderEmail ?? s.email, senderName: s.senderName ?? s.person,
-                                       subject: s.thread.subject, source: s.source, kind: s.kind.rawValue,
+                                       subject: s.thread.subject, source: s.source, kind: guessed ?? s.kind.rawValue,
                                        verdict: verdict, reason: reason, date: Date()))
-        if decisions.count > 200 { decisions.removeFirst(decisions.count - 200) }
-    }
-
-    // MARK: Teach Lens
-
-    /// One recent conversation in "Teach Lens", with what Lens did with it, so the user can say if that was right.
-    struct TeachCard: Identifiable, Hashable {
-        enum Take: Hashable {
-            case onProject(UUID, String)
-            case onDeal(UUID, String)
-            case waiting(EmailSuggestion.Kind, String?)
-            case leftOut
-            case notSorted
-        }
-        let thread: EmailThread
-        let senderName: String
-        let senderEmail: String
-        let take: Take
-        var id: String { thread.id }
-
-        /// What Lens did, as Claude reads it when sorting.
-        var guess: String {
-            switch take {
-            case .onProject(_, let name), .onDeal(_, let name): return "put it on \(name)"
-            case .waiting(.inquiry, _): return "suggested it as a new inquiry"
-            case .waiting(.project, _): return "suggested it as booked work"
-            case .waiting(.attach, let name): return name.map { "asked if it belongs to \($0)" } ?? "asked which job it is for"
-            case .leftOut: return "left it out as not work"
-            case .notSorted: return "had not sorted it yet"
-            }
-        }
-    }
-
-    /// What the user said about a card.
-    enum TeachAnswer {
-        case right
-        case inquiry
-        case project
-        case belongsToProject(UUID)
-        case belongsToDeal(UUID)
-        case notWork(IgnoreReason?, blockSender: Bool, blockDomain: Bool)
-    }
-
-    /// Reads the last month of email and hands over the conversations to sort, skipping ones already gone
-    /// through, ignored or blocked. First come emails from people Lens doesn't know yet, including ones it left
-    /// out (a missed inquiry is the worst miss), then what Lens treated as work, then a few more it left out.
-    /// Hands each card over as soon as it's read, so the first shows straight away.
-    func teachCards(limit: Int = 40, found: @escaping (TeachCard) -> Void) async throws {
-        guard ready, let logins, let deals, let projects else { return }
-        let token = try await logins.googleAccessToken()
-        let me = logins.ownerEmail
-        let skip = "newer_than:30d -in:chats -in:spam -in:trash"
-        var ids = try await GmailAPI.threadIDs(
-            matching: "\(skip) -category:promotions -category:social -category:updates -category:forums", max: 100, token: token)
-        // Website forms and directories sometimes land in Updates: keep those.
-        let leadQuery = Self.leadSenders.map { "from:\($0.domain)" }.joined(separator: " ")
-        for extra in try await GmailAPI.threadIDs(matching: "\(skip) {\(leadQuery)}", max: 20, token: token)
-            where !ids.contains(where: { $0.id == extra.id }) {
-            ids.append(extra)
-        }
-        // Everyone already on a project or inquiry: their emails aren't a first contact.
-        var known = Set(remembered.keys.map { String($0.dropFirst("person:".count)) })
-        for p in projects.projects { for person in p.people ?? [] { known.insert(person.email.lowercased()) } }
-        for d in deals.deals { for c in d.contacts { known.insert(c.email.lowercased()) } }
-        var count = 0
-        var work: [TeachCard] = []
-        var leftOut: [TeachCard] = []
-        for item in ids where !taught.contains(item.id) && !ignored.contains(item.id) {
-            guard count < limit else { break }
-            try Task.checkCancellation()
-            let thread = try await GmailAPI.thread(item.id, token: token)
-            guard !thread.messages.isEmpty, !Self.isSocial(thread), !isBlocked(thread, me: me), !isFromMachine(thread, me: me),
-                  let sender = Self.realSender(thread, me: me) else { continue }
-            let link = threadLink(thread, me: me)
-            let take = take(on: link.id, deals: deals, projects: projects)
-            let card = TeachCard(thread: link, senderName: sender.name, senderEmail: sender.email, take: take)
-            let newPerson = !known.contains(sender.email.lowercased())
-            if newPerson && (take == .leftOut || take == .notSorted || { if case .waiting = take { return true }; return false }()) {
-                found(card)
-                count += 1
-            } else if take == .leftOut || take == .notSorted {
-                leftOut.append(card)
-            } else {
-                work.append(card)
-            }
-        }
-        // Then what Lens treated as work, then a few it left out, so she sees both kinds of mistake.
-        for card in work where count < limit { found(card); count += 1 }
-        for card in leftOut.prefix(10) where count < limit { found(card); count += 1 }
-    }
-
-    private func take(on id: String, deals: DealStore, projects: ProjectStore) -> TeachCard.Take {
-        if let p = projects.projects.first(where: { ($0.emails ?? []).contains { $0.id == id } }) { return .onProject(p.id, p.name) }
-        if let d = deals.deals.first(where: { ($0.emails ?? []).contains { $0.id == id } }) {
-            return .onDeal(d.id, d.title.isEmpty ? d.client : d.title)
-        }
-        if let s = suggestions.first(where: { $0.id == id }) { return .waiting(s.kind, s.targetName) }
-        return seen[id] != nil ? .leftOut : .notSorted
-    }
-
-    /// The sender and domain the user may choose to always ignore for a card (never directories or mail providers).
-    func blockable(_ card: TeachCard) -> (sender: String?, domain: String?) {
-        let s = teachSuggestion(card)
-        return (canBlockSender(s) ? card.senderEmail : nil, blockableDomain(s))
-    }
-
-    private func teachSuggestion(_ card: TeachCard) -> EmailSuggestion {
-        var s = suggestions.first(where: { $0.id == card.id })
-            ?? EmailSuggestion(kind: .inquiry, person: card.senderName, email: card.senderEmail, client: "", title: "", wants: "",
-                               eventDate: nil, location: "", budget: "", source: "Email", thread: card.thread)
-        s.senderEmail = card.senderEmail
-        s.senderName = card.senderName
-        return s
-    }
-
-    /// Does what the user said (moves the email, takes it off, or puts it on Pipeline) and keeps the answer,
-    /// with Lens's guess and her note, so the next sorting follows it.
-    func teach(_ card: TeachCard, _ answer: TeachAnswer, note: String = "") {
-        guard let deals, let projects else { return }
-        taught.insert(card.id)
-        let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        var s = teachSuggestion(card)
-
-        func takeOff() {
-            switch card.take {
-            case .onProject(let id, _):
-                _ = unfile(card.id, from: id)
-                notFor[card.id, default: []].append(id)
-            case .onDeal(let id, _):
-                deals.removeEmail(card.id, from: id)
-            default: break
-            }
-            suggestions.removeAll { $0.id == card.id }
-        }
-        func keep(_ verdict: String, _ reason: String? = nil) {
-            let why = [reason, note.isEmpty ? nil : note].compactMap { $0 }.joined(separator: ". ")
-            decisions.append(EmailDecision(senderEmail: card.senderEmail, senderName: card.senderName, subject: card.thread.subject,
-                                           source: "Email", kind: card.guess, verdict: verdict,
-                                           reason: why.isEmpty ? nil : why, date: Date()))
-            if decisions.count > 300 { decisions.removeFirst(decisions.count - 300) }
-        }
-
-        switch answer {
-        case .right:
-            keep("right")
-        case .inquiry, .project:
-            takeOff()
-            ignored.remove(card.id)
-            s.kind = { if case .project = answer { return .project } else { return .inquiry } }()
-            s.targetDealID = nil; s.targetProjectID = nil; s.targetName = nil
-            suggestions.insert(s, at: 0)
-            keep(s.kind == .project ? "said it is booked work" : "said it is a new inquiry")
-        case .belongsToProject(let id):
-            if case .onProject(let current, _) = card.take, current == id { keep("right"); break }
-            takeOff()
-            projects.attachEmail(card.thread, to: id)
-            if let deal = deals.deals.first(where: { $0.projectID == id }) { deals.attachEmail(card.thread, to: deal.id) }
-            notFor[card.id]?.removeAll { $0 == id }
-            for e in Self.emails(in: card.thread) { remembered["person:" + e] = id }
-            keep("said it belongs to \(projects.project(id: id)?.name ?? "another project")")
-        case .belongsToDeal(let id):
-            if case .onDeal(let current, _) = card.take, current == id { keep("right"); break }
-            takeOff()
-            deals.attachEmail(card.thread, to: id)
-            let deal = deals.deal(id: id)
-            keep("said it belongs to \(deal.map { $0.title.isEmpty ? $0.client : $0.title } ?? "another deal")")
-        case .notWork(let reason, let blockSender, let blockDomain):
-            takeOff()
-            ignored.insert(card.id)
-            let (sender, domain) = blockable(card)
-            if blockSender, let sender, !blockedSenders.contains(sender) { blockedSenders.append(sender) }
-            if blockDomain, let domain, !blockedDomains.contains(domain) { blockedDomains.append(domain) }
-            if blockSender || blockDomain {
-                suggestions.removeAll { other in
-                    guard let e = senderAddress(of: other) else { return false }
-                    return blockedSenders.contains(e) || (Self.domain(of: e).map(blockedDomains.contains) ?? false)
-                }
-            }
-            keep("said it is not work", reason?.rawValue
-                 ?? (blockSender ? "Always ignore this sender" : blockDomain ? "Always ignore this domain" : nil))
-        }
-        save()
+        if decisions.count > 300 { decisions.removeFirst(decisions.count - 300) }
     }
 
     // MARK: Saving (gmail.json; only thread ids and what the user will see, never passwords)
@@ -1196,6 +1331,13 @@ final class GmailSync: ObservableObject {
         var blockedSenders: [String]?
         var blockedDomains: [String]?
         var taught: [String]?
+        // Added for the Email home. Optional so older files still load.
+        var setAside: [SetAsideEmail]?
+        var lines: [String: String]?
+        var handled: [String: Date]?
+        var replyTo: [String: String]?
+        var trusted: [String]?
+        var pagedSince: Date?
     }
 
     private func load() {
@@ -1213,6 +1355,12 @@ final class GmailSync: ObservableObject {
         blockedSenders = saved.blockedSenders ?? []
         blockedDomains = saved.blockedDomains ?? []
         taught = Set(saved.taught ?? [])
+        setAside = saved.setAside ?? []
+        lines = saved.lines ?? [:]
+        handled = saved.handled ?? [:]
+        replyTo = saved.replyTo ?? [:]
+        trusted = Set(saved.trusted ?? [])
+        pagedSince = saved.pagedSince
         // Once: in Teach Lens, Return in the note box used to press "That's right", so a note saying "no" was
         // saved as a yes. Those answers mean "not work".
         if !UserDefaults.standard.bool(forKey: "teachReturnFix.v1") {
@@ -1225,7 +1373,7 @@ final class GmailSync: ObservableObject {
             if fixed { save() }
         }
         // Suggestions from machines (app alerts, receipts) that got through before Lens knew better.
-        suggestions.removeAll { s in s.senderEmail.map(Self.isMachine) ?? false }
+        suggestions.removeAll { s in s.senderEmail.map(Senders.isRobot) ?? false }
     }
 
     /// A note that says no ("no", "nope", "na", "not it", "not relevant").
@@ -1238,15 +1386,24 @@ final class GmailSync: ObservableObject {
     }
 
     private func save() {
-        // Gmail only searches the last three weeks, so older bookkeeping can go once the lists get long.
-        if seen.count > 3000 { seen = [:] }
+        // Each read starts where the last began, so older bookkeeping can go once the lists get long.
+        if seen.count > 8000 { seen = [:] }
+        // Lines and reply addresses only matter for conversations Lens still shows.
+        if lines.count > 4000 || replyTo.count > 4000 {
+            var keep = Set(suggestions.map(\.id) + setAside.map(\.id))
+            for p in projects?.projects ?? [] { for t in p.emails ?? [] { keep.insert(t.id) } }
+            for d in deals?.deals ?? [] { for t in d.emails ?? [] { keep.insert(t.id) } }
+            lines = lines.filter { keep.contains($0.key) }
+            replyTo = replyTo.filter { keep.contains($0.key) }
+        }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = .prettyPrinted
         let saved = Saved(suggestions: suggestions, ignored: Array(ignored.suffix(3000)), seen: seen, lastChecked: lastChecked,
                           remembered: remembered, notFor: notFor,
                           decisions: decisions, blockedSenders: blockedSenders, blockedDomains: blockedDomains,
-                          taught: Array(taught.suffix(3000)))
+                          taught: Array(taught.suffix(3000)), setAside: setAside, lines: lines, handled: handled,
+                          replyTo: replyTo, trusted: Array(trusted), pagedSince: pagedSince)
         if let data = try? encoder.encode(saved) { try? data.write(to: DealStore.url("gmail.json"), options: .atomic) }
     }
 }

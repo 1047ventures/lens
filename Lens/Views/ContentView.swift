@@ -4,6 +4,7 @@ import Combine
 enum SidebarSection: String, CaseIterable, Identifiable {
     case today = "Today"
     case pipeline = "Pipeline"
+    case email = "Email"
     case people = "People"
     case projects = "Projects"
     case footage = "Library"
@@ -19,6 +20,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         switch self {
         case .today: return "sun.max"
         case .pipeline: return "line.3.horizontal.decrease"
+        case .email: return "envelope"
         case .people: return "person.2"
         case .projects: return "folder"
         case .footage: return "photo.stack"
@@ -173,6 +175,7 @@ struct ContentView: View {
                 switch navigator.section ?? .today {
                 case .today: TodayView()
                 case .pipeline: ProjectsView()
+                case .email: EmailView()
                 case .people: PeopleView()
                 case .projects: ProjectsView()
                 case .footage: FootageView()

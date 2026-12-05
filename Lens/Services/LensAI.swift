@@ -198,7 +198,9 @@ final class LensAI: ObservableObject {
     You read email conversations of a freelance filmmaker and videographer (Emma, emma_email) to build her \
     business records. For each conversation decide is_work: true when it's about her film or video work \
     (inquiries, clients, collaborators, crew, vendors, bookings, quotes, projects), false for personal mail, \
-    newsletters, receipts, logins and admin. For work conversations give: the main other person (name, email, \
+    newsletters, receipts, logins and admin. When a conversation has emma_said, that is what she told Lens: \
+    follow it for is_work. emma_rules and emma_past_choices are what she taught Lens about her email; follow them \
+    over your own judgement. For work conversations give: the main other person (name, email, \
     phone, company, role such as Client, Director, Producer, Crew, Vendor) using signatures for phone and \
     company; the client or company the work is for; kind_of_work (Wedding, Documentary, Brand film, Event, \
     Music video, Commercial, Other); a summary of two to four sentences of what was discussed; decisions as \
@@ -325,7 +327,13 @@ final class LensAI: ObservableObject {
     /// One request, separate from the Ask Lens chat; the answer comes back as JSON matching `emailSchema`.
     /// Nothing is changed here. GmailSync files a conversation by itself only when Claude is sure it belongs
     /// to a project already in Lens; everything else waits for the user.
-    func sortEmails(_ payload: String) async throws -> [[String: Any]] {
+    /// `context` (her projects, rules and past choices) is the same for every batch in one check, so it is
+    /// cached; only `conversations` changes.
+    func sortEmails(context: String, conversations: String) async throws -> [[String: Any]] {
+        let payload: [[String: Any]] = [
+            ["type": "text", "text": context, "cache_control": ["type": "ephemeral"]],
+            ["type": "text", "text": conversations],
+        ]
         guard let answer = try await structured(system: Self.emailPrompt, schema: Self.emailSchema, payload: payload) else {
             throw AIError("Claude's answer about your email didn't come through. Lens will try again later.")
         }
@@ -542,8 +550,14 @@ final class LensAI: ObservableObject {
     - "existing": about a deal or project already in Lens. Put its id in existing_id.
       sure: true only when it clearly belongs to that one deal or project and to no other. When two could fit,
       or the link is a guess, set sure to false. For every other kind, sure is false.
-    - "other": everything else (newsletters, receipts, personal mail, notifications, spam, her own reminders).
-    When unsure between inquiry or project and other, choose other. Never invent details: use "" when unknown.
+    - "other": not work (newsletters, receipts, personal mail, notifications, spam, her own reminders).
+    Every conversation in conversations gets exactly one answer. Role addresses (support@, billing@, orders@, info@) and \
+    mail from the Promotions, Social or Updates tabs can still be work: a vendor, a client's office, a booking, a payment \
+    for a job. Judge by what it says. mailing_list: true only means it was sent to a list.
+    When unsure between inquiry or project and other, choose other, unless it looks like a person asking to hire the \
+    owner: a missed inquiry is the worst mistake. Never invent details: use "" when unknown.
+    summary: for every kind, one short plain line (under 15 words) on what the latest message says or asks, like \
+    "Asks if you're free on June 14 and for a price" or "Receipt for a lens rental". No em dashes.
     emma_rules are things the owner told Lens; follow them over your own judgement. emma_past_choices show what Lens \
     did (lens_guessed) and what she said (she): added, ignored, right, or a correction such as "said it is not work" or \
     "said it belongs to X", with her reason or note when she gave one. Never repeat a mistake she corrected, and treat \
@@ -575,9 +589,10 @@ final class LensAI: ObservableObject {
                         "location": ["type": "string"],
                         "budget": ["type": "string"],
                         "source": ["type": "string"],
+                        "summary": ["type": "string"],
                     ],
                     "required": ["thread_id", "kind", "existing_id", "sure", "person", "email", "client", "title", "wants",
-                                 "event_date", "location", "budget", "source"],
+                                 "event_date", "location", "budget", "source", "summary"],
                     "additionalProperties": false,
                 ],
             ],
@@ -1501,6 +1516,7 @@ final class LensAI: ObservableObject {
             parts.append("Looking at project \"\(p.name)\" (project_id \(p.id.uuidString))")
         }
         switch navigator.section {
+        case .email: parts.append("Email shows her incoming mail by what needs her: New inquiries, Waiting on you (someone wrote and she hasn't answered), Waiting on them (she wrote last), Filed, and Set aside (judged not work, with It's work to rescue). Reply there puts a draft in Gmail; Lens never sends")
         case .footage: parts.append("The Library lists her drives, Mac and Photos; use get_library and search_library for what's there")
         case .gear: parts.append("Gear lists her kit; use get_gear")
         case .money: parts.append("Money shows her books; use get_money")

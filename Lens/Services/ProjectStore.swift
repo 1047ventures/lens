@@ -133,7 +133,7 @@ final class ProjectStore: ObservableObject {
             var found: [String: (name: String, count: Int)] = [:]
             func note(_ name: String, _ email: String, _ counted: inout Set<String>) {
                 let e = email.lowercased()
-                guard e.contains("@"), !PeopleStore.isAutomated(e), counted.insert(e).inserted else { return }
+                guard e.contains("@"), !Senders.isAutomated(e), counted.insert(e).inserted else { return }
                 let current = found[e]
                 let better = (current?.name ?? e) == e ? name : current!.name
                 found[e] = (better, (current?.count ?? 0) + 1)
@@ -370,7 +370,7 @@ enum ProjectRelevance {
     static func personEmails(_ p: Project) -> Set<String> {
         let own = mine.union([me.lowercased()])
         return Set((p.people ?? []).map { $0.email.lowercased().trimmingCharacters(in: .whitespaces) }
-            .filter { $0.contains("@") && !own.contains($0) && !PeopleStore.isAutomated($0) })
+            .filter { $0.contains("@") && !own.contains($0) && !Senders.isAutomated($0) })
     }
 
     /// The email addresses in a conversation.
@@ -413,7 +413,7 @@ enum ProjectRelevance {
             guard !UserDefaults.standard.bool(forKey: key) else { continue }
             UserDefaults.standard.set(true, forKey: key)
             let added = (p.autoFiled ?? []).filter { $0.kind == .person }.map { $0.itemID.lowercased() }
-            for person in p.people ?? [] where added.contains(person.email.lowercased()) || PeopleStore.isAutomated(person.email) {
+            for person in p.people ?? [] where added.contains(person.email.lowercased()) || Senders.isAutomated(person.email) {
                 projects.removePerson(person, from: p.id)
             }
             tidy(projects, projectID: p.id)

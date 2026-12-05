@@ -82,7 +82,7 @@ struct PipelineView: View {
                     Button("New inquiry") { showNew = true }
                         .buttonStyle(PrimaryButtonStyle())
                 }
-                EmailSuggestionsPanel(place: .pipeline)
+                EmailPointer()
                 UnmatchedNotesPanel()
                 if !anyOpen {
                     VStack(alignment: .leading, spacing: 8) {
@@ -188,7 +188,7 @@ struct PipelineView: View {
                         .buttonStyle(PrimaryButtonStyle())
                 }
 
-                EmailSuggestionsPanel(place: .pipeline)
+                EmailPointer()
                 UnmatchedNotesPanel()
 
                 ScrollView(.horizontal, showsIndicators: false) {

@@ -22,7 +22,7 @@ extension ProjectStore {
         switch d.kind {
         case .person:
             let e = (d.email ?? "").lowercased()
-            if e.contains("@") && (GmailSync.isOwn(e) || PeopleStore.isAutomated(e) || (p.notPeople ?? []).contains(e)) { return }
+            if e.contains("@") && (GmailSync.isOwn(e) || Senders.isAutomated(e) || (p.notPeople ?? []).contains(e)) { return }
             if (p.people ?? []).contains(where: { (!e.isEmpty && $0.email.lowercased() == e) || $0.name.lowercased() == d.value.lowercased() }) { return }
         case .location:
             if p.location.lowercased().contains(d.value.lowercased()) { return }
@@ -244,7 +244,7 @@ struct ProjectPeopleTab: View {
         var found: [String: (name: String, count: Int)] = [:]
         func note(_ name: String, _ email: String) {
             let e = email.lowercased()
-            guard e.contains("@"), e != me, !known.contains(e), !PeopleStore.isAutomated(e),
+            guard e.contains("@"), e != me, !known.contains(e), !Senders.isAutomated(e),
                   !["noreply", "no-reply", "donotreply", "notifications", "calendar-notification", "mailer-daemon"].contains(where: e.contains),
                   !e.hasSuffix("zoom.us") else { return }
             let current = found[e]

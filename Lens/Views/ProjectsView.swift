@@ -64,11 +64,6 @@ struct ProjectsView: View {
         .fixedSize()
     }
 
-    /// Emails waiting for her say-so before they become projects.
-    private var waitingEmails: Int {
-        gmail.suggestions.filter { [.inquiry, .project, .attach].contains($0.kind) }.count
-    }
-
     private var list: some View { page(simple: false) }
     private var simpleList: some View { page(simple: true) }
 
@@ -104,24 +99,7 @@ struct ProjectsView: View {
                         Text(importMessage).font(Theme.font(size: 13)).foregroundStyle(Theme.text3)
                     }
 
-                    if waitingEmails > 0 && !finding {
-                        Button {
-                            withAnimation { scroller.scrollTo("fromEmail", anchor: .top) }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "envelope.badge").foregroundStyle(Theme.amber)
-                                Text(waitingEmails == 1 ? "1 new email could be a project" : "\(waitingEmails) new emails could be projects")
-                                    .font(Theme.font(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                                Text("Take a look").font(Theme.font(size: 13)).foregroundStyle(Theme.teal)
-                                Spacer()
-                            }
-                            .padding(.horizontal, 16).padding(.vertical, 11)
-                            .background(Theme.amber.opacity(0.12))
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    if !finding { EmailPointer() }
 
                     if projects.projects.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
@@ -141,7 +119,6 @@ struct ProjectsView: View {
                     if !finding {
                         VStack(alignment: .leading, spacing: 20) {
                             if !simple || !history.found.isEmpty { FoundWorkPanel() }
-                            EmailSuggestionsPanel(place: .projects)
                             if !simple { UnmatchedNotesPanel() }
                         }
                         .padding(.top, 12)
