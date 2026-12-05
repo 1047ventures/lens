@@ -10,7 +10,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     case footage = "Library"
     case gear = "Gear"
     case money = "Money"
-    case helper = "Helper"
+    case helper = "Outreach"
     case logins = "Log-ins"
     case settings = "Settings"
     case calendar = "Calendar"

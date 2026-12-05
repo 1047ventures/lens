@@ -22,7 +22,7 @@ struct TodayItem: Identifiable {
         case "Build proposal": return "doc.text"
         case "Open project": return "envelope"
         case "Open person": return "person"
-        case "Open Helper": return kicker.contains("Zelle") ? "dollarsign.circle" : kicker == "New prospects" ? "person.crop.circle.badge.plus" : "envelope"
+        case "Open Outreach": return kicker.contains("Zelle") ? "dollarsign.circle" : kicker == "New prospects" ? "person.crop.circle.badge.plus" : "envelope"
         case "Open project": return kicker.contains("payment") ? "dollarsign.circle" : "camera"
         default: return "sparkles"
         }
@@ -116,19 +116,19 @@ extension TodayItem {
         for reply in office.readyReplies.prefix(3) {
             result.append(TodayItem(tone: .soon, kicker: "Reply ready", title: reply.person,
                                detail: reply.title.isEmpty ? "A first reply is written. Check it and put it in Gmail." : "About \(reply.title). Check it and put it in Gmail.",
-                               actionTitle: "Open Helper") { navigator.open(.helper) })
+                               actionTitle: "Open Outreach") { navigator.open(.helper) })
         }
         for item in office.readyOutreach.prefix(3) {
             result.append(TodayItem(tone: item.kind == .proposalFollowUp ? .soon : .neutral, kicker: "\(item.kind.label) ready",
                                title: item.person, detail: item.why,
-                               actionTitle: "Open Helper") { navigator.open(.helper) })
+                               actionTitle: "Open Outreach") { navigator.open(.helper) })
         }
         let pitches = office.readyProspects.count
         if pitches > 0 {
             result.append(TodayItem(tone: .neutral, kicker: "New prospects",
                                title: "\(pitches) pitch\(pitches == 1 ? "" : "es") ready to read",
                                detail: office.readyProspects.prefix(3).map(\.organization).joined(separator: ", "),
-                               actionTitle: "Open Helper") { navigator.open(.helper) })
+                               actionTitle: "Open Outreach") { navigator.open(.helper) })
         }
 
         if viewModel.hasScanned {

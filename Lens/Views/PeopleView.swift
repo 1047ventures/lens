@@ -340,7 +340,7 @@ struct PeopleView: View {
             Spacer()
             // Helper already wrote them a message: that's where to send it from.
             if BackOffice.shared.readyOutreach(deal: deal, person: p.id) != nil {
-                Button("Message ready in Helper") { navigator.open(.helper) }
+                Button("Message ready in Outreach") { navigator.open(.helper) }
                     .buttonStyle(SecondaryButtonStyle())
             }
             Button("Open") { navigator.personID = p.id }

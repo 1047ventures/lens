@@ -289,15 +289,15 @@ private struct EmailRow: View {
                     .help("Make a project for this, filled in from the email. You can check it before it's saved.")
             }
             if helperReply != nil {
-                Button("Reply ready in Helper") { navigator.open(.helper) }
+                Button("Reply ready in Outreach") { navigator.open(.helper) }
                     .buttonStyle(PrimaryButtonStyle())
-                    .help("Helper already wrote a reply to this. Check it there and put it in Gmail drafts.")
+                    .help("Outreach already wrote a reply to this. Check it there and put it in Gmail drafts.")
             } else if let o = helperFollowUp {
-                Button(o.kind == .proposalFollowUp || o.kind == .quietLead ? "Follow-up ready in Helper" : "Message ready in Helper") {
+                Button(o.kind == .proposalFollowUp || o.kind == .quietLead ? "Follow-up ready in Outreach" : "Message ready in Outreach") {
                     navigator.open(.helper)
                 }
                 .buttonStyle(SecondaryButtonStyle())
-                .help("Helper already wrote this: \(o.why)")
+                .help("Outreach already wrote this: \(o.why)")
             } else if !gmail.isSocialMessage(item) {
                 if waitingOnYou {
                     Button("Reply") { onReply() }.buttonStyle(PrimaryButtonStyle())

@@ -62,7 +62,7 @@ struct HelperView: View {
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Helper").font(Theme.display(size: 34)).foregroundStyle(Theme.text)
+                    Text("Outreach").font(Theme.display(size: 34)).foregroundStyle(Theme.text)
                     Text(count == 0
                          ? "Every message to clients and leads is written here. Nothing is waiting right now."
                          : "\(count) message\(count == 1 ? "" : "s") ready to send. Read each one, then put it in your Gmail drafts. Lens never sends anything.")

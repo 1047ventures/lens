@@ -246,7 +246,7 @@ struct ProjectStageView<Footage: View>: View {
             line(project.testimonial?.isEmpty == false ? "checkmark.circle.fill" : "quote.bubble",
                  project.testimonial?.isEmpty == false ? "Testimonial saved." : "No testimonial yet. A kind word from them helps the next quote.")
             if project.testimonial?.isEmpty != false, BackOffice.shared.readyOutreach(project: project.id)?.kind == .thankYou {
-                Button("A thank-you asking for one is ready in Helper") { navigator.open(.helper) }
+                Button("A thank-you asking for one is ready in Outreach") { navigator.open(.helper) }
                     .buttonStyle(.link).font(Theme.font(size: 13)).padding(.leading, 26)
             }
             line(project.portfolioURL?.isEmpty == false ? "checkmark.circle.fill" : "link",

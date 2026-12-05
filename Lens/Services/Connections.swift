@@ -8,12 +8,11 @@ import CryptoKit
 
 /// Secrets (Google sign-in tokens, the OAuth client) live in the Mac's Keychain, never in Lens's JSON files.
 enum Keychain {
-    /// The real app uses "Lens". Test copies (any other bundle id) get their own separate store,
-    /// so they never read the real app's saved log-ins and the Mac never asks for a password.
-    private static let service: String = {
-        let id = Bundle.main.bundleIdentifier ?? "com.1047ventures.lens"
-        return id == "com.1047ventures.lens" ? "Lens" : "Lens test (\(id))"
-    }()
+    /// The real app uses "Lens". Test copies (any other bundle id) never touch the Mac's password
+    /// store at all: each rebuild of a test copy is a new app to macOS, so reading even its own saved
+    /// items made the Mac ask for the login password. Their secrets live in memory for that launch only.
+    private static let isTestCopy = (Bundle.main.bundleIdentifier ?? "com.1047ventures.lens") != "com.1047ventures.lens"
+    private static let service = "Lens"
     /// Each saved key is read from the Mac's password store once per launch, then remembered,
     /// so the Mac asks at most once (and never again after "Always Allow").
     private static var cache: [String: String?] = [:]
@@ -22,6 +21,7 @@ enum Keychain {
     static func set(_ value: String, for key: String) {
         delete(key)
         lock.lock(); cache[key] = value; lock.unlock()
+        if isTestCopy { return }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -40,6 +40,7 @@ enum Keychain {
     }
 
     private static func read(_ key: String) -> String? {
+        if isTestCopy { return nil }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -53,6 +54,7 @@ enum Keychain {
     }
 
     static func delete(_ key: String) {
+        if isTestCopy { lock.lock(); cache[key] = .some(nil); lock.unlock(); return }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

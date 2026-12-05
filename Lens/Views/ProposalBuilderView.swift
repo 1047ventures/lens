@@ -902,7 +902,7 @@ struct ProposalBuilderView: View {
                         .font(Theme.font(size: 13)).foregroundStyle(due < Date() ? Theme.coral : Theme.amber)
                 }
             }
-            Text("After it's sent, Lens writes a follow-up for you in Helper if they haven't answered in a few days.")
+            Text("After it's sent, Lens writes a follow-up for you in Outreach if they haven't answered in a few days.")
                 .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
         }
     }
