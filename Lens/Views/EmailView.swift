@@ -255,7 +255,7 @@ private struct EmailRow: View {
             .buttonStyle(.plain)
             .help("Open \(place)")
         } else {
-            chip("Which project?", "questionmark.folder", Theme.amber)
+            chip("Which project?", "folder.badge.questionmark", Theme.amber)
         }
     }
 
