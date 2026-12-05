@@ -18,6 +18,8 @@ enum WhatsNew {
                  detail: "The new envelope at the top shows what people wrote to you: new inquiries, who is waiting on you, who you're waiting on, and which project each email is for. Reply puts a draft in Gmail, and Move puts an email on the right project."),
             Item(icon: "tray.and.arrow.down", title: "No email slips through",
                  detail: "Lens now reads all your new mail, even on busy days and in the Promotions and Updates tabs. Anything it decides isn't work waits under Set aside. Click It's work to bring one back, and Lens remembers."),
+            Item(icon: "arrow.triangle.branch", title: "Mail files itself",
+                 detail: "Move an email to a project and new mail from that person goes there too. You can bring in their past mail, or everyone at their organisation. Each project's Emails tab shows who files there, and the Email page can show just one project or one person."),
             Item(icon: "tray.full", title: "Helper is now Outreach, and writes every message for you",
                  detail: "The Helper section has a new name, Outreach. Besides replies to new inquiries and pitches, it now writes a follow-up when a quote gets no answer, a check-in when a lead goes quiet, a thank-you with a review request when a project wraps, and a hello to past clients. What's ready to send is at the top."),
             Item(icon: "clock", title: "Not now",

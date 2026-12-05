@@ -159,6 +159,9 @@ struct EmailSuggestion: Codable, Identifiable, Hashable {
     /// The real sender (the From address, not Reply-To). Optional so older saved suggestions still load.
     var senderEmail: String? = nil
     var senderName: String? = nil
+    /// The sender is tied to more than one project and Lens couldn't tell which: "Which project?" offers only
+    /// these. Optional so older saved suggestions still load.
+    var candidates: [UUID]? = nil
 
     var displayTitle: String {
         if !title.isEmpty { return title }
@@ -322,6 +325,7 @@ final class GmailSync: ObservableObject {
 
             var fresh: [(GmailAPI.Thread, EmailThread)] = []
             var histories: [String: String] = [:]
+            var candidates: [String: [UUID]] = [:]
             for (n, item) in changed.enumerated() {
                 if n % 20 == 0 { progress = "Reading new email… \(n) of \(changed.count)" }
                 let thread = try await GmailAPI.thread(item.id, token: try await logins.googleAccessToken())
@@ -344,8 +348,19 @@ final class GmailSync: ObservableObject {
                     keepSetAside(link, thread: thread, me: me, why: "You said it isn't work", byYou: true)
                     seen[item.id] = item.history; continue
                 }
-                // Already linked to a deal or project: just bring the conversation up to date.
-                if linkKnown(link, deals: deals, projects: projects) || linkByMemory(link, deals: deals, projects: projects)
+                // Already filed: later replies stay with it. Otherwise the sender rules (People on a project, or
+                // mail she said always goes there) file it, then what Lens remembers, then contacts on a quote.
+                let known = linkKnown(link, deals: deals, projects: projects)
+                let rule = known ? .none : fileByRule(link)
+                if case .several(let ids) = rule {
+                    // Tied to several projects: the work check picks among only those.
+                    candidates[item.id] = ids
+                    people?.noteThread(thread, link: link, me: me, onFile: false)
+                    fresh.append((thread, link))
+                    histories[item.id] = item.history
+                    continue
+                }
+                if known || rule == .filed || linkByMemory(link, deals: deals, projects: projects)
                     || linkByContact(thread, link, me: me, deals: deals, projects: projects) {
                     people?.noteThread(thread, link: link, me: me, onFile: true)
                     suggestions.removeAll { $0.id == item.id && $0.kind != .attach }
@@ -375,11 +390,17 @@ final class GmailSync: ObservableObject {
                 let sorted: [EmailSuggestion]
                 var answered = Set(chunk.map { $0.0.id })
                 if canSortWithClaude {
-                    let result = try await sortWithClaude(chunk, deals: deals, projects: projects, me: me)
+                    let result = try await sortWithClaude(chunk, deals: deals, projects: projects, me: me, candidates: candidates)
                     sorted = result.suggestions
                     answered = result.answered
                 } else {
-                    sorted = chunk.compactMap { leadByRules($0.0, $0.1, me: me) }
+                    // Tied to several projects: she picks among them. Everything else: lead forms by rule.
+                    sorted = chunk.compactMap { thread, link in
+                        guard let c = candidates[thread.id] else { return leadByRules(thread, link, me: me) }
+                        var s = attachSuggestion(link, sender: Self.realSender(thread, me: me))
+                        s.candidates = c
+                        return s
+                    }
                     for (thread, link) in chunk where !sorted.contains(where: { $0.id == thread.id }) {
                         keepSetAside(link, thread: thread, me: me, why: "Not sorted yet. Connect Claude in Log-ins and Lens reads these too.", byYou: false)
                     }
@@ -615,15 +636,7 @@ final class GmailSync: ObservableObject {
             if let projectID = deal.projectID { fileOnProject(link, projectID, deals: deals, projects: projects) }
             linked = true
         }
-        // Someone on a project's people list (a director, an interviewee, crew): link it to that project,
-        // when only one project that's still going has them.
-        let onProjects = projects.active.filter { p in
-            !declined.contains(p.id) && (p.people ?? []).contains { $0.email.contains("@") && people.contains($0.email.lowercased()) }
-        }
-        if onProjects.count == 1, let p = onProjects.first {
-            fileOnProject(link, p.id, deals: deals, projects: projects)
-            linked = true
-        }
+        // Someone on a project's People list is handled by the sender rules (ruleProjects).
         return linked
     }
 
@@ -637,6 +650,27 @@ final class GmailSync: ObservableObject {
         guard picks.count == 1, let id = picks.first else { return false }
         fileOnProject(link, id, deals: deals, projects: projects)
         return true
+    }
+
+    enum RuleResult: Equatable { case none, filed, several([UUID]) }
+
+    /// Files a new conversation by the sender rules: on the one project it matches, or, when it matches several,
+    /// returns those for the work check to choose between.
+    func fileByRule(_ link: EmailThread) -> RuleResult {
+        guard let deals, let projects else { return .none }
+        let tied = ruleProjects(link)
+        if tied.count > 1 { return .several(tied.map(\.id)) }
+        guard let only = tied.first else { return .none }
+        fileOnProject(link, only.id, deals: deals, projects: projects)
+        return (projects.project(id: only.id)?.emails ?? []).contains { $0.id == link.id } ? .filed : .none
+    }
+
+    /// The projects still going whose sender rules this conversation matches: someone on the project's People
+    /// list, or a sender or organisation she said always goes there. Not ones she took it off.
+    func ruleProjects(_ link: EmailThread) -> [Project] {
+        guard let projects else { return [] }
+        let declined = notFor[link.id] ?? []
+        return projects.active.filter { !declined.contains($0.id) && ProjectRelevance.belongs(link, to: $0) }
     }
 
     /// Files the conversation on the project (and the deal it came from) by itself, and lists it under
@@ -696,8 +730,10 @@ final class GmailSync: ObservableObject {
     func backfill(_ project: Project) async {
         guard let logins, let deals, let projects, logins.googleConnected else { return }
         let me = logins.ownerEmail.lowercased()
+        // Its People and its mail rules ("@bloomco.example" searches as the domain).
         let emails = Set((project.people ?? []).map { $0.email.lowercased().trimmingCharacters(in: .whitespaces) }
             .filter { $0.contains("@") && $0 != me })
+            .union((project.mailFrom ?? []).map { $0.hasPrefix("@") ? String($0.dropFirst()) : $0 })
         guard !emails.isEmpty else { return }
         do {
             let token = try await logins.googleAccessToken()
@@ -833,7 +869,7 @@ final class GmailSync: ObservableObject {
     /// are filed on their project, and everything Claude calls not work goes under Set aside with what it is.
     /// `answered` is every conversation Claude gave a verdict on.
     private func sortWithClaude(_ fresh: [(GmailAPI.Thread, EmailThread)], deals: DealStore, projects: ProjectStore,
-                                me: String) async throws -> (suggestions: [EmailSuggestion], answered: Set<String>) {
+                                me: String, candidates: [String: [UUID]] = [:]) async throws -> (suggestions: [EmailSuggestion], answered: Set<String>) {
         guard let ai else { return ([], []) }
         let day = Date().formatted(.iso8601.year().month().day())
         let known: [[String: Any]] = deals.deals.filter { $0.stage != .lost }.map {
@@ -857,6 +893,7 @@ final class GmailSync: ObservableObject {
                   "text": String(Self.newPart(m.text).prefix(i == recent.count - 1 ? 2000 : 700))]
              }]
             if thread.messages.contains(where: \.bulk) { c["mailing_list"] = true }
+            if let only = candidates[thread.id] { c["only_these_projects"] = only.map(\.uuidString) }
             return c
         }
         let contextData = try JSONSerialization.data(withJSONObject: context, options: [.sortedKeys])
@@ -884,6 +921,19 @@ final class GmailSync: ObservableObject {
             if let sender = threads[link.id].flatMap({ Self.realSender($0, me: me) }) {
                 suggestion.senderEmail = sender.email
                 suggestion.senderName = sender.name
+            }
+            // Tied to several projects: file it when Claude is sure which, otherwise ask with only those.
+            if let only = candidates[link.id] {
+                let id = UUID(uuidString: s("existing_id"))
+                let pick = (projects.project(id: id)?.id ?? deals.deal(id: id)?.projectID).flatMap { only.contains($0) ? $0 : nil }
+                if let pick, s("kind") == "existing", (a["sure"] as? Bool) == true {
+                    fileOnProject(link, pick, deals: deals, projects: projects)
+                    if (projects.project(id: pick)?.emails ?? []).contains(where: { $0.id == link.id }) { return nil }
+                }
+                suggestion.kind = .attach
+                suggestion.candidates = only
+                if let pick, let p = projects.project(id: pick) { suggestion.targetProjectID = p.id; suggestion.targetName = p.name }
+                return suggestion
             }
             switch s("kind") {
             case "inquiry": return suggestion
@@ -1186,8 +1236,63 @@ final class GmailSync: ObservableObject {
         guard let projects, projects.project(id: projectID) != nil else { return }
         takeOffOthers(item.id, keeping: projectID)
         let name = projects.project(id: projectID)?.name ?? "another project"
-        file(item.suggestion ?? attachSuggestion(item.thread, sender: senderOf(item)), into: projectID,
+        let sender = senderOf(item)
+        file(item.suggestion ?? attachSuggestion(item.thread, sender: sender), into: projectID,
              verdict: item.projectID == nil ? "said it belongs to \(name)" : "moved it to \(name)")
+        tieSender(item.suggestion?.senderEmail ?? sender.email, name: item.suggestion?.senderName ?? sender.name, to: projectID)
+    }
+
+    // MARK: Sender rules
+
+    /// After she moves or rescues an email: what Lens offers next (file their past mail too, or everyone at
+    /// their organisation). Not saved: it's a one-time note on the Email page.
+    struct RuleOffer: Equatable {
+        let projectID: UUID
+        let projectName: String
+        let senderName: String
+        let senderEmail: String
+        let domain: String?
+        /// How many past emails the last yes filed, once she said yes.
+        var filed: Int? = nil
+    }
+    @Published var ruleOffer: RuleOffer?
+
+    /// She put this sender's email on a project: their future mail files there too (one rule, listed on the
+    /// project's Emails tab, where she can take it off).
+    private func tieSender(_ email: String, name: String, to projectID: UUID) {
+        guard let projects, let p = projects.project(id: projectID),
+              let rule = ProjectRelevance.rule(for: email, everyone: false) else { ruleOffer = nil; return }
+        if !ProjectRelevance.personEmails(p).contains(rule) { projects.addMailRule(rule, to: projectID) }
+        ruleOffer = RuleOffer(projectID: projectID, projectName: p.name, senderName: name.isEmpty || name == "You" ? rule : name,
+                              senderEmail: rule, domain: Senders.orgDomain(of: rule))
+    }
+
+    /// Yes to the offer: the rule (the sender, or everyone at their organisation) and every past conversation
+    /// it matches goes on the project, from what Lens has here and from Gmail.
+    func acceptRule(everyone: Bool) {
+        guard let offer = ruleOffer, let projects, let deals,
+              let rule = ProjectRelevance.rule(for: offer.senderEmail, everyone: everyone) else { return }
+        projects.addMailRule(rule, to: offer.projectID)
+        guard let p = projects.project(id: offer.projectID) else { return }
+        var filed = 0
+        let waiting = suggestions.filter { $0.kind == .attach }.map(\.thread)
+            + setAside.filter { $0.byYou != true }.map(\.thread)
+        for t in waiting where !(notFor[t.id] ?? []).contains(p.id) && ProjectRelevance.ruleMatch(t, p) != nil {
+            fileOnProject(t, p.id, deals: deals, projects: projects)
+            filed += 1
+        }
+        ruleOffer?.filed = filed
+        save()
+        if let current = projects.project(id: offer.projectID) { Task { await backfill(current) } }
+    }
+
+    /// What the Email page says under a row a rule filed: "Filed by your rule: mail from sam@…".
+    func ruleHint(for item: EmailItem) -> String? {
+        guard let id = item.projectID, let p = projects?.project(id: id), let rule = ProjectRelevance.ruleMatch(item.thread, p) else { return nil }
+        // Someone on the project's People list explains it already.
+        let people = ProjectRelevance.personEmails(p)
+        if ProjectRelevance.addresses(item.thread).contains(where: people.contains) { return nil }
+        return rule.hasPrefix("everyone at ") ? "Filed by your rule: \(rule)" : "Filed by your rule: mail from \(rule)"
     }
 
     /// Turns a conversation into a new lead (a project at its Quoting step). Returns the new deal.
@@ -1239,6 +1344,7 @@ final class GmailSync: ObservableObject {
         case .project(let id):
             let name = projects?.project(id: id)?.name ?? "a project"
             file(s, into: id, verdict: "said it is work: it belongs to \(name)", guessed: guessed)
+            tieSender(item.senderEmail, name: item.senderName, to: id)
         case .newInquiry:
             s.kind = .inquiry
             s.person = item.senderName
@@ -1276,10 +1382,6 @@ final class GmailSync: ObservableObject {
     func unblockSender(_ email: String) { blockedSenders.removeAll { $0 == email }; save() }
     func unblockDomain(_ domain: String) { blockedDomains.removeAll { $0 == domain }; save() }
 
-    /// Common mail providers: blocking the whole domain would block everyone who uses them.
-    static let mailProviders: Set<String> = ["gmail.com", "googlemail.com", "icloud.com", "me.com", "mac.com", "yahoo.com",
-                                             "outlook.com", "hotmail.com", "live.com", "msn.com", "aol.com", "proton.me", "protonmail.com"]
-
     static func domain(of email: String) -> String? { Senders.domain(of: email) }
 
     /// The sender address a user can choose to block, or nil when it shouldn't be offered.
@@ -1296,7 +1398,7 @@ final class GmailSync: ObservableObject {
 
     /// The domain to offer "Always ignore", or nil for personal mail providers, directories and Instagram/Facebook.
     func blockableDomain(_ s: EmailSuggestion) -> String? {
-        guard canBlockSender(s), let e = senderAddress(of: s), let d = Self.domain(of: e), !Self.mailProviders.contains(d) else { return nil }
+        guard canBlockSender(s), let e = senderAddress(of: s), let d = Self.domain(of: e), !Senders.personalProviders.contains(d) else { return nil }
         return d
     }
 

@@ -16,6 +16,16 @@ struct EmailView: View {
     @AppStorage("email.showSetAside") private var showSetAside = false
     @State private var replying: EmailItem?
     @State private var drafting: ProjectDraft?
+    /// Narrow every group to one project or one sender. Nil shows everything.
+    @State private var projectFilter: UUID?
+    @State private var senderFilter: String?
+
+    init(project: UUID? = nil, sender: String? = nil) {
+        _projectFilter = State(initialValue: project)
+        _senderFilter = State(initialValue: sender)
+    }
+    @State private var pickingSender = false
+    @State private var senderSearch = ""
 
     var body: some View {
         GeometryReader { geo in
@@ -27,15 +37,18 @@ struct EmailView: View {
                         signIn
                     } else {
                         status
+                        if let offer = gmail.ruleOffer { ruleOfferNote(offer) }
                         let box = gmail.inbox()
-                        group("New inquiries", Palette.blue, box.inquiries, key: "new", show: 10, compact: compact,
-                              empty: "No new inquiries right now.")
-                        group("Waiting on you", Theme.amber, box.waitingOnYou, key: "you", show: 12, compact: compact,
-                              empty: "Nobody is waiting on you. Nice.")
-                        group("Waiting on them", Palette.violet, box.waitingOnThem, key: "them", show: 6, compact: compact,
-                              empty: "You're not waiting on anyone.")
-                        group("Filed", Palette.mint, box.filed, key: "filed", show: 5, compact: compact,
-                              empty: "Emails on your projects show here once they're answered.")
+                        filters(box)
+                        let narrowing = projectFilter != nil || senderFilter != nil
+                        group("New inquiries", Palette.blue, narrowed(box.inquiries), key: "new", show: 10, compact: compact,
+                              empty: narrowing ? "None for this." : "No new inquiries right now.")
+                        group("Waiting on you", Theme.amber, narrowed(box.waitingOnYou), key: "you", show: 12, compact: compact,
+                              empty: narrowing ? "None for this." : "Nobody is waiting on you. Nice.")
+                        group("Waiting on them", Palette.violet, narrowed(box.waitingOnThem), key: "them", show: 6, compact: compact,
+                              empty: narrowing ? "None for this." : "You're not waiting on anyone.")
+                        group("Filed", Palette.mint, narrowed(box.filed), key: "filed", show: 5, compact: compact,
+                              empty: narrowing ? "None for this." : "Emails on your projects show here once they're answered.")
                         setAsideSection(compact: compact)
                     }
                 }
@@ -102,6 +115,148 @@ struct EmailView: View {
             return "Checked \(last.formatted(.relative(presentation: .named))). Lens looks every hour and never sends anything."
         }
         return "Lens looks every hour and never sends anything."
+    }
+
+    // MARK: Filters
+
+    /// Everyone who wrote in these conversations, by address, busiest first.
+    private func senders(_ box: GmailSync.Inbox) -> [(email: String, name: String)] {
+        var names: [String: String] = [:], counts: [String: Int] = [:]
+        let items = box.inquiries + box.waitingOnYou + box.waitingOnThem + box.filed
+        for item in items {
+            for raw in item.thread.people ?? [] {
+                let a = GmailAPI.parseAddress(raw)
+                let e = a.email.lowercased()
+                guard e.contains("@") else { continue }
+                counts[e, default: 0] += 1
+                if names[e] == nil || names[e] == e { names[e] = a.name.isEmpty ? e : a.name }
+            }
+        }
+        for item in gmail.setAside where item.senderEmail.contains("@") {
+            let e = item.senderEmail.lowercased()
+            counts[e, default: 0] += 1
+            if names[e] == nil { names[e] = item.senderName.isEmpty ? e : item.senderName }
+        }
+        return counts.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+            .map { (email: $0.key, name: names[$0.key] ?? $0.key) }
+    }
+
+    private func addresses(_ item: EmailItem) -> Set<String> {
+        var all = Set((item.thread.people ?? []).map { GmailAPI.parseAddress($0).email.lowercased() })
+        if let e = item.suggestion?.senderEmail { all.insert(e.lowercased()) }
+        return all
+    }
+
+    private func narrowed(_ items: [EmailItem]) -> [EmailItem] {
+        items.filter { item in
+            (projectFilter == nil || item.projectID == projectFilter) && (senderFilter.map { addresses(item).contains($0) } ?? true)
+        }
+    }
+
+    private func filters(_ box: GmailSync.Inbox) -> some View {
+        let all = box.inquiries + box.waitingOnYou + box.waitingOnThem + box.filed
+        let withMail = Set(all.compactMap(\.projectID))
+        let projectList = projects.projects.filter { withMail.contains($0.id) }.sorted { $0.name < $1.name }
+        let people = senders(box)
+        let projectName = projectFilter.flatMap { projects.project(id: $0)?.name }
+        let senderName = senderFilter.map { e in people.first { $0.email == e }?.name ?? e }
+        return HStack(spacing: 10) {
+            Menu {
+                Button("All projects") { projectFilter = nil }
+                if !projectList.isEmpty {
+                    Divider()
+                    ForEach(projectList) { p in
+                        Button("\(p.name) · \(all.filter { $0.projectID == p.id }.count)") { projectFilter = p.id }
+                    }
+                }
+            } label: {
+                Label(projectName ?? "All projects", systemImage: "folder")
+            }
+            .menuStyle(.button).buttonStyle(SecondaryButtonStyle()).menuIndicator(.visible).fixedSize()
+            .help("Show only the email filed on one project")
+
+            Button { senderSearch = ""; pickingSender = true } label: {
+                Label(senderName ?? "Everyone", systemImage: "person")
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            .help("Show only email from or to one person")
+            .popover(isPresented: $pickingSender, arrowEdge: .bottom) { senderPicker(people) }
+
+            if projectFilter != nil || senderFilter != nil {
+                Button("Show all") { projectFilter = nil; senderFilter = nil }
+                    .buttonStyle(.plain).font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.teal)
+            }
+            Spacer()
+        }
+    }
+
+    private func senderPicker(_ people: [(email: String, name: String)]) -> some View {
+        let q = senderSearch.trimmingCharacters(in: .whitespaces)
+        let shown = q.isEmpty ? people : people.filter { $0.name.localizedCaseInsensitiveContains(q) || $0.email.localizedCaseInsensitiveContains(q) }
+        return VStack(alignment: .leading, spacing: 8) {
+            TextField("Search people", text: $senderSearch).textFieldStyle(.roundedBorder)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    Button { senderFilter = nil; pickingSender = false } label: {
+                        Text("Everyone").frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+                    }.buttonStyle(.plain)
+                    ForEach(shown.prefix(200), id: \.email) { person in
+                        Button { senderFilter = person.email; pickingSender = false } label: {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(person.name).font(Theme.font(size: 13)).foregroundStyle(Theme.text)
+                                if person.name != person.email {
+                                    Text(person.email).font(Theme.font(size: 11)).foregroundStyle(Theme.muted)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 3)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if shown.isEmpty {
+                        Text("No one by that name.").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                    }
+                }
+            }
+            .frame(height: 280)
+        }
+        .padding(14)
+        .frame(width: 300)
+    }
+
+    /// After she moves or rescues an email: their mail goes there from now on, and she can bring in their
+    /// past mail too, or everyone at their organisation.
+    private func ruleOfferNote(_ offer: GmailSync.RuleOffer) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "arrow.triangle.branch").foregroundStyle(Theme.teal)
+            VStack(alignment: .leading, spacing: 8) {
+                if let filed = offer.filed {
+                    Text(filed == 0
+                         ? "Done. Lens is also looking through your older Gmail for more of it."
+                         : "Done. \(filed) more \(filed == 1 ? "email" : "emails") filed on \(offer.projectName), and Lens is looking through your older Gmail too.")
+                        .font(Theme.font(size: 13)).foregroundStyle(Theme.text2)
+                } else {
+                    Text("Filed on \(offer.projectName). New mail from \(offer.senderName) goes there too.")
+                        .font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                    HStack(spacing: 8) {
+                        Button("Always file mail from \(offer.senderName) here") { gmail.acceptRule(everyone: false) }
+                            .buttonStyle(PrimaryButtonStyle())
+                            .help("Their past emails go on \(offer.projectName) too")
+                        if let domain = offer.domain {
+                            Button("Everyone at \(domain)") { gmail.acceptRule(everyone: true) }
+                                .buttonStyle(SecondaryButtonStyle())
+                                .help("Mail from anyone at \(domain), past and future, goes on \(offer.projectName)")
+                        }
+                    }
+                    Text("You can change this on the project's Emails tab.")
+                        .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                }
+            }
+            Spacer()
+            Button { gmail.ruleOffer = nil } label: { Image(systemName: "xmark") }
+                .buttonStyle(.plain).foregroundStyle(Theme.muted).help("Close")
+        }
+        .panel(padding: 14)
+        .accentBar(Theme.teal)
     }
 
     // MARK: Groups
@@ -220,6 +375,9 @@ private struct EmailRow: View {
                     Link(gmail.isSocialMessage(item) ? "Open the message ↗" : "Open in Gmail ↗", destination: url)
                         .font(Theme.font(size: 12))
                 }
+                if let hint = gmail.ruleHint(for: item) {
+                    Text(hint).font(Theme.font(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
+                }
                 if waitingOnYou {
                     Button("No reply needed") { gmail.noReplyNeeded(item) }
                         .buttonStyle(.plain).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
@@ -321,13 +479,25 @@ private struct MoveMenu: View {
     var body: some View {
         Menu {
             let guess = item.suggestion?.targetProjectID
-            if let guess, let p = projects.project(id: guess), p.id != item.projectID {
-                Section("Lens's best guess") { Button(label(p)) { gmail.move(item, to: p.id) } }
-            }
-            let others = projects.active.filter { $0.id != item.projectID && $0.id != guess }
-            if !others.isEmpty {
-                Section("Projects and leads") {
-                    ForEach(others) { p in Button(label(p)) { gmail.move(item, to: p.id) } }
+            let tied = (item.suggestion?.candidates ?? []).compactMap { projects.project(id: $0) }
+            if !tied.isEmpty {
+                // The sender works on several projects: those first, Lens's guess on top.
+                Section("This sender's projects") {
+                    ForEach(tied.sorted { a, _ in a.id == guess }) { p in Button(label(p)) { gmail.move(item, to: p.id) } }
+                }
+                let rest = projects.active.filter { p in p.id != item.projectID && !tied.contains { $0.id == p.id } }
+                if !rest.isEmpty {
+                    Menu("Another project") { ForEach(rest) { p in Button(label(p)) { gmail.move(item, to: p.id) } } }
+                }
+            } else {
+                if let guess, let p = projects.project(id: guess), p.id != item.projectID {
+                    Section("Lens's best guess") { Button(label(p)) { gmail.move(item, to: p.id) } }
+                }
+                let others = projects.active.filter { $0.id != item.projectID && $0.id != guess }
+                if !others.isEmpty {
+                    Section("Projects and leads") {
+                        ForEach(others) { p in Button(label(p)) { gmail.move(item, to: p.id) } }
+                    }
                 }
             }
             Divider()

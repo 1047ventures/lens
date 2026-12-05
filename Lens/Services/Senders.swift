@@ -19,6 +19,18 @@ enum Senders {
         return d.isEmpty ? nil : d
     }
 
+    /// Personal mail providers: a rule for "everyone at" one of these would catch strangers, so it's never offered.
+    static let personalProviders: Set<String> = ["gmail.com", "googlemail.com", "icloud.com", "me.com", "mac.com", "yahoo.com",
+                                                 "outlook.com", "hotmail.com", "live.com", "msn.com", "aol.com", "proton.me", "protonmail.com"]
+
+    /// An organisation's own domain ("bloomco.example"), or nil for personal providers, lead forms, robots
+    /// and sending services, where "everyone at" would mean strangers.
+    static func orgDomain(of email: String) -> String? {
+        guard let d = domain(of: email), !personalProviders.contains(d), !isLeadSender(email), !isRobot(email) else { return nil }
+        if sendingServices.contains(where: { d == $0 || d.hasSuffix("." + $0) }) { return nil }
+        return d
+    }
+
     static func isLeadSender(_ email: String) -> Bool {
         guard let d = domain(of: email) else { return false }
         return leadSenders.contains { d == $0.domain || d.hasSuffix("." + $0.domain) }

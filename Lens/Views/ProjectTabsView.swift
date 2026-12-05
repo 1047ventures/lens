@@ -342,6 +342,7 @@ struct ProjectNotesTab: View {
 struct ProjectEmailsTab: View {
     let project: Project
     @EnvironmentObject private var gmail: GmailSync
+    @EnvironmentObject private var projects: ProjectStore
     @State private var search = ""
 
     private var threads: [EmailThread] {
@@ -363,9 +364,10 @@ struct ProjectEmailsTab: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 220)
             }
+            rules
             if threads.isEmpty {
                 Text(search.isEmpty
-                     ? "No emails yet. Only conversations with the people on this project's People list show up here."
+                     ? "No emails yet. Mail from the senders above and from anyone on this project's People list shows up here."
                      : "No emails mention \"\(search)\".")
                     .font(Theme.font(size: 14)).foregroundStyle(Theme.muted)
             } else {
@@ -373,6 +375,34 @@ struct ProjectEmailsTab: View {
             }
         }
         .panel(padding: 22)
+    }
+
+    /// The one home for this project's mail rules: who files here by themselves, each removable.
+    private var rules: some View {
+        let list = project.mailFrom ?? []
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Mail from these goes here").font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.text2)
+            ForEach(list, id: \.self) { rule in
+                HStack(spacing: 8) {
+                    Image(systemName: rule.hasPrefix("@") ? "building.2" : "person").foregroundStyle(Theme.teal).frame(width: 16)
+                    Text(rule.hasPrefix("@") ? "Everyone at \(rule.dropFirst())" : rule)
+                        .font(Theme.font(size: 13)).foregroundStyle(Theme.text)
+                    Spacer()
+                    Button("Remove") { projects.removeMailRule(rule, from: project.id) }
+                        .buttonStyle(.plain).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                        .help("Stop filing this mail here. Emails that are only here because of it come off.")
+                }
+                .padding(.vertical, 6).padding(.horizontal, 10)
+                .background(Theme.raised.opacity(0.5))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            Text(list.isEmpty
+                 ? "Anyone on this project's People list. Move an email here from the Email page and that sender's mail files here too."
+                 : "Plus anyone on this project's People list.")
+                .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.bottom, 6)
     }
 }
 

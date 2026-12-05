@@ -562,6 +562,9 @@ final class LensAI: ObservableObject {
     did (lens_guessed) and what she said (she): added, ignored, right, or a correction such as "said it is not work" or \
     "said it belongs to X", with her reason or note when she gave one. Never repeat a mistake she corrected, and treat \
     similar conversations the same way (same sender, same kind of sender, same kind of request).
+    only_these_projects: the sender works on each of these projects. Answer kind "existing" with existing_id set to \
+    the one this conversation is about, judging by what it says. sure: true only when the content makes it clear. \
+    Never pick a project outside that list.
     title: a short name for the job, like "Hartley wedding film" or "Bloom Co. brand video".
     client: the person or organisation. wants: one or two plain sentences on what they want.
     event_date: the shoot or event date as YYYY-MM-DD, or "". source: one of Email, Website form, The Knot,
