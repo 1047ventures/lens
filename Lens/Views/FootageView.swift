@@ -6,6 +6,7 @@ enum FootageRoute: Hashable {
     case folder(driveID: String, path: String)
     case drive(id: String)
     case shoot(UUID)
+    /// A whole shoot folder with its subfolders (or a Photos app day). `.folder` is one folder only.
     case unsorted(driveID: String, folder: String)
 }
 

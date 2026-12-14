@@ -6,6 +6,7 @@ struct LibraryDriveView: View {
     let driveID: String
 
     @ObservedObject private var catalog = DriveCatalog.shared
+    @ObservedObject private var index = LibraryIndex.shared
     @State private var folders: [DriveFolder] = []
     @State private var loading = true
     @State private var show: Show = .all
@@ -54,7 +55,7 @@ struct LibraryDriveView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(shown) { folder in
-                            NavigationLink(value: FootageRoute.folder(driveID: driveID, path: folder.path)) { row(folder) }
+                            NavigationLink(value: route(folder)) { row(folder) }
                                 .buttonStyle(.plain)
                             Divider().overlay(Theme.line)
                         }
@@ -64,11 +65,37 @@ struct LibraryDriveView: View {
             }
         }
         .background(Theme.ground)
-        .task(id: driveID) {
+        .onAppear { index.start() }
+        .task(id: "\(driveID)|\(index.version)") {
             guard let drive else { loading = false; return }
-            folders = await Task.detached(priority: .userInitiated) { DriveCatalog.folders(on: drive) }.value
+            if drive.isPhotos || drive.isWebsite {
+                folders = await Task.detached(priority: .userInitiated) { DriveCatalog.folders(on: drive) }.value
+            } else {
+                // The Library's own list, so a shoot is one line here too, with its subfolders counted in.
+                if index.version == 0 { return }
+                folders = shootFolders
+            }
             loading = false
         }
+    }
+
+    private var shootFolders: [DriveFolder] {
+        var byRoot: [String: DriveFolder] = [:]
+        for f in index.folders where f.driveID == driveID {
+            var d = byRoot[f.root] ?? DriveFolder(path: f.root)
+            d.videos += f.videos; d.photos += f.photos
+            for i in f.items where index.items.indices.contains(i) {
+                if index.items[i].kind == .video { d.videoBytes += index.items[i].size } else { d.photoBytes += index.items[i].size }
+            }
+            d.newest = max(d.newest, f.last)
+            byRoot[f.root] = d
+        }
+        return Array(byRoot.values)
+    }
+
+    private func route(_ folder: DriveFolder) -> FootageRoute {
+        drive?.isPhotos == true || drive?.isWebsite == true ? .folder(driveID: driveID, path: folder.path)
+                                                           : .unsorted(driveID: driveID, folder: folder.path)
     }
 
     private var header: some View {
@@ -126,9 +153,9 @@ struct LibraryDriveView: View {
             .frame(height: 6)
             VStack(alignment: .trailing, spacing: 3) {
                 Text(ByteFormat.string(total)).font(Theme.font(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.text2)
-                Text(counts(folder)).font(Theme.font(size: 11)).foregroundStyle(Theme.muted)
+                Text(counts(folder)).font(Theme.font(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
             }
-            .frame(width: 150, alignment: .trailing)
+            .frame(width: 210, alignment: .trailing)
             Image(systemName: "chevron.right").font(Theme.font(size: 11, weight: .semibold)).foregroundStyle(Theme.muted)
         }
         .padding(.vertical, 10)
@@ -150,6 +177,6 @@ struct DriveFolder: Identifiable {
     var videoBytes: Int64 = 0, photoBytes: Int64 = 0
     var newest = Date.distantPast
     var id: String { path }
-    var name: String { path.isEmpty ? "Top of the drive" : (path as NSString).lastPathComponent }
+    var name: String { ShootFolder.name(path) }
     var parent: String { (path as NSString).deletingLastPathComponent }
 }

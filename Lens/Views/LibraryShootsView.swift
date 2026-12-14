@@ -221,15 +221,12 @@ struct LibraryShootsView: View {
                                date: p.shootDate, detail: Self.whenWho(p.shootDate, p.client),
                                counts: "No photos or videos found yet", stage: p.stage.label))
         }
-        for i in shelf.unsorted where index.folders.indices.contains(i) {
-            let f = index.folders[i]
-            guard matchesQuery(f) else { continue }
+        for f in shelf.loose where matchesQuery(f) {
             let items = f.items.compactMap { index.items.indices.contains($0) ? index.items[$0] : nil }
             guard let spot = MapSpot.common(items) else { continue }
             let sample = f.items.first { index.items.indices.contains($0) && index.items[$0].kind == .photo } ?? f.items.first
             pins.append(MapPin(id: f.id, coordinate: spot, title: f.name, sample: sample,
-                               target: .library(f.isPhotosDay ? .unsorted(driveID: f.driveID, folder: f.folder)
-                                                              : .folder(driveID: f.driveID, path: f.folder)),
+                               target: .library(.unsorted(driveID: f.driveID, folder: f.folder)),
                                isShoot: false,
                                date: f.first == .distantFuture ? nil : f.first,
                                detail: Self.whenWho(f.first == .distantFuture ? nil : f.first, driveName(f.driveID)),
@@ -477,7 +474,7 @@ struct LibraryShootsView: View {
 
     @ViewBuilder
     private func loosePile(_ shelf: Shelf) -> some View {
-        let all = shelf.unsorted.compactMap { index.folders.indices.contains($0) ? index.folders[$0] : nil }
+        let all = shelf.loose
             .filter { matchesQuery($0) }
             .sorted { $0.first > $1.first }
         if !all.isEmpty {
@@ -667,8 +664,7 @@ private struct LooseFolderRow: View {
     }
 
     private var route: FootageRoute {
-        folder.isPhotosDay ? .unsorted(driveID: folder.driveID, folder: folder.folder)
-                           : .folder(driveID: folder.driveID, path: folder.folder)
+        .unsorted(driveID: folder.driveID, folder: folder.folder)
     }
 
     private var detail: String {
@@ -852,7 +848,7 @@ private struct LibraryFileTable: View {
 
 // MARK: - One shoot's photos and videos
 
-/// Every photo and video in a shoot (or in one loose Photos app day), folder by folder, from
+/// Every photo and video in a shoot (or in one folder or Photos app day), folder by folder, from
 /// Lens's memory, so it opens even when the drives are in the drawer.
 struct ShootFilesView: View {
     enum Subject: Hashable {
@@ -884,8 +880,24 @@ struct ShootFilesView: View {
             return (shelf.byProject[id] ?? []).compactMap { index.folders.indices.contains($0) ? index.folders[$0] : nil }
                 .sorted { $0.first < $1.first }
         case .folder(let driveID, let folder):
-            return index.folders.filter { $0.driveID == driveID && $0.folder == folder }
+            // Everything in the shoot folder, with its subfolders.
+            return index.folders.filter { $0.driveID == driveID && ($0.root == folder || $0.folder == folder) }
+                .sorted { $0.first < $1.first }
         }
+    }
+
+    /// The same folders as she'd name them: a camera card's own folders are part of the folder the card was put in.
+    private var namedFolders: [(folder: LibraryFolder, parts: Set<String>)] {
+        var order: [String] = []
+        var out: [String: (folder: LibraryFolder, parts: Set<String>)] = [:]
+        for f in folders {
+            let path = f.isPhotosDay ? f.folder : ShootFolder.withoutCameraFolders(f.folder)
+            let key = f.driveID + "|" + path
+            if out[key] == nil { order.append(key); out[key] = (LibraryFolder(driveID: f.driveID, folder: path, root: f.root), []) }
+            out[key]?.folder.add(f)
+            out[key]?.parts.insert(f.id)
+        }
+        return order.compactMap { out[$0] }
     }
 
     /// How the photos and videos are grouped. People and Scene only show when the files themselves say who or which.
@@ -950,8 +962,8 @@ struct ShootFilesView: View {
     private func sections(_ entries: [Entry]) -> [FileSection] {
         switch arrange(entries) {
         case .folder:
-            return folders.compactMap { f in
-                let files = entries.filter { $0.folder.id == f.id }.map(\.file)
+            return namedFolders.compactMap { f, parts in
+                let files = entries.filter { parts.contains($0.folder.id) }.map(\.file).sorted { $0.modified < $1.modified }
                 return files.isEmpty ? nil : FileSection(id: f.id, title: f.name, icon: "folder.fill", folder: f, files: files)
             }
         case .day:
@@ -1161,7 +1173,7 @@ struct ShootFilesView: View {
     /// A shoot with nothing found yet: say so, and offer the loose folders most likely to be it.
     private func notFound(_ project: Project) -> some View {
         let shelf = index.shelf(projects: projects.projects, links: links, catalog: catalog)
-        let loose = shelf.unsorted.compactMap { index.folders.indices.contains($0) ? index.folders[$0] : nil }
+        let loose = shelf.loose
             .filter { !links.isRejected($0, project.id) }
         let guessed = loose.filter { ShootGuess.project(for: $0, among: projects.projects, links: links)?.id == project.id }
         let nearby: [LibraryFolder] = {
@@ -1220,11 +1232,17 @@ struct ShootFilesView: View {
         return parts.joined(separator: " · ")
     }
 
+    /// The name of the folder (or Photos app day) being shown.
+    private var folderName: String? {
+        guard case .folder(_, let folder) = subject, let f = folders.first else { return nil }
+        return f.isPhotosDay ? f.name : ShootFolder.name(folder)
+    }
+
     private func header(_ all: [FolderItem], entries: [Entry]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(project?.name ?? folders.first?.name ?? "Photos and videos")
+                    Text(project?.name ?? folderName ?? "Photos and videos")
                         .font(Theme.font(size: 24, weight: .bold)).foregroundStyle(Theme.text)
                     Text(summary(all)).font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
                 }
@@ -1286,8 +1304,8 @@ struct ShootFilesView: View {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([place]) }
                     .buttonStyle(.link).font(Theme.font(size: 12))
             }
-            if project != nil, links.data.links.contains(where: { $0.driveID == folder.driveID && $0.folder == folder.folder }) {
-                Button("Not this shoot") { links.unlink(folder) }
+            if let project, links.isLinked(folder, to: project.id) {
+                Button("Not this shoot") { links.unlink(folder, from: project.id) }
                     .buttonStyle(.link).font(Theme.font(size: 12))
             }
         }
