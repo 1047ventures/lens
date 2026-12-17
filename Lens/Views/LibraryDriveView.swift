@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Everything on one drive (or the Mac, or the Photos app), folder by folder, biggest first.
+/// Everything on one drive (or the Mac, or the Photos app), shoot by shoot, biggest first: how full
+/// it is, when it was last plugged in, and which shoots have no copy on any other drive.
 /// Works from Lens's memory of the drive, so it opens instantly even when the drive is unplugged.
 struct LibraryDriveView: View {
     let driveID: String
@@ -11,6 +12,8 @@ struct LibraryDriveView: View {
     @State private var loading = true
     @State private var show: Show = .all
     @State private var order: Order = .size
+    /// Only the shoots no other drive has a copy of.
+    @State private var onlyHere = false
 
     enum Show: String, CaseIterable { case all = "Everything", video = "Video", photo = "Photos" }
     enum Order: String, CaseIterable { case size = "Biggest", newest = "Newest", name = "A to Z" }
@@ -19,6 +22,7 @@ struct LibraryDriveView: View {
 
     private var shown: [DriveFolder] {
         let filtered = folders.filter {
+            if onlyHere && !isOnlyHere($0) { return false }
             switch show {
             case .all: return true
             case .video: return $0.videos > 0
@@ -82,7 +86,7 @@ struct LibraryDriveView: View {
     private var shootFolders: [DriveFolder] {
         var byRoot: [String: DriveFolder] = [:]
         for f in index.folders where f.driveID == driveID {
-            var d = byRoot[f.root] ?? DriveFolder(path: f.root)
+            var d = byRoot[f.root] ?? DriveFolder(path: f.root, copies: index.copies.roots[f.rootKey])
             d.videos += f.videos; d.photos += f.photos
             for i in f.items where index.items.indices.contains(i) {
                 if index.items[i].kind == .video { d.videoBytes += index.items[i].size } else { d.photoBytes += index.items[i].size }
@@ -111,14 +115,29 @@ struct LibraryDriveView: View {
                     Text(summary).font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
                 }
                 Spacer()
+                if let drive, !drive.isPhotos, !drive.isWebsite {
+                    NavigationLink { LibraryNASView() } label: {
+                        Label("Getting ready for the NAS", systemImage: "server.rack")
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                }
             }
+            if let drive, !drive.isPhotos, !drive.isWebsite { fullness(drive) }
             HStack(spacing: 12) {
                 Picker("", selection: $show) { ForEach(Show.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 260)
                 Picker("", selection: $order) { ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 240)
+                let alone = folders.filter(isOnlyHere)
+                if !alone.isEmpty {
+                    Toggle(isOn: $onlyHere) {
+                        Text("Only on this drive (\(alone.count))").font(Theme.font(size: 13))
+                    }
+                    .toggleStyle(.checkbox)
+                    .help("Shoots with no copy on any other drive Lens knows")
+                }
                 Spacer()
-                Text("\(shown.count) folder\(shown.count == 1 ? "" : "s")").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                Text("\(shown.count) shoot\(shown.count == 1 ? "" : "s")").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
             }
         }
         .padding(.horizontal, 24).padding(.vertical, 18)
@@ -129,8 +148,68 @@ struct LibraryDriveView: View {
         var parts: [String] = []
         if drive.videoCount > 0 { parts.append("\(drive.videoCount.formatted()) videos, \(ByteFormat.string(drive.videoBytes))") }
         if drive.photoCount > 0 { parts.append("\(drive.photoCount.formatted()) photos, \(ByteFormat.string(drive.photoBytes))") }
-        if !drive.isPhotos && !drive.isMac && !catalog.isPlugged(drive) { parts.append("in the drawer") }
         return parts.joined(separator: " · ")
+    }
+
+    /// How full the drive is, when it was last plugged in, and how much of it no other drive has.
+    private func fullness(_ drive: CatalogDrive) -> some View {
+        let used = max(0, drive.total - drive.free)
+        let own = index.copies.drives[drive.id]
+        return VStack(alignment: .leading, spacing: 6) {
+            if drive.total > 0 {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Theme.track)
+                        Capsule().fill(drive.fractionUsed > 0.9 ? Theme.amber : Theme.tealDim)
+                            .frame(width: max(4, geo.size.width * CGFloat(drive.fractionUsed)))
+                    }
+                }
+                .frame(width: 420, height: 8)
+            }
+            HStack(spacing: 6) {
+                if drive.total > 0 {
+                    Text("\(ByteFormat.string(used)) used of \(ByteFormat.string(drive.total)), \(ByteFormat.string(drive.free)) free")
+                }
+                if !drive.isMac {
+                    Text("·")
+                    Text(catalog.isPlugged(drive) ? "Plugged in now"
+                         : "Last plugged in \(drive.lastSeen.formatted(.dateTime.month(.abbreviated).day().year()))")
+                }
+                if let own, own.onlyHereBytes > 0 {
+                    Text("·")
+                    Text("\(ByteFormat.string(own.onlyHereBytes)) is only on this drive").foregroundStyle(Theme.amber)
+                } else if let own, own.files > 0 {
+                    Text("·")
+                    Text("Everything on it is on another drive too")
+                }
+            }
+            .font(Theme.font(size: 12)).foregroundStyle(Theme.text3)
+        }
+    }
+
+    /// A shoot no other drive has a copy of.
+    private func isOnlyHere(_ f: DriveFolder) -> Bool {
+        guard let c = f.copies, c.onlyHere > 0 else { return false }
+        return !c.elsewhere.values.contains { $0 * 2 >= c.files }
+    }
+
+    /// Where else a shoot is: "Also on Card B", or in amber that it's only here.
+    private func copiesText(_ f: DriveFolder) -> Text? {
+        guard let c = f.copies, c.files > 0 else { return nil }
+        let name = { (id: String) in catalog.drives.first { $0.id == id }?.name ?? "A drive" }
+        guard let status = BackupStatus.of([driveID: c], name: name) else { return nil }
+        if status.level == .alone {
+            let text = c.onlyHere == c.files ? "Only on this drive" : "\(BackupStatus.files(c.onlyHere)) only on this drive"
+            return Text(text).foregroundColor(Theme.amber)
+        }
+        let others = status.drives.filter { $0 != driveID }
+        var text = Text("Also on " + BackupStatus.list(others.map(name)))
+        if let gapDrive = status.gapDrive {
+            let missing = BackupStatus.files(status.gap)
+            text = text + Text(others == [gapDrive] ? ", missing \(missing)" : " · \(name(gapDrive)) is missing \(missing)")
+                .foregroundColor(Theme.amber)
+        }
+        return text
     }
 
     private func row(_ folder: DriveFolder) -> some View {
@@ -154,8 +233,11 @@ struct LibraryDriveView: View {
             VStack(alignment: .trailing, spacing: 3) {
                 Text(ByteFormat.string(total)).font(Theme.font(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.text2)
                 Text(counts(folder)).font(Theme.font(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
+                if let copies = copiesText(folder) {
+                    copies.font(Theme.font(size: 11)).foregroundStyle(Theme.text3).lineLimit(2).multilineTextAlignment(.trailing)
+                }
             }
-            .frame(width: 210, alignment: .trailing)
+            .frame(width: 300, alignment: .trailing)
             Image(systemName: "chevron.right").font(Theme.font(size: 11, weight: .semibold)).foregroundStyle(Theme.muted)
         }
         .padding(.vertical, 10)
@@ -173,6 +255,8 @@ struct LibraryDriveView: View {
 /// One folder's photo and video totals, from Lens's memory of a drive.
 struct DriveFolder: Identifiable {
     let path: String
+    /// Which of its files are on other drives too (real drives only).
+    var copies: CopyStats? = nil
     var videos = 0, photos = 0
     var videoBytes: Int64 = 0, photoBytes: Int64 = 0
     var newest = Date.distantPast
