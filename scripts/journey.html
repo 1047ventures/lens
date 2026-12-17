@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lens journey</title>
+<meta name="claude:search" content="The Lens app's roadmap and full history in one page. A board shows what is being built now, what is next and what comes later, followed by a searchable timeline of every update that shipped, newest first. Also called a changelog, release notes or product roadmap.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Karla:wght@400;600;700&family=Young+Serif&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#F7F4EC,#0C2422);--card:light-dark(#FFFFFF,#123331);--ink:light-dark(#0F3B39,#E7F0EC);--soft:light-dark(#4F6866,#A9C2BC);--line:light-dark(#E3DED1,#1F4643);--band:light-dark(#003631,#06302C);--onband:#F3F0E7;--teal:light-dark(#0B4A44,#7FC8B6);--amber:light-dark(#9A5A0E,#E3A857);--coral:light-dark(#A8391F,#EE8A6E);--mint:light-dark(#DCEBE4,#1C4A44)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Karla,system-ui,sans-serif;overflow-x:clip}
+html{scroll-padding-top:72px}
+h1,h2,h3{font-family:"Young Serif",Georgia,serif;font-weight:400;margin:0;line-height:1.08}
+a{color:var(--teal)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 clamp(16px,4vw,40px)}
+header{background:var(--band);color:var(--onband);padding:44px 0 36px}
+header .mark{font-weight:700;letter-spacing:.02em;opacity:.8}
+header h1{font-size:clamp(34px,5.4vw,52px);margin:10px 0 10px;max-width:18ch}
+header p{margin:0;color:#BFD3CF}
+.figs{display:flex;flex-wrap:wrap;gap:14px 44px;margin-top:28px}
+.figs b{display:block;font:400 clamp(30px,4vw,44px)/1 "Young Serif",Georgia,serif;color:var(--onband)}
+.figs span{color:#BFD3CF;font-size:14px}
+nav{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;gap:6px;overflow-x:auto;padding-block:8px}
+nav a{flex:none;text-decoration:none;color:var(--ink);font-weight:600;padding:10px 14px;border-radius:10px}
+nav a:hover,nav a:focus-visible{background:var(--mint);outline:none}
+section{padding:40px 0 8px}
+section>.wrap>h2{font-size:clamp(28px,3.6vw,38px);margin-bottom:6px}
+.lead{color:var(--soft);margin:0 0 22px;max-width:65ch}
+.board{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px;align-items:start}
+.lane h3{font-size:22px;display:flex;align-items:baseline;gap:10px;margin-bottom:12px}
+.lane h3 small{font:600 14px Karla,sans-serif;color:var(--soft)}
+.lane[data-k=Now] h3{color:var(--teal)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:12px}
+.lane[data-k=Now] .card{border-color:var(--teal);box-shadow:inset 0 3px 0 var(--teal)}
+.card h4{margin:0 0 4px;font-size:17px}
+.card p{margin:0;color:var(--soft);font-size:15px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{font-size:13px;font-weight:600;text-decoration:none;padding:3px 9px;border-radius:999px;background:var(--mint);color:var(--teal)}
+.chip.open{background:light-dark(#F6E7D2,#3A2C14);color:var(--amber)}
+.chip.done{background:light-dark(#E3EFE9,#163C37);color:var(--soft)}
+.asks{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.asks li{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--amber);border-radius:10px;padding:12px 16px}
+.tools{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:10px}
+.tools input{font:16px Karla,sans-serif;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:11px 14px;width:min(100%,380px)}
+.tools input:focus-visible{outline:2px solid var(--teal);outline-offset:1px}
+.tools span{color:var(--soft);font-size:14px}
+.month{font-size:24px;margin:30px 0 4px;color:var(--teal)}
+.rel{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 24px;padding:18px 0;border-top:1px solid var(--line)}
+.rel .when b{display:block;font-size:17px}
+.rel .when span{color:var(--soft);font-size:14px}
+.rel ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.rel li strong{display:block}
+.rel li span{color:var(--soft)}
+.empty{color:var(--soft);padding:20px 0}
+footer{color:var(--soft);font-size:14px;padding:40px 0 56px}
+@media(max-width:600px){.rel{grid-template-columns:minmax(0,1fr)}.rel .when{display:flex;gap:10px;align-items:baseline}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div class="mark">Lens</div>
+  <h1>Where Lens has been, and where it's going</h1>
+  <p id="sub">Built from the code each time Lens ships.</p>
+  <div class="figs" id="figs"></div>
+</div></header>
+<nav><div class="wrap"><a href="#roadmap">Roadmap</a><a href="#asked" id="askedLink">Asked for, not planned yet</a><a href="#history">Everything that shipped</a></div></nav>
+
+<section id="roadmap"><div class="wrap">
+  <h2>Roadmap</h2>
+  <p class="lead">What's being built right now, what's lined up next, and what's further out. Numbers link to the request or change on GitHub.</p>
+  <div class="board" id="board"></div>
+</div></section>
+
+<section id="asked"><div class="wrap">
+  <h2>Asked for, not planned yet</h2>
+  <p class="lead">Requests from Emma that aren't on the roadmap yet, so nothing gets lost.</p>
+  <ul class="asks" id="asks"></ul>
+</div></section>
+
+<section id="history"><div class="wrap">
+  <h2>Everything that shipped</h2>
+  <p class="lead">Every improvement, newest first, in the same words Lens used to announce it.</p>
+  <div class="tools"><input id="q" type="search" placeholder="Search, for example email or drive" aria-label="Search everything that shipped"><span id="count"></span></div>
+  <div id="list"></div>
+</div></section>
+
+<footer><div class="wrap" id="foot"></div></footer>
+
+<script>
+{
+const D = /*DATA*/null;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const day = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
+const fmt = (s, o) => s ? day(s).toLocaleDateString('en-US', o) : '';
+const words = {ready:'Ready', draft:'Draft', open:'Open', done:'Done', closed:'Closed'};
+const total = D.history.reduce((n, h) => n + h.items.length, 0);
+
+document.getElementById('sub').textContent = `Updated ${fmt(D.updated, {month:'long', day:'numeric', year:'numeric'})}. Latest version ${D.latest}.`;
+document.getElementById('figs').innerHTML = [
+  [D.releases, 'updates shipped'], [total, 'improvements'], [fmt(D.started, {month:'short', day:'numeric'}), 'first version'],
+].map(([n, l]) => `<div><b>${esc(n)}</b><span>${esc(l)}</span></div>`).join('');
+
+const chip = n => { const s = D.status[n] || 'open';
+  return `<a class="chip ${s === 'open' ? 'open' : s === 'done' || s === 'closed' ? 'done' : ''}" href="https://github.com/${D.repo}/issues/${n}">#${n} ${esc(words[s] || '')}</a>`; };
+document.getElementById('board').innerHTML = Object.entries(D.lanes).map(([k, items]) => `
+  <div class="lane" data-k="${esc(k)}"><h3>${esc(k)} <small>${items.length}</small></h3>
+  ${items.map(it => `<div class="card"><h4>${esc(it.title)}</h4><p>${esc(it.detail)}</p>
+    ${it.refs.length ? `<div class="chips">${it.refs.map(chip).join('')}</div>` : ''}</div>`).join('')}</div>`).join('');
+
+if (D.unplanned.length) {
+  document.getElementById('asks').innerHTML = D.unplanned.map(r =>
+    `<li><a href="https://github.com/${D.repo}/issues/${r.n}">#${r.n}</a> ${esc(r.title)}</li>`).join('');
+} else {
+  document.getElementById('asked').remove(); document.getElementById('askedLink').remove();
+}
+
+const list = document.getElementById('list'), count = document.getElementById('count');
+function draw(q) {
+  q = q.trim().toLowerCase();
+  let shown = 0, month = '', html = '';
+  for (const h of D.history) {
+    const items = h.items.filter(i => !q || (i.title + ' ' + i.detail).toLowerCase().includes(q));
+    if (!items.length) continue;
+    shown += items.length;
+    const m = fmt(h.date, {month:'long', year:'numeric'});
+    if (m !== month) { month = m; html += `<h3 class="month">${esc(m)}</h3>`; }
+    html += `<div class="rel"><div class="when"><b>${esc(fmt(h.date, {month:'short', day:'numeric'}))}</b><span>Version ${esc(h.version)}</span></div>
+      <ul>${items.map(i => `<li><strong>${esc(i.title)}</strong><span>${esc(i.detail)}</span></li>`).join('')}</ul></div>`;
+  }
+  list.innerHTML = html || '<p class="empty">Nothing matches that. Try a shorter word.</p>';
+  count.textContent = q ? `${shown} of ${total}` : `${total} improvements`;
+}
+const q = document.getElementById('q');
+q.addEventListener('input', () => draw(q.value));
+draw('');
+document.getElementById('foot').textContent = 'This page is rebuilt from the Lens code: the roadmap file and the What\u2019s New notes. To change the plan, ask Claude to update the roadmap.';
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
