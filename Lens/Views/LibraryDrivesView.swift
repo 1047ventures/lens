@@ -122,7 +122,7 @@ struct LibraryDrivesView: View {
 
     private func resultRow(_ hit: CatalogHit) -> some View {
         let drive = catalog.drives.first { $0.id == hit.driveID }
-        let folderName = hit.folder.isEmpty ? (drive?.name ?? "") : (hit.folder as NSString).lastPathComponent
+        let folderName = hit.folder.isEmpty ? (drive?.name ?? "") : ShootFolder.name(hit.folder)
         return NavigationLink(value: FootageRoute.folder(driveID: hit.driveID, path: hit.folder)) {
             resultLabel(hit, drive: drive, folderName: folderName)
         }

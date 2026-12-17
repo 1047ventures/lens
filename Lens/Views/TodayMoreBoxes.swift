@@ -685,8 +685,7 @@ private struct UnfiledFootageBox: View {
         let skip = Set(catalog.drives.filter { $0.isPhotos || $0.isWebsite }.map(\.id))
         let hasDrives = catalog.drives.contains { !$0.isPhotos && !$0.isWebsite }
         let shelf = index.shelf(projects: projects.projects, links: links, catalog: catalog)
-        let loose = shelf.unsorted
-            .compactMap { index.folders.indices.contains($0) ? index.folders[$0] : nil }
+        let loose = shelf.loose
             .filter { !$0.isPhotosDay && !skip.contains($0.driveID) }
             .sorted { $0.last > $1.last }
         let bytes = loose.reduce(Int64(0)) { $0 + $1.bytes }
@@ -701,7 +700,7 @@ private struct UnfiledFootageBox: View {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(loose.prefix(5)) { f in
                         Button {
-                            navigator.footageRoute = .folder(driveID: f.driveID, path: f.folder)
+                            navigator.footageRoute = .unsorted(driveID: f.driveID, folder: f.folder)
                             navigator.open(.footage)
                         } label: {
                             MoreLine(color: Theme.amber, title: f.name, detail: detail(f), value: ByteFormat.string(f.bytes))
@@ -1046,8 +1045,7 @@ private struct WeekChecklistBox: View {
         if hasDrives && !index.folders.isEmpty {
             let since = cal.date(byAdding: .day, value: -14, to: today) ?? today
             let shelf = index.shelf(projects: all, links: links, catalog: catalog)
-            let loose = shelf.unsorted
-                .compactMap { index.folders.indices.contains($0) ? index.folders[$0] : nil }
+            let loose = shelf.loose
                 .filter { !$0.isPhotosDay && !skip.contains($0.driveID) && $0.last >= since }
             list.append(loose.isEmpty
                         ? Check(id: "footage", done: true, text: "New footage from the last two weeks is all filed to a shoot.")

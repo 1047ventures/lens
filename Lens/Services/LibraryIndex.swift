@@ -38,14 +38,215 @@ struct LibraryFolder: Identifiable, Hashable {
     var bytes: Int64 = 0
     var first = Date.distantFuture
     var last = Date.distantPast
+    /// The folder she'd call the shoot: this one, or one above it when this is only a part of it
+    /// (a camera card's own folders, Raw, Selects, Exports). See `ShootFolder`.
+    var root = ""
 
     var id: String { driveID + "|" + folder }
     var isPhotosDay: Bool { driveID == PhotosLibrary.driveID }
     var name: String {
         if isPhotosDay { return "Photos app, " + first.formatted(.dateTime.month(.wide).day().year()) }
-        return folder.isEmpty ? "Top of the drive" : (folder as NSString).lastPathComponent
+        return ShootFolder.name(folder)
     }
     var parent: String { isPhotosDay ? "" : (folder as NSString).deletingLastPathComponent }
+
+    /// Counts another folder's photos and videos in with this one's.
+    mutating func add(_ other: LibraryFolder) {
+        items += other.items
+        photos += other.photos; videos += other.videos; bytes += other.bytes
+        first = min(first, other.first); last = max(last, other.last)
+    }
+}
+
+// MARK: - Which folder is the shoot
+
+/// Works out which folder is the shoot and which are only parts of it. Cameras put clips deep inside
+/// folders of their own (PRIVATE/M4ROOT/CLIP, DCIM/100CANON), and a shoot is often split into Raw,
+/// Selects and Exports. Listing each of those on its own buried the shoots, so they count as the
+/// folder they sit in.
+enum ShootFolder {
+    /// What to call a folder: its own name, or the shoot's when the folder is the camera's own.
+    static func name(_ path: String) -> String {
+        let top = withoutCameraFolders(path)
+        if top.isEmpty { return "Top of the drive" }
+        let last = (top as NSString).lastPathComponent
+        return isCameraFolder(last) ? "Camera card" : last
+    }
+
+    /// How a folder shows inside its shoot: by her own folder right under the shoot ("RAW DAY 1"),
+    /// so the deeper ones ("RAW DAY 1/RAW") and the camera's own folders join it.
+    static func section(_ path: String, root: String) -> String {
+        guard path != root, path.hasPrefix(root + "/") else { return withoutCameraFolders(path) }
+        let first = path.dropFirst(root.count + 1).split(separator: "/").first.map(String.init) ?? ""
+        return withoutCameraFolders(root + "/" + first)
+    }
+
+    /// The same folder with any camera-made folders at the end taken off.
+    static func withoutCameraFolders(_ path: String) -> String { climb(path, past: isCameraFolder) }
+
+    /// For every folder on a drive that holds photos or video, the folder that is the shoot.
+    static func roots(_ folders: [(path: String, first: Date, last: Date)]) -> [String: String] {
+        // First, up out of the folders that only sort a shoot's files.
+        var start: [String: String] = [:]
+        var span: [String: (first: Date, last: Date)] = [:]
+        for f in folders {
+            let root = aboveParts(f.path)
+            start[f.path] = root
+            let s = span[root] ?? (f.first, f.last)
+            span[root] = (min(s.first, f.first), max(s.last, f.last))
+        }
+        // Then, a folder inside another one that holds footage from the same couple of weeks is part of it.
+        let near: TimeInterval = 14 * 86_400
+        var done: [String: String] = [:]
+        for root in span.keys.sorted(by: { $0.count < $1.count }) {
+            done[root] = root
+            guard let mine = span[root] else { continue }
+            var up = (root as NSString).deletingLastPathComponent
+            while !isContainer(up) {
+                if let theirs = span[up], !isSortingFolder((up as NSString).lastPathComponent) {
+                    if mine.first.timeIntervalSince(theirs.last) <= near, theirs.first.timeIntervalSince(mine.last) <= near {
+                        done[root] = done[up] ?? up
+                    }
+                    break
+                }
+                up = (up as NSString).deletingLastPathComponent
+            }
+        }
+        // Last, a folder whose parts were all shot within the same couple of weeks is one shoot
+        // ("Day 2/Sam", "Day 2/Alex"), unless its name says it holds a whole year or place.
+        var under: [String: (first: Date, last: Date, parts: Int)] = [:]
+        for root in Set(done.values) {
+            guard let mine = span[root] else { continue }
+            let parent = (root as NSString).deletingLastPathComponent
+            guard !isContainer(parent), !isBroad(parent) else { continue }
+            let s = under[parent] ?? (mine.first, mine.last, 0)
+            under[parent] = (min(s.first, mine.first), max(s.last, mine.last), s.parts + 1)
+        }
+        var joined: [String: String] = [:]
+        // A folder that only wraps one other ("Field Trip/Sam") is the same shoot too.
+        for (parent, s) in under where (s.parts > 1 && s.last.timeIntervalSince(s.first) <= near) || (s.parts == 1 && span[parent] == nil) {
+            for root in Set(done.values) where (root as NSString).deletingLastPathComponent == parent { joined[root] = parent }
+        }
+        return start.mapValues { r in let d = done[r] ?? r; return joined[d] ?? d }
+    }
+
+    /// A folder named for a year ("Colorado 2026", "Clients 2025-2026") holds many shoots.
+    private static func isBroad(_ path: String) -> Bool {
+        let name = (path as NSString).lastPathComponent
+        return name.split { !$0.isNumber }.contains { $0.count == 4 && ($0.hasPrefix("19") || $0.hasPrefix("20")) }
+    }
+
+    /// Photos that come with things she bought (LUT packs, presets, templates, their help pages), not shoots.
+    static func isNotFootage(_ path: String) -> Bool {
+        path.lowercased().split(separator: "/").contains { part in
+            let words = part.split { !$0.isLetter }.map(String.init)
+            return words.contains { ["lut", "luts", "presets", "help", "tutorial", "tutorials", "documentation", "template", "templates"].contains($0) }
+        }
+    }
+
+    /// The folder above the highest part of a shoot in the path: "Gala/RAW DAY 2/Family Portraits" is the Gala.
+    private static func aboveParts(_ path: String) -> String {
+        var best = climb(path) { isCameraFolder($0) || isSortingFolder($0) }
+        var up = path
+        while !isContainer(up) {
+            let parent = (up as NSString).deletingLastPathComponent
+            if isContainer(parent) { break }
+            let name = (up as NSString).lastPathComponent
+            if isCameraFolder(name) || isSortingFolder(name) { best = parent }
+            up = parent
+        }
+        return best
+    }
+
+    /// Goes up while the folder's name says it's only a part of something, stopping below a place
+    /// that holds many shoots (the top of the drive, Downloads, a year).
+    private static func climb(_ path: String, past isPart: (String) -> Bool) -> String {
+        var path = path
+        while !isContainer(path), isPart((path as NSString).lastPathComponent) {
+            let up = (path as NSString).deletingLastPathComponent
+            if isContainer(up) { break }
+            path = up
+        }
+        return path
+    }
+
+    /// A place many shoots sit side by side, so never a shoot itself.
+    private static func isContainer(_ path: String) -> Bool {
+        if path.isEmpty || path == "/" || macPlaces.contains(path) { return true }
+        let name = (path as NSString).lastPathComponent
+        return name.count == 4 && (name.hasPrefix("19") || name.hasPrefix("20")) && name.allSatisfy(\.isNumber)
+    }
+
+    private static let macPlaces: Set<String> = {
+        var out: Set<String> = ["Users"]
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        for path in [home.path] + DriveCatalog.macFolders.map(\.path) {
+            out.insert(String(path.drop { $0 == "/" }))
+        }
+        return out
+    }()
+
+    /// Folders a camera makes on its card: 100CANON, 101_PANA, 202605__ (iPhone), A001_0503.RDC and the fixed ones.
+    static func isCameraFolder(_ name: String) -> Bool {
+        let n = name.lowercased()
+        if cameraNames.contains(n) || n.hasSuffix(".rdc") || n.hasSuffix(".rdm") { return true }
+        let c = Array(n)
+        guard c.count == 8 else { return false }
+        let plain = c.allSatisfy { $0 == "_" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }
+        guard plain else { return false }
+        if c[0..<3].allSatisfy(\.isNumber), !c[3].isNumber { return true }
+        return c[0..<6].allSatisfy(\.isNumber) && c[6] == "_"
+    }
+
+    private static let cameraNames: Set<String> = [
+        "dcim", "private", "m4root", "clip", "sub", "thmbnl", "avchd", "bdmv", "stream", "xdroot", "contents", "mp_root"
+    ]
+
+    /// Folders that split one shoot up: by kind of file, by step of the edit, or by card, camera or day.
+    static func isSortingFolder(_ name: String) -> Bool {
+        let words = name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        guard !words.isEmpty else { return true }
+        if sortingNames.contains(words.joined(separator: " ")) { return true }
+        // Made only of words that sort files ("ALL RAW", "BEST JPEGS", "RAW DAY 1", "Wide cam", "Canon R6 Mark3")
+        if words.contains(where: { partWords.contains($0) || isCameraModel($0) }),
+           words.allSatisfy({ partWords.contains($0) || $0.count <= 2 || $0.allSatisfy(\.isNumber) || isCameraModel($0) }) { return true }
+        // A shooter's own pile: "Sam Raw", "Raw Alex", "Riley B-Roll"
+        if words.count <= 3, words.contains(where: { ["raw", "raws", "jpegs", "jpeg", "jpg", "broll", "edits"].contains($0) }) { return true }
+        // "Card 2", "A Cam", "cam B", "Day 1", "SD3"
+        var rest = words.joined()
+        for kind in ["camera", "card", "cam", "day", "reel", "roll", "sd"] {
+            if rest.hasPrefix(kind) { rest = String(rest.dropFirst(kind.count)) }
+            else if rest.hasSuffix(kind) { rest = String(rest.dropLast(kind.count)) }
+            else { continue }
+            return rest.count <= 1 || (rest.count <= 3 && rest.allSatisfy(\.isNumber))
+        }
+        return false
+    }
+
+    private static let partWords: Set<String> = [
+        "all", "best", "raw", "raws", "jpeg", "jpegs", "jpg", "jpgs", "edits", "edit", "edited", "selects", "select",
+        "from", "both", "days", "day", "cf", "sd", "card", "cards", "cam", "camera", "cameras", "closeup", "close", "wide",
+        "tight", "medium", "angle", "broll", "roll", "final", "finals", "export", "exports", "proxy", "proxies",
+        "photos", "videos", "video", "footage", "clips", "audio", "drone", "canon", "sony", "nikon", "fuji", "fujifilm",
+        "panasonic", "lumix", "dji", "gopro", "iphone", "blackmagic", "bmpcc", "pocket", "mark", "mk", "mkii", "mkiii",
+        "and", "the", "of", "originals", "unedited", "retouched", "web", "print", "hi", "res", "low", "full"
+    ]
+
+    /// Camera model words like A7S3, FX30, R6, GH5, Mark3, S5ii.
+    private static func isCameraModel(_ w: String) -> Bool {
+        guard w.count <= 6, w.contains(where: \.isNumber), w.first?.isLetter == true else { return false }
+        return w.allSatisfy { $0.isLetter || $0.isNumber }
+    }
+
+    private static let sortingNames: Set<String> = [
+        "raw", "raws", "raw files", "raw footage", "raw import", "raw photos", "raw video", "jpg", "jpgs", "jpeg", "jpegs", "heic", "tiff", "tiffs", "png",
+        "photo", "photos", "stills", "images", "pics", "video", "videos", "clips", "footage", "media", "files",
+        "originals", "select", "selects", "picks", "keepers", "rejects", "edit", "edits", "edited", "final", "finals",
+        "export", "exports", "deliverables", "delivery", "proxy", "proxies", "preview", "previews", "cropped", "trimmed",
+        "output", "render", "renders", "high res", "hi res", "low res", "full res", "web", "print",
+        "a roll", "b roll", "aroll", "broll", "drone", "gopro", "audio", "graphics", "assets", "thumbnails", "covers",
+        "bts", "social", "vertical", "horizontal", "untitled folder", "new folder"
+    ]
 }
 
 /// Lens's memory of every drive, read into one list so the Library can show it by shoot. Built in
@@ -103,7 +304,7 @@ final class LibraryIndex: ObservableObject {
         for drive in drives {
             autoreleasepool {
                 let facts = FileFacts.load(drive.id)
-                for row in DriveCatalog.rows(on: drive) where row.kind != .project {
+                for row in DriveCatalog.rows(on: drive) where row.kind != .project && !ShootFolder.isNotFootage(row.path) {
                     let fact = facts[row.path]
                     var place = fact?.place
                     if place == nil, let lat = fact?.lat, let lon = fact?.lon { place = PlaceBook.shared.cached(lat, lon) }
@@ -129,7 +330,18 @@ final class LibraryIndex: ObservableObject {
                 }
             }
         }
-        return (items, Array(byKey.values))
+        var folders = Array(byKey.values)
+        // Photos app days and websites have no shoot folders to find; everything else does.
+        let plain = Set(drives.filter { $0.isPhotos || $0.isWebsite }.map(\.id))
+        for (driveID, spots) in Dictionary(grouping: folders.indices, by: { folders[$0].driveID }) {
+            if plain.contains(driveID) {
+                for i in spots { folders[i].root = folders[i].folder }
+            } else {
+                let roots = ShootFolder.roots(spots.map { (folders[$0].folder, folders[$0].first, folders[$0].last) })
+                for i in spots { folders[i].root = roots[folders[i].folder] ?? folders[i].folder }
+            }
+        }
+        return (items, folders)
     }
 
     // MARK: Which shoot each folder belongs to
@@ -156,8 +368,8 @@ final class LibraryIndex: ObservableObject {
 struct Shelf {
     /// Project → the folders (positions in `LibraryIndex.folders`) that hold its footage.
     var byProject: [UUID: [Int]] = [:]
-    /// Folders that belong to no project yet.
-    var unsorted: [Int] = []
+    /// Footage that belongs to no project yet, one entry per shoot folder with its subfolders counted in.
+    var loose: [LibraryFolder] = []
     /// Folder id → its project.
     var owner: [String: UUID] = [:]
 
@@ -173,27 +385,34 @@ struct Shelf {
         }
         let projectIDs = Set(projects.map(\.id))
         var shelf = Shelf()
+        var loose: [String: LibraryFolder] = [:]
         for (i, f) in folders.enumerated() {
             var best: (length: Int, id: UUID)?
-            if let base = bases[f.driveID] ?? nil, !f.isPhotosDay {
+            let base = bases[f.driveID] ?? nil
+            if let base, !f.isPhotosDay {
                 let full = join(base, f.folder)
                 for (path, id) in prefixes where full == path || full.hasPrefix(path == "/" ? "/" : path + "/") {
                     if path.count > (best?.length ?? -1) { best = (path.count, id) }
                 }
             }
-            // A folder she matched by hand. Counted as a deeper match than any footage folder above it.
+            // A folder she matched by hand. It wins over a project's footage folder at the same spot or
+            // above it, but never takes in another project's folder further down.
             for link in links where link.driveID == f.driveID && projectIDs.contains(link.projectID)
                 && (f.folder == link.folder || f.folder.hasPrefix(link.folder + "/")) {
-                let length = 10_000 + link.folder.count
-                if length > (best?.length ?? -1) { best = (length, link.projectID) }
+                let length = base.map { join($0, link.folder).count } ?? link.folder.count
+                if length >= (best?.length ?? -1) { best = (length, link.projectID) }
             }
             if let best {
                 shelf.byProject[best.id, default: []].append(i)
                 shelf.owner[f.id] = best.id
             } else {
-                shelf.unsorted.append(i)
+                let key = f.driveID + "|" + f.root
+                var whole = loose[key] ?? LibraryFolder(driveID: f.driveID, folder: f.root, root: f.root)
+                whole.add(f)
+                loose[key] = whole
             }
         }
+        shelf.loose = loose.values.sorted { $0.id < $1.id }
         return shelf
     }
 
@@ -257,8 +476,24 @@ final class LibraryLinks: ObservableObject {
         save()
     }
 
+    /// The matches she made that put this folder on this project: on the folder itself, the shoot
+    /// folder it's in, or a folder inside it.
+    private func puts(_ link: FolderLink, _ folder: LibraryFolder, on projectID: UUID) -> Bool {
+        link.driveID == folder.driveID && link.projectID == projectID
+            && (link.folder == folder.folder || folder.folder.hasPrefix(link.folder + "/") || link.folder.hasPrefix(folder.folder + "/"))
+    }
+    func isLinked(_ folder: LibraryFolder, to projectID: UUID) -> Bool { data.links.contains { puts($0, folder, on: projectID) } }
+    func unlink(_ folder: LibraryFolder, from projectID: UUID) {
+        data.links.removeAll { puts($0, folder, on: projectID) }
+        save()
+    }
+
     func isRejected(_ folder: LibraryFolder, _ projectID: UUID) -> Bool {
-        data.notThis.contains { $0.driveID == folder.driveID && $0.folder == folder.folder && $0.projectID == projectID }
+        // A "no" to one of its subfolders counts too, so she isn't asked again about the same shoot.
+        data.notThis.contains {
+            $0.driveID == folder.driveID && $0.projectID == projectID
+                && ($0.folder == folder.folder || $0.folder.hasPrefix(folder.folder + "/"))
+        }
     }
 
     private func save() {
