@@ -16,6 +16,8 @@ enum WhatsNew {
         ("2.0.33", [
             Item(icon: "folder", title: "The Library keeps each shoot in one piece",
                  detail: "Camera card folders and folders like Raw, Selects and Exports now count as part of the shoot they're in, instead of each showing up on its own. Click a place on the map and your shoots come first. Anything else from there is tucked under one line."),
+            Item(icon: "externaldrive.badge.checkmark", title: "See which shoots have a backup",
+                 detail: "When the same shoot is on two drives, the Library shows it once and says so. A shoot that's only on one drive says that in amber, even with the drive in the drawer. Each drive's page shows how full it is, when it was last plugged in and what's only on it, and Getting ready for the NAS lists what to copy first."),
         ]),
         ("2.0.31", [
             Item(icon: "mic", title: "Talk as long as you like",
