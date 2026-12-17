@@ -11,6 +11,9 @@ enum WhatsNew {
         var id: String { title }
     }
 
+    /// The shared page with the Lens build log and what's coming next (Help menu and the card below).
+    static let roadmapURL = URL(string: "https://claude.ai/artifact/6B1UHEnEQyAD85KRASVuKb")!
+
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
         ("2.0.33", [
@@ -20,6 +23,8 @@ enum WhatsNew {
                  detail: "When the same shoot is on two drives, the Library shows it once and says so. A shoot that's only on one drive says that in amber, even with the drive in the drawer. Each drive's page shows how full it is, when it was last plugged in and what's only on it, and Getting ready for the NAS lists what to copy first."),
             Item(icon: "speedometer", title: "Adding a drive is much faster",
                  detail: "Lens now reads a drive in a few minutes instead of half an hour. Its card shows how far along it is, then says Done. Safe to unplug. Each drive card also has a spot to note where it lives, like a shelf or a box. Looking for space to free up now only runs when you ask."),
+            Item(icon: "sparkles", title: "Ask Lens floats where you want it",
+                 detail: "Ask Lens now opens as a box over the page, so you can keep working behind it. Drag its top bar to move it, drag any edge or corner to make it bigger or smaller, and double-click the top bar to send it back to the corner. Lens remembers where you left it."),
         ]),
         ("2.0.31", [
             Item(icon: "mic", title: "Talk as long as you like",
@@ -542,6 +547,12 @@ struct WhatsNewView: View {
             }
             .frame(maxHeight: 380)
             HStack {
+                Link(destination: WhatsNew.roadmapURL) {
+                    Label("See what's coming", systemImage: "map")
+                }
+                .font(Theme.font(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.teal)
+                .help("Opens the Lens roadmap in your browser")
                 Spacer()
                 Button("Got it") { dismiss() }
                     .buttonStyle(PrimaryButtonStyle())

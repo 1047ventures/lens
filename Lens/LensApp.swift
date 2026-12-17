@@ -17,6 +17,9 @@ struct LensApp: App {
                     Task { await Updater.shared.check() }
                 }
             }
+            CommandGroup(replacing: .help) {
+                Button("Lens Roadmap") { NSWorkspace.shared.open(WhatsNew.roadmapURL) }
+            }
         }
     }
 }

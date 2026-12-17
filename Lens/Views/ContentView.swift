@@ -197,15 +197,17 @@ struct ContentView: View {
                         .transition(.opacity)
                 }
             }
+            // Ask Lens floats over the page, which stays usable behind it.
+            .overlay {
+                if navigator.askOpen { AskLensFloat().transition(.opacity) }
+            }
+            .animation(.easeOut(duration: 0.15), value: navigator.askOpen)
             .overlay {
                 if navigator.findOpen { FindBar().transition(.opacity) }
             }
-            .overlay(alignment: .bottomTrailing) {
+            // The tour steps aside to the left while Ask Lens is open in its corner.
+            .overlay(alignment: navigator.askOpen ? .bottomLeading : .bottomTrailing) {
                 if navigator.touring { TourCard().transition(.opacity) }
-            }
-            .inspector(isPresented: $navigator.askOpen) {
-                AskLensView()
-                    .inspectorColumnWidth(min: 320, ideal: 380, max: 560)
             }
             .toolbar {
                 ToolbarItem(placement: .navigation) {
