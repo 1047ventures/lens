@@ -23,6 +23,10 @@ struct AskLensView: View {
     @State private var dragOver = false
     @State private var dragOverSheet = false
     @State private var dropSheet = false
+    /// Set by the floating box (`AskLensFloat`): dragging the title bar moves it, a double-click puts it back.
+    var onMove: ((CGSize) -> Void)? = nil
+    var onMoveEnd: (() -> Void)? = nil
+    var onReset: (() -> Void)? = nil
 
     private let suggestions = [
         "What needs my attention this week?",
@@ -108,9 +112,34 @@ struct AskLensView: View {
             .foregroundStyle(Theme.text3)
             .help("New conversation")
             .disabled(ai.busy)
+            Button {
+                navigator.askOpen = false
+            } label: {
+                Image(systemName: "xmark")
+                    .font(Theme.font(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.text3)
+                    .frame(width: 26, height: 26)
+                    .background(Theme.panel)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(Theme.line))
+            }
+            .buttonStyle(.plain)
+            .help("Close Ask Lens (⌘J)")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
+        // The title bar moves the box; a double-click puts it back in its corner.
+        .contentShape(Rectangle())
+        .onContinuousHover { phase in
+            guard onMove != nil else { return }
+            if case .active = phase { NSCursor.openHand.set() } else { NSCursor.arrow.set() }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                .onChanged { onMove?($0.translation) }
+                .onEnded { _ in onMoveEnd?() }
+        )
+        .onTapGesture(count: 2) { onReset?() }
     }
 
     // MARK: Conversation
@@ -140,6 +169,11 @@ struct AskLensView: View {
             }
             .onChange(of: ai.busy) { _, busy in
                 if busy { withAnimation { proxy.scrollTo("busy", anchor: .bottom) } }
+            }
+            // Resizing the box (or the window): the newest message stays in view.
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+                if ai.busy { proxy.scrollTo("busy", anchor: .bottom) }
+                else if let last = ai.items.last?.id { proxy.scrollTo(last, anchor: .bottom) }
             }
         }
     }
@@ -543,4 +577,173 @@ private struct NewLineOnShiftReturn: ViewModifier {
 extension View {
     /// Use on a vertical `TextField` that sends with `.onSubmit`: Shift+Return adds a line break instead.
     func newLineOnShiftReturn() -> some View { modifier(NewLineOnShiftReturn()) }
+}
+
+// MARK: - Floating box
+
+/// Ask Lens as a box floating over the page, which stays usable behind it. It opens in the
+/// bottom-right corner; drag the title bar to move it, any edge or corner to resize it, and
+/// double-click the title bar to put it back. Where it sits and its size are remembered on this Mac.
+struct AskLensFloat: View {
+    @State private var saved: CGRect? = AskLensFloat.load()
+    /// The box while a move or resize is under way, and where it was when that began.
+    @State private var live: CGRect?
+    @State private var start: CGRect?
+
+    static let minSize = CGSize(width: 260, height: 180)
+    private static let key = "askLens.box"
+
+    var body: some View {
+        GeometryReader { geo in
+            let box = live ?? fit(saved, in: geo.size)
+            AskLensView(
+                onMove: { t in
+                    let r = begin(box)
+                    live = CGRect(x: min(max(r.minX + t.width, 8), max(8, geo.size.width - r.width - 8)),
+                                  y: min(max(r.minY + t.height, 8), max(8, geo.size.height - r.height - 8)),
+                                  width: r.width, height: r.height)
+                },
+                onMoveEnd: end,
+                onReset: {
+                    live = nil; start = nil; saved = nil
+                    UserDefaults.standard.removeObject(forKey: Self.key)
+                }
+            )
+            .background(Theme.ground)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Theme.line))
+            .overlay { grips(box, in: geo.size) }
+            .opacity(live != nil ? 0.94 : 1)
+            .shadow(color: .black.opacity(0.4), radius: 30, y: 14)
+            .frame(width: box.width, height: box.height)
+            .offset(x: box.minX, y: box.minY)
+        }
+    }
+
+    /// Where the box goes in an area this size: the corner until it's been moved, and always fully inside.
+    private func fit(_ p: CGRect?, in area: CGSize) -> CGRect {
+        guard let p else {
+            let w = max(min(440, area.width - 32), 0), h = max(min(640, area.height - 32), 0)
+            return CGRect(x: area.width - w - 16, y: area.height - h - 16, width: w, height: h)
+        }
+        let w = min(max(p.width, Self.minSize.width), area.width - 16)
+        let h = min(max(p.height, Self.minSize.height), area.height - 16)
+        let x = min(max(p.minX, 8), area.width - w - 8)
+        let y = min(max(p.minY, 8), area.height - h - 8)
+        return CGRect(x: x, y: y, width: max(w, 0), height: max(h, 0))
+    }
+
+    private func begin(_ box: CGRect) -> CGRect {
+        if let start { return start }
+        start = box
+        return box
+    }
+
+    private func end() {
+        if let live {
+            saved = live
+            UserDefaults.standard.set([live.minX, live.minY, live.width, live.height].map { Double($0.rounded()) }, forKey: Self.key)
+        }
+        live = nil; start = nil
+    }
+
+    private static func load() -> CGRect? {
+        guard let a = UserDefaults.standard.array(forKey: key) as? [Double], a.count == 4 else { return nil }
+        return CGRect(x: a[0], y: a[1], width: a[2], height: a[3])
+    }
+
+    // MARK: Resizing
+
+    /// Resize from any edge or corner. The top edge makes it shorter without moving the bottom.
+    private func resize(_ edge: Edge.Set, _ t: CGSize, box: CGRect, area: CGSize) {
+        let r = begin(box), mw = Self.minSize.width, mh = Self.minSize.height
+        var n = r
+        if edge.contains(.trailing) { n.size.width = min(max(r.width + t.width, mw), area.width - r.minX - 8) }
+        if edge.contains(.bottom) { n.size.height = min(max(r.height + t.height, mh), area.height - r.minY - 8) }
+        if edge.contains(.leading) {
+            let w = min(max(r.width - t.width, mw), r.maxX - 8)
+            n.size.width = w; n.origin.x = r.maxX - w
+        }
+        if edge.contains(.top) {
+            let h = min(max(r.height - t.height, mh), r.maxY - 8)
+            n.size.height = h; n.origin.y = r.maxY - h
+        }
+        live = n
+    }
+
+    @ViewBuilder
+    private func grips(_ box: CGRect, in area: CGSize) -> some View {
+        ZStack {
+            // Edges: 8pt strips, kept clear of the corners.
+            grip([.top], .upDown, box: box, area: area)
+                .frame(height: 8).padding(.horizontal, 14)
+                .overlay(alignment: .top) {
+                    Capsule().fill(Theme.line).frame(width: 36, height: 4).padding(.top, 3).allowsHitTesting(false)
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
+            grip([.bottom], .upDown, box: box, area: area)
+                .frame(height: 8).padding(.horizontal, 14)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+            grip([.leading], .leftRight, box: box, area: area)
+                .frame(width: 8).padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            grip([.trailing], .leftRight, box: box, area: area)
+                .frame(width: 8).padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            // Corners: 18pt squares.
+            grip([.top, .leading], .diagonalDown, box: box, area: area)
+                .frame(width: 18, height: 18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            grip([.top, .trailing], .diagonalUp, box: box, area: area)
+                .frame(width: 18, height: 18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            grip([.bottom, .leading], .diagonalUp, box: box, area: area)
+                .frame(width: 18, height: 18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            grip([.bottom, .trailing], .diagonalDown, box: box, area: area)
+                .frame(width: 18, height: 18)
+                .overlay(alignment: .bottomTrailing) {
+                    // The small corner mark, like Ask Yo's.
+                    Path { p in
+                        p.move(to: CGPoint(x: 9, y: 0))
+                        p.addLine(to: CGPoint(x: 9, y: 5))
+                        p.addQuadCurve(to: CGPoint(x: 5, y: 9), control: CGPoint(x: 9, y: 9))
+                        p.addLine(to: CGPoint(x: 0, y: 9))
+                    }
+                    .stroke(Theme.muted, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .frame(width: 9, height: 9)
+                        .opacity(0.7)
+                        .padding(5)
+                        .allowsHitTesting(false)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        }
+    }
+
+    private func grip(_ edge: Edge.Set, _ cursor: GripCursor, box: CGRect, area: CGSize) -> some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                if case .active = phase { cursor.ns.set() } else if live == nil { NSCursor.arrow.set() }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { resize(edge, $0.translation, box: box, area: area) }
+                    .onEnded { _ in end() }
+            )
+    }
+}
+
+/// The resize cursors: left/right, up/down, and the two diagonals.
+enum GripCursor {
+    case leftRight, upDown, diagonalDown, diagonalUp
+
+    var ns: NSCursor {
+        switch self {
+        case .leftRight: return .resizeLeftRight
+        case .upDown: return .resizeUpDown
+        case .diagonalDown, .diagonalUp:
+            if #available(macOS 15, *) {
+                return .frameResize(position: self == .diagonalDown ? .bottomRight : .topRight, directions: .all)
+            }
+            return .crosshair
+        }
+    }
 }

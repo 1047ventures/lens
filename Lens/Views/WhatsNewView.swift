@@ -11,8 +11,15 @@ enum WhatsNew {
         var id: String { title }
     }
 
+    /// The shared page with the Lens build log and what's coming next (Help menu and the card below).
+    static let roadmapURL = URL(string: "https://claude.ai/artifact/6B1UHEnEQyAD85KRASVuKb")!
+
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.33", [
+            Item(icon: "sparkles", title: "Ask Lens floats where you want it",
+                 detail: "Ask Lens now opens as a box over the page, so you can keep working behind it. Drag its top bar to move it, drag any edge or corner to make it bigger or smaller, and double-click the top bar to send it back to the corner. Lens remembers where you left it."),
+        ]),
         ("2.0.31", [
             Item(icon: "mic", title: "Talk as long as you like",
                  detail: "When you talk to Ask Lens, every word now stays in the box, even after a pause. Lens keeps listening until you tap stop, and the box grows so you can read your whole message before sending."),
@@ -534,6 +541,12 @@ struct WhatsNewView: View {
             }
             .frame(maxHeight: 380)
             HStack {
+                Link(destination: WhatsNew.roadmapURL) {
+                    Label("See what's coming", systemImage: "map")
+                }
+                .font(Theme.font(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.teal)
+                .help("Opens the Lens roadmap in your browser")
                 Spacer()
                 Button("Got it") { dismiss() }
                     .buttonStyle(PrimaryButtonStyle())
