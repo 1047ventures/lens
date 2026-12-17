@@ -221,7 +221,7 @@ document.getElementById('meta').innerHTML = [
   ['Latest version', D.latest], ['Last change', fmt(D.updated, {month:'long', day:'numeric', year:'numeric'})],
   ['Updates shipped', D.releases], ['Improvements', total],
 ].map(([l, v]) => `<span>${esc(l)} <b>${esc(v)}</b></span>`).join('');
-document.getElementById('hlink').innerHTML = `<a href="${R}/issues">Requests on GitHub ↗</a><a href="https://github.com/1047ventures/lens-releases/releases/latest">Latest download ↗</a>`;
+document.getElementById('hlink').innerHTML = `<a href="https://claude.ai/artifact/BiCtX5pHK5P4DZqBMhhka7">The new look (mockups) ↗</a><a href="${R}/issues">Requests on GitHub ↗</a><a href="https://github.com/1047ventures/lens-releases/releases/latest">Latest download ↗</a>`;
 document.getElementById('areas').innerHTML = `<a href="#all" data-area="">All of Lens</a>` +
   AREAS.map(a => `<a href="#area-${a.key}" data-area="${esc(a.key)}">${esc(a.name)}</a>`).join('');
 
