@@ -440,7 +440,7 @@ struct AskLensView: View {
             } else if let problem = voice.problem {
                 Text(problem).font(Theme.font(size: 11)).foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
             }
-            Text(ai.monthSpend > 0 ? "About \(String(format: "$%.2f", ai.monthSpend)) used this month" : "Uses Claude Opus 5.5 · charged to the connected Anthropic account")
+            Text(ai.monthSpend > 0 ? "About \(String(format: "$%.2f", ai.monthSpend)) used this month" : "Uses Claude Fable 5.2 · charged to the connected Anthropic account")
                 .font(Theme.font(size: 10)).foregroundStyle(Theme.muted)
         }
         .padding(12)

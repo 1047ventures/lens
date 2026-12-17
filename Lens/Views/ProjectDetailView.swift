@@ -21,6 +21,7 @@ struct ProjectDetailView: View {
     @State private var showWon = false
     @State private var showLost = false
     @State private var showFollowUp = false
+    @State private var reflecting = false
     /// The step chip she clicked on the simple page, to peek at what happened in it.
     @State private var simplePeek: ProjectStage?
     /// The quote behind this project, when it has one (every inquiry does).
@@ -40,6 +41,7 @@ struct ProjectDetailView: View {
         .sheet(isPresented: $showWon) { if let quote { WonSheet(dealID: quote.id) } }
         .sheet(isPresented: $showLost) { if let quote { LostSheet(dealID: quote.id) } }
         .sheet(isPresented: $showFollowUp) { if let quote { FollowUpSheet(dealID: quote.id) } }
+        .sheet(isPresented: $reflecting) { ReflectionSheet(project: project) }
         // Back where she left this project, even after visiting another section; a project she
         // hasn't opened yet starts on the step it's at.
         .onAppear { place = navigator.projectTabs[project.id] ?? .stage(project.stage) }
@@ -60,6 +62,8 @@ struct ProjectDetailView: View {
             PageBox("details", "Details", color: Theme.teal, half: true) { details },
             PageBox("glance", "In this project", color: Theme.teal, half: true) { atAGlance },
             PageBox("autoFiled", "Filed by Lens", color: Theme.amber, half: true) { AutoFiledPanel(project: project) },
+            PageBox("reflection", "How it went", color: Palette.blue, half: true,
+                    about: "Your notes on how the project went, for pricing the next one") { reflectionBox },
         ]
     }
 
@@ -75,6 +79,9 @@ struct ProjectDetailView: View {
         if hasEmails {
             boxes.append(PageBox("emails", "Latest emails", color: Palette.blue, half: hasMoney) { simpleEmails })
         }
+        if project.stage.order >= ProjectStage.delivered.order || !(project.reflection ?? "").isEmpty {
+            boxes.append(PageBox("reflection", "How it went", color: Palette.blue) { reflectionBox })
+        }
         boxes.append(PageBox("more", "Where to find the rest", color: Theme.muted) { simpleFooter })
         return boxes
     }
@@ -82,14 +89,10 @@ struct ProjectDetailView: View {
     private var everythingBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                Button {
-                    navigator.projectID = nil
-                } label: {
-                    Label("All projects", systemImage: "chevron.left")
-                        .font(Theme.font(size: 13))
-                        .foregroundStyle(Theme.muted)
+                HStack(spacing: 18) {
+                    BackLink(fallback: "All projects") { navigator.projectID = nil; navigator.clientKey = nil }
+                    clientLink
                 }
-                .buttonStyle(.plain)
 
                 header
                 stageTrack
@@ -246,6 +249,38 @@ struct ProjectDetailView: View {
             }
             ProjectSummaryView(project: project, size: 16)
                 .padding(.top, 4)
+        }
+    }
+
+    /// The way to everything with this project's client, unless that's where she just came from.
+    @ViewBuilder private var clientLink: some View {
+        let key = ClientBook.key(project.client)
+        if !key.isEmpty, navigator.backPlace != .client(key) {
+            let count = projects.projects.filter { ClientBook.key($0.client) == key }.count
+            Button { navigator.openClient(project.client) } label: {
+                Label(count > 1 ? "All \(count) projects with \(project.client)" : "Everything with \(project.client)",
+                      systemImage: "person.crop.rectangle.stack")
+                    .font(Theme.font(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.teal)
+            }
+            .buttonStyle(.plain)
+            .help("The client's page: every project with them, the people, the dates and how past work went")
+        }
+    }
+
+    /// Her notes on how it went, kept for pricing the next one.
+    private var reflectionBox: some View {
+        let note = (project.reflection ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 10) {
+            SectionLabel("How it went")
+            Text(note.isEmpty ? "Your own notes: what you quoted, what it really took, and what you'd do differently. Ask Lens reads them when you price new work."
+                              : note)
+                .font(Theme.font(size: 14))
+                .foregroundStyle(note.isEmpty ? Theme.muted : Theme.text2)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(note.isEmpty ? "+ Add notes" : "Change notes") { reflecting = true }
+                .buttonStyle(.plain)
+                .font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.teal)
         }
     }
 
@@ -545,13 +580,10 @@ extension ProjectDetailView {
     var simpleBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
-                Button {
-                    navigator.projectID = nil
-                } label: {
-                    Label("All projects", systemImage: "chevron.left")
-                        .font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
+                HStack(spacing: 18) {
+                    BackLink(fallback: "All projects") { navigator.projectID = nil; navigator.clientKey = nil }
+                    clientLink
                 }
-                .buttonStyle(.plain)
 
                 simpleHeader
                 ArrangeablePage("project", columns: true, spacing: 26, boxes: simpleBoxes)
