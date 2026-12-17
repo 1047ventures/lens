@@ -27,6 +27,8 @@ enum WhatsNew {
                  detail: "Ask Lens now opens as a box over the page, so you can keep working behind it. Drag its top bar to move it, drag any edge or corner to make it bigger or smaller, and double-click the top bar to send it back to the corner. Lens remembers where you left it."),
             Item(icon: "person.crop.rectangle.stack", title: "Your work, by client",
                  detail: "Projects now opens on your clients. Click one to see everything with them: what's happening now, what's coming up, every date ahead, the people on both sides, and past work with what it cost. Switch to All projects any time."),
+            Item(icon: "person.crop.circle.badge.checkmark", title: "A person page that tells the whole story",
+                 detail: "Clicking a person now shows how you're connected: every project together, who introduced who, what you've worked on together, when you last talked and whether it's time to say hello."),
             Item(icon: "person.2", title: "Follow a person, then come back",
                  detail: "Click anyone on a project or a client page to see every client and project you've worked on together. Back takes you to exactly where you were."),
             Item(icon: "note.text", title: "How it went",
