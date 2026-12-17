@@ -33,12 +33,14 @@ Never put client names, people or prices here: this repo is public.
 - Keep in touch: Lens notices when a good relationship has gone quiet and suggests a check-in, with the last thing you talked about. @people
 - Who introduced who: Referrals are tracked, so Emma sees who brings her the most work and can thank them. @people
 - Organisations, not just people: A school, company or venue gets its own page with everyone Emma knows there and all the work done together. @people
+- Lens in your pocket: A phone page that shows today, projects and people, and lets Emma ask Lens on the go, with her Mac doing the work, the way Ask Yo works on Skelly's phone. @phone
 - Clean contacts: Duplicates merge, and details fill in from email signatures. @people
 - What's owed, in one list: Every unpaid invoice across clients, oldest first, with a reminder ready to send. @money
 - Inquiries from everywhere: Instagram and Facebook messages already come in. Next is the website form, all landing in the pipeline with a reply drafted. (#9) @inbox
 - Ask Lens answers about the screen: Ask Lens can already see the screen. Next it answers specific questions about what's open. (#8) @asklens
 
 ## Long-term vision
+- A real iPhone app: Lens on the iPhone with the same projects, people and money, kept in step with the Mac through iCloud. @phone
 - Relationship strength: Each person shows how close the relationship is and how recently you talked, so the warmest leads rise to the top. @people
 - A year at a glance: Booked, quoted and earned by month, against the goal, with the busy seasons marked. @money
 - Move to a NAS: All the drives in one storage box. Lens will already know what's unique, what's a copy and what can be skipped. @library
@@ -78,4 +80,5 @@ Never put client names, people or prices here: this repo is public.
 - [money] Money: Quotes, invoices, payments and the numbers, so Emma knows what's billed, what's paid and what she keeps. {money, payment, invoice, zelle, freshbooks, pricing, price, quote, bank, budget, deposit, spending, hours, proposal, books, goal, numbers, owed, paid}
 - [inbox] Email & inquiries: Every new lead and message lands in Lens, filed to the right client and project, with a reply ready. {inquir, email, mail, outreach, helper, instagram, facebook, zoom, gmail, lead, acuity, directories, prospect, call, meeting notes, recording, social}
 - [asklens] Ask Lens: Ask in plain words and Lens does it, with an Undo. {ask lens, talk, claude, attach, dictat, thinks, answers}
+- [phone] Phone: Lens works from Emma's phone too: check the day, answer a new inquiry, look someone up, log a payment and ask Lens, wherever she is. {phone, iphone, mobile, on the go}
 - [basics] Basics: Log-ins, updates, the look and everything that keeps Lens running smoothly. {update, log-in, google, look, window, top bar, sign-in, privacy, private, lagoon, midnight, command k, release}
