@@ -48,12 +48,14 @@ A privacy check on every pull request blocks email addresses and a private list 
   matching, Gmail fallback), `Views/MeetingNotesView.swift`. Setting up Zoom on Emma's Mac: `ZOOM-SETUP.md`.
 
 ## Roadmap page
-- The plan lives in `ROADMAP.md` (Now / Next / Later), its only home. The history of what shipped comes from
-  `WhatsNew.notes`. When work starts, moves or ships, update `ROADMAP.md` in the same pull request.
-- Skelly and Emma read both on one shared page, "Lens journey" (claude.ai artifact `29e36bbd-77c7-41d1-a90c-f28b65acfa16`).
-  After a release or a roadmap change: run `python3 scripts/journey.py`, then republish `build/journey/index.html`
-  to that artifact (artifacts `publish_files` with its slug and the current version from `get_artifact`). If you
-  can't (not the owner), skip it: the next session that can will refresh it. The design is `scripts/journey.html`.
+- The plan lives in `ROADMAP.md` (Now, Up next, In the queue, Long-term vision, Needs you, Tech debt, Milestones,
+  and the parts of Lens), its only home. The history of what shipped comes from `WhatsNew.notes`. When work starts,
+  moves or ships, update `ROADMAP.md` in the same pull request, and file new items under a part with `@area`.
+- Skelly and Emma read it all on one shared page, "Lens build log & roadmap"
+  (https://claude.ai/artifact/6B1UHEnEQyAD85KRASVuKb, artifact `29e36bbd-77c7-41d1-a90c-f28b65acfa16`).
+  An hourly task on Skelly's Mac rebuilds it from GitHub's main branch (`python3 scripts/journey.py --from-github`)
+  and updates the page when something changed, so merged changes show up within the hour. Nothing to do by hand.
+  The design is `scripts/journey.html`; the builder is `scripts/journey.py`.
 
 ## Working from Emma's Mac
 Emma can change Lens herself with Claude Code. When the person at the keyboard is Emma (not Skelly):
