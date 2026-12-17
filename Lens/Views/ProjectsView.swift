@@ -16,6 +16,8 @@ struct ProjectsView: View {
     @State private var showQuotes = false
     @State private var showRates = false
     @AppStorage("projects.arrange") private var arrangeRaw = ProjectArrange.next.rawValue
+    /// Clients (each with their projects inside) or every project on its own. Saved on this Mac.
+    @AppStorage("projects.byClient") private var byClient = true
 
     private var arrange: ProjectArrange { ProjectArrange(rawValue: arrangeRaw) ?? .next }
     /// Searching or sorting another way swaps the usual groups for the found list.
@@ -27,6 +29,8 @@ struct ProjectsView: View {
         Group {
             if let project = projects.project(id: navigator.projectID) {
                 ProjectDetailView(project: project)
+            } else if let key = navigator.clientKey {
+                ClientDetailView(key: key)
             } else if appearance.simple {
                 simpleList
             } else {
@@ -74,15 +78,22 @@ struct ProjectsView: View {
                 VStack(alignment: .leading, spacing: 26) {
                     HStack(alignment: .bottom) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Projects")
+                            Text(byClient ? "Clients" : "Projects")
                                 .font(simple ? Theme.display(size: 34) : Theme.font(size: 30, weight: .bold))
                                 .foregroundStyle(Theme.text)
-                            Text(simple ? "Here's what's on your plate. Click a picture to open it."
-                                        : "Every idea you're bringing to life, from first spark to finished.")
+                            Text(byClient ? "Everyone you're working with. Click a client to see every project with them."
+                                 : simple ? "Here's what's on your plate. Click a picture to open it."
+                                          : "Every idea you're bringing to life, from first spark to finished.")
                                 .font(Theme.font(size: 15))
                                 .foregroundStyle(Theme.muted)
                         }
                         Spacer()
+                        Picker("Show", selection: $byClient) {
+                            Text("By client").tag(true)
+                            Text("All projects").tag(false)
+                        }
+                        .pickerStyle(.segmented).labelsHidden().fixedSize()
+                        .help("See your work grouped by client, or every project on its own")
                         if !simple, let root = viewModel.roots.first {
                             Button("Import from drive folders") {
                                 let added = projects.importProjects(fromFoldersIn: root)
@@ -113,7 +124,7 @@ struct ProjectsView: View {
                         .panel(padding: 22)
                     } else {
                         findBar
-                        if finding { found } else { ProjectWall() }
+                        if finding { found } else if byClient { ClientWall() } else { ProjectWall() }
                     }
 
                     if !finding {

@@ -1664,6 +1664,7 @@ final class LensAI: ObservableObject {
                                 "shoot_date": p.shootDate?.formatted(date: .abbreviated, time: .shortened) ?? "", "location": p.location,
                                 "hours_total": (p.totalHours * 10).rounded() / 10]
         if p.isTiming { d["timer_running"] = true }
+        if let r = p.reflection, !r.isEmpty { d["her_notes_on_how_it_went"] = r }
         if let end = p.shootEndDate { d["last_shoot_day"] = end.formatted(date: .abbreviated, time: .omitted) }
         let dates = p.dates
         if !dates.isEmpty {
@@ -1797,6 +1798,9 @@ final class LensAI: ObservableObject {
     lands as a reply in that thread. Drafts are never sent; she sends them from Gmail.
     - For her schedule, use list_calendar. add_calendar_event puts something on her own calendar with no one invited.
     - Keep replies short and plain: a sentence or two, or a short list. No jargon. Money in dollars.
+    - Her work is organised by client: every project with the same client name belongs to that client. When she \
+    asks about a client or prices new work for one, look at all their projects, past and coming. A project's \
+    her_notes_on_how_it_went are her own lessons (what she quoted, what it really took): bring up any that fit.
     - When the user corrects you, states a preference, or explains how they like to work, offer to remember it with \
     the remember tool, phrased as a short rule.
     - Rules you remember about which emails and messages matter (who is a client, which senders to skip) are also \
@@ -2131,7 +2135,24 @@ extension LensAI {
             ["client": q.client, "title": q.title, "kind": q.kind, "price": q.amount ?? 0, "status": q.status,
              "what_it_covered": q.deliverables, "date": q.date.formatted(.iso8601.year().month().day())]
         }
-        let facts: [String: Any] = ["this_job": dealDetail(deal), "her_past_quotes": past, "her_rates": rateValues(deals.rates)]
+        var facts: [String: Any] = ["this_job": dealDetail(deal), "her_past_quotes": past, "her_rates": rateValues(deals.rates)]
+        // Her own notes on how past projects went (what she quoted, what it really took). Same client first.
+        let sameClient = ClientBook.key(deal.client)
+        let reflected = (projects?.projects ?? []).filter { !($0.reflection ?? "").isEmpty && $0.id != deal.projectID }
+            .sorted { a, b in
+                let aSame = ClientBook.key(a.client) == sameClient, bSame = ClientBook.key(b.client) == sameClient
+                if aSame != bSame { return aSame }
+                return ClientBook.when(a) > ClientBook.when(b)
+            }
+        if !reflected.isEmpty {
+            facts["her_notes_on_past_projects"] = reflected.prefix(20).map { p -> [String: Any] in
+                var row: [String: Any] = ["client": p.client, "project": p.name, "notes": p.reflection ?? "",
+                                          "same_client_as_this_job": !sameClient.isEmpty && ClientBook.key(p.client) == sameClient]
+                if let money { let b = ProjectBooks.make(p, money: money, deals: deals); if let price = b.base { row["price"] = price } }
+                if p.totalHours >= 0.5 { row["hours_logged"] = (p.totalHours * 10).rounded() / 10 }
+                return row
+            }
+        }
         let factsText = String(decoding: (try? JSONSerialization.data(withJSONObject: facts, options: [.sortedKeys])) ?? Data(), as: UTF8.self)
 
         var messages: [[String: Any]] = []
@@ -2300,6 +2321,10 @@ extension LensAI {
     (her rates and past quotes), and this job's real size (shoot days, crew, editing, usage rights, travel, \
     deadline, how big the client is). Be direct about what you would charge and why. Never invent facts \
     about the client.
+
+    You may also get her own notes on how past projects went (her_notes_on_past_projects): what she quoted, \
+    what it really took, what she wished she had charged. Treat them as lessons. When one fits this job (the \
+    same client, or the same kind of work), remind her of it in a sentence and let it shape your numbers.
 
     She may attach photos, screenshots or files (a brief, a mood board, another studio's price list): read \
     them. When she sends a link, open it with web_fetch and use what's there.

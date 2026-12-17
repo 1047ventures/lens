@@ -53,7 +53,7 @@ struct TopBarLeading: View {
     /// Redraws when pins change.
     @AppStorage("topbar.pins") private var pinsRaw = ""
 
-    private var onWall: Bool { navigator.section == .projects && navigator.projectID == nil }
+    private var onWall: Bool { navigator.section == .projects && navigator.projectID == nil && navigator.clientKey == nil }
     private var onHome: Bool { navigator.section == .today }
 
     var body: some View {

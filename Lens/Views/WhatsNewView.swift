@@ -25,6 +25,12 @@ enum WhatsNew {
                  detail: "Lens now reads a drive in a few minutes instead of half an hour. Its card shows how far along it is, then says Done. Safe to unplug. Each drive card also has a spot to note where it lives, like a shelf or a box. Looking for space to free up now only runs when you ask."),
             Item(icon: "sparkles", title: "Ask Lens floats where you want it",
                  detail: "Ask Lens now opens as a box over the page, so you can keep working behind it. Drag its top bar to move it, drag any edge or corner to make it bigger or smaller, and double-click the top bar to send it back to the corner. Lens remembers where you left it."),
+            Item(icon: "person.crop.rectangle.stack", title: "Your work, by client",
+                 detail: "Projects now opens on your clients. Click one to see everything with them: what's happening now, what's coming up, every date ahead, the people on both sides, and past work with what it cost. Switch to All projects any time."),
+            Item(icon: "person.2", title: "Follow a person, then come back",
+                 detail: "Click anyone on a project or a client page to see every client and project you've worked on together. Back takes you to exactly where you were."),
+            Item(icon: "note.text", title: "How it went",
+                 detail: "Write a few lines on how a project went: what you quoted, what it really took, what you'd do differently. Ask Lens reminds you when you price that client, or similar work, next time."),
         ]),
         ("2.0.31", [
             Item(icon: "mic", title: "Talk as long as you like",

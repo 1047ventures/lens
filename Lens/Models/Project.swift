@@ -245,6 +245,9 @@ struct Project: Codable, Identifiable, Hashable {
     /// Mail from these goes on this project by itself: an address ("sam at bloomco.example") or everyone at an
     /// organisation ("@bloomco.example"). Optional so older saved projects still load.
     var mailFrom: [String]?
+    /// Her own notes on how the project went: what she quoted, what it really took, what she'd do differently.
+    /// Ask Lens reads these when she prices new work. Optional so older saved projects still load.
+    var reflection: String?
 
     init(name: String, client: String = "", shootDate: Date? = nil, location: String = "",
          folderPath: String? = nil, stage: ProjectStage = .lead) {

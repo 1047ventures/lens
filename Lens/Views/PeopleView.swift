@@ -452,16 +452,10 @@ struct PersonDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                Button {
-                    navigator.personID = nil
-                } label: {
-                    Label("All people", systemImage: "chevron.left")
-                        .font(Theme.font(size: 13))
-                        .foregroundStyle(Theme.muted)
-                }
-                .buttonStyle(.plain)
+                BackLink(fallback: "All people") { navigator.personID = nil }
 
                 header
+                workedTogether
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 28) {
                         timeline.frame(minWidth: 420)
@@ -675,6 +669,83 @@ struct PersonDetailView: View {
             }
             Spacer(minLength: 0)
         }
+    }
+
+    /// Every client and project she's worked on with this person, by client, newest first. Click a client
+    /// or a project to go there; Back returns here.
+    @ViewBuilder private var workedTogether: some View {
+        let theirProjects = people.projects(for: person)
+        if !theirProjects.isEmpty {
+            let groups = ClientBook.groups(theirProjects).sorted { $0.lastDate > $1.lastDate }
+            let own = theirProjects.filter { ClientBook.key($0.client).isEmpty }
+            let last = theirProjects.map(ClientBook.when).max()
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .firstTextBaseline) {
+                    ColorLabel("Work together", Palette.mint)
+                    Spacer()
+                    Text(togetherLine(projects: theirProjects.count, clients: groups.count, last: last))
+                        .font(Theme.font(size: 13)).foregroundStyle(Theme.text3)
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14, alignment: .top)], alignment: .leading, spacing: 14) {
+                    ForEach(groups) { g in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button { navigator.openClient(g.name) } label: {
+                                HStack(spacing: 6) {
+                                    Text(g.name).font(Theme.font(size: 15, weight: .bold)).foregroundStyle(Theme.text)
+                                    Image(systemName: "chevron.right").font(Theme.font(size: 10, weight: .semibold)).foregroundStyle(Theme.muted)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .help("Everything with \(g.name)")
+                            ForEach(g.projects) { togetherRow($0) }
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.raised.opacity(0.5))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    if !own.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Your own projects").font(Theme.font(size: 15, weight: .bold)).foregroundStyle(Theme.text)
+                            ForEach(own) { togetherRow($0) }
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.raised.opacity(0.5))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                }
+            }
+            .panel()
+            .accentBar(Palette.mint)
+        }
+    }
+
+    private func togetherRow(_ p: Project) -> some View {
+        let role = (p.people ?? []).first { member in
+            let email = member.email.trimmingCharacters(in: .whitespaces).lowercased()
+            return email.contains("@") ? person.emails.contains(email) : Person.nameKey(member.name) == Person.nameKey(person.name)
+        }?.role ?? ""
+        return Button { navigator.openProject(p.id) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(p.name).font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.text2).lineLimit(1)
+                Spacer(minLength: 6)
+                Text([role, ClientBook.when(p).formatted(.dateTime.month(.abbreviated).year())].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func togetherLine(projects: Int, clients: Int, last: Date?) -> String {
+        var parts = ["\(projects) project\(projects == 1 ? "" : "s")"]
+        if clients > 0 { parts.append("\(clients) client\(clients == 1 ? "" : "s")") }
+        if let last {
+            let when = last.formatted(.dateTime.month(.wide).year())
+            parts.append(last > Date() ? "next in \(when)" : "last in \(when)")
+        }
+        return parts.joined(separator: " · ")
     }
 
     private var workPanel: some View {
