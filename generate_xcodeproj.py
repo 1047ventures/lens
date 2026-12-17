@@ -97,6 +97,7 @@ FILES = [
     (f"{APP_NAME}/Views/LibraryMapView.swift",            f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Services/LibraryIndex.swift",           f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Services/FileFacts.swift",              f"{APP_NAME}/Services"),
+    (f"{APP_NAME}/Services/SpotlightFacts.swift",         f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Views/SiteImportView.swift",            f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/TourView.swift",                  f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Services/SiteImporter.swift",           f"{APP_NAME}/Services"),

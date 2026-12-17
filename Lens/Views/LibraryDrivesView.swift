@@ -39,7 +39,7 @@ struct LibraryDrivesView: View {
             Image(systemName: "externaldrive.badge.plus").font(Theme.font(size: 22)).foregroundStyle(Theme.teal)
             VStack(alignment: .leading, spacing: 3) {
                 Text("\(url.lastPathComponent) is plugged in").font(Theme.font(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                Text("Add it and Lens will read what's on it. Nothing gets moved or deleted.")
+                Text("Add it and Lens will read what's on it, then tell you when it's safe to unplug. Nothing gets moved or deleted.")
                     .font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
             }
             Spacer()
@@ -47,7 +47,7 @@ struct LibraryDrivesView: View {
             Button("Add it") {
                 viewModel.addRoot(url)
                 catalog.dismissNewDrive()
-                viewModel.scan()
+                catalog.read(url)
             }
             .buttonStyle(PrimaryButtonStyle())
         }
@@ -168,6 +168,15 @@ struct LibraryDrivesView: View {
                 ForEach(runningImports, id: \.host) { job in importTile(job) }
                 ForEach(catalog.outside) { drive in tile(drive) }
             }
+            if !catalog.outside.isEmpty {
+                NavigationLink { LibraryNASView() } label: {
+                    Label("Getting ready for the NAS", systemImage: "server.rack")
+                        .font(Theme.font(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.teal)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 4)
+            }
         }
     }
 
@@ -220,14 +229,79 @@ struct LibraryDrivesView: View {
         }
     }
 
-    /// A drive's card. Clicking it opens everything on that drive.
+    /// A drive's card. Clicking it opens everything on that drive. An outside drive also has a line
+    /// for where it's kept, typed right on the card.
     private func tile(_ drive: CatalogDrive) -> some View {
-        NavigationLink(value: FootageRoute.drive(id: drive.id)) { tileCard(drive) }
-            .buttonStyle(.plain)
+        let plugged = catalog.isPlugged(drive)
+        let outside = !drive.isMac && !drive.isPhotos && !drive.isWebsite
+        return VStack(alignment: .leading, spacing: 8) {
+            NavigationLink(value: FootageRoute.drive(id: drive.id)) { tileCard(drive, plugged: plugged) }
+                .buttonStyle(.plain)
+            if outside, let read = catalog.reading[drive.id], plugged || read.stage == .stopped {
+                readLine(read)
+            }
+            if outside { whereItLives(drive) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Theme.panel)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
+        .opacity(plugged ? 1 : 0.8)
+        .contextMenu { tileMenu(drive, plugged: plugged) }
     }
 
-    private func tileCard(_ drive: CatalogDrive) -> some View {
-        let plugged = catalog.isPlugged(drive)
+    /// How far Lens is with reading the drive, then that it's safe to unplug.
+    private func readLine(_ read: DriveRead) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if read.stage == .details, read.total > 0 {
+                ProgressView(value: Double(read.done), total: Double(read.total)).controlSize(.small).tint(Theme.teal)
+            } else if read.stage == .listing {
+                ProgressView().progressViewStyle(.linear).controlSize(.small).tint(Theme.teal)
+            }
+            HStack(spacing: 5) {
+                if read.stage == .done { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.teal) }
+                Text(read.line)
+            }
+            .font(Theme.font(size: 12, weight: .semibold))
+            .foregroundStyle(read.stage == .done ? Theme.teal : read.stage == .stopped ? Theme.amber : Theme.text2)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func whereItLives(_ drive: CatalogDrive) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "shippingbox").font(Theme.font(size: 11)).foregroundStyle(Theme.muted)
+            TextField("Where it lives, like a shelf or box", text: Binding(
+                get: { drive.whereItLives ?? "" },
+                set: { catalog.setWhereItLives(drive.id, $0) }))
+                .textFieldStyle(.plain)
+                .font(Theme.font(size: 12))
+                .foregroundStyle(Theme.text2)
+        }
+        .padding(.top, 2)
+    }
+
+    @ViewBuilder
+    private func tileMenu(_ drive: CatalogDrive, plugged: Bool) -> some View {
+        if drive.isMac {
+            Button("Look again") { catalog.scanMac() }
+        } else if drive.isPhotos {
+            Button("Look again") { catalog.readPhotos() }
+        } else if drive.isWebsite, let base = drive.basePath, let site = SiteImporter.siteURL(drive.name) {
+            Button("Check the site for new photos") {
+                importer.start(site: site, into: URL(fileURLWithPath: base).deletingLastPathComponent())
+            }
+        } else if plugged, let url = catalog.mounted[drive.id] {
+            Button("Read it again") {
+                if !viewModel.roots.contains(url) { viewModel.addRoot(url) }
+                catalog.read(url)
+            }
+        }
+        Button("Forget this drive", role: .destructive) { catalog.forget(drive.id) }
+    }
+
+    private func tileCard(_ drive: CatalogDrive, plugged: Bool) -> some View {
         let full = drive.fractionUsed
         let barColor = full > 0.85 ? Theme.coral : full > 0.7 ? Theme.amber : (plugged ? Theme.teal : Theme.muted)
         return VStack(alignment: .leading, spacing: 8) {
@@ -256,28 +330,7 @@ struct LibraryDrivesView: View {
             Text(status(drive, plugged: plugged)).font(Theme.font(size: 11)).foregroundStyle(Theme.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(Theme.panel)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
-        .opacity(plugged ? 1 : 0.8)
-        .contextMenu {
-            if drive.isMac {
-                Button("Look again") { catalog.scanMac() }
-            } else if drive.isPhotos {
-                Button("Look again") { catalog.readPhotos() }
-            } else if drive.isWebsite, let base = drive.basePath, let site = SiteImporter.siteURL(drive.name) {
-                Button("Check the site for new photos") {
-                    importer.start(site: site, into: URL(fileURLWithPath: base).deletingLastPathComponent())
-                }
-            } else if plugged, let url = catalog.mounted[drive.id] {
-                Button("Read it again") {
-                    if !viewModel.roots.contains(url) { viewModel.addRoot(url) }
-                    viewModel.scan()
-                }
-            }
-            Button("Forget this drive", role: .destructive) { catalog.forget(drive.id) }
-        }
+        .contentShape(Rectangle())
     }
 
     private func contents(_ drive: CatalogDrive) -> String {
