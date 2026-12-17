@@ -23,7 +23,8 @@ struct AskLensView: View {
     @State private var dragOver = false
     @State private var dragOverSheet = false
     @State private var dropSheet = false
-    /// Set by the floating box (`AskLensFloat`): dragging the title bar moves it, a double-click puts it back.
+    /// Set by the floating box (`AskLensFloat`): dragging the title bar moves it (by how far the mouse has
+    /// gone since the press), a double-click puts it back.
     var onMove: ((CGSize) -> Void)? = nil
     var onMoveEnd: (() -> Void)? = nil
     var onReset: (() -> Void)? = nil
@@ -82,8 +83,12 @@ struct AskLensView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Image(systemName: "sparkles").foregroundStyle(Palette.violet)
-            Text("Ask Lens").font(Theme.font(size: 15, weight: .bold)).foregroundStyle(Theme.text)
+            // Not clickable, so a drag that starts on the title still moves the box.
+            Group {
+                Image(systemName: "sparkles").foregroundStyle(Palette.violet)
+                Text("Ask Lens").font(Theme.font(size: 15, weight: .bold)).foregroundStyle(Theme.text)
+            }
+            .allowsHitTesting(false)
             Spacer()
             Menu {
                 Picker("Ask before changes", selection: $approvals) {
@@ -129,17 +134,12 @@ struct AskLensView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         // The title bar moves the box; a double-click puts it back in its corner.
-        .contentShape(Rectangle())
-        .onContinuousHover { phase in
-            guard onMove != nil else { return }
-            if case .active = phase { NSCursor.openHand.set() } else { NSCursor.arrow.set() }
+        .background {
+            if let onMove {
+                GripArea(cursor: .openHand, dragCursor: .closedHand, onDrag: onMove,
+                         onEnd: { onMoveEnd?() }, onDoubleClick: onReset)
+            }
         }
-        .gesture(
-            DragGesture(minimumDistance: 2, coordinateSpace: .global)
-                .onChanged { onMove?($0.translation) }
-                .onEnded { _ in onMoveEnd?() }
-        )
-        .onTapGesture(count: 2) { onReset?() }
     }
 
     // MARK: Conversation
@@ -709,25 +709,16 @@ struct AskLensFloat: View {
                     }
                     .stroke(Theme.muted, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                     .frame(width: 9, height: 9)
-                        .opacity(0.7)
-                        .padding(5)
-                        .allowsHitTesting(false)
+                    .opacity(0.7)
+                    .padding(8)
+                    .allowsHitTesting(false)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         }
     }
 
     private func grip(_ edge: Edge.Set, _ cursor: GripCursor, box: CGRect, area: CGSize) -> some View {
-        Color.clear
-            .contentShape(Rectangle())
-            .onContinuousHover { phase in
-                if case .active = phase { cursor.ns.set() } else if live == nil { NSCursor.arrow.set() }
-            }
-            .gesture(
-                DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { resize(edge, $0.translation, box: box, area: area) }
-                    .onEnded { _ in end() }
-            )
+        GripArea(cursor: cursor.ns, onDrag: { resize(edge, $0, box: box, area: area) }, onEnd: end)
     }
 }
 
@@ -744,6 +735,65 @@ enum GripCursor {
                 return .frameResize(position: self == .diagonalDown ? .bottomRight : .topRight, directions: .all)
             }
             return .crosshair
+        }
+    }
+}
+
+/// A part of the box that moves or resizes it. Plain AppKit, so the Mac shows the right cursor over it
+/// and the drag keeps following the mouse even when it runs past the box.
+struct GripArea: NSViewRepresentable {
+    var cursor: NSCursor
+    var dragCursor: NSCursor? = nil
+    /// How far the mouse has gone since the press (right and down are positive).
+    var onDrag: (CGSize) -> Void
+    var onEnd: () -> Void
+    var onDoubleClick: (() -> Void)? = nil
+
+    func makeNSView(context: Context) -> GripView { GripView() }
+
+    func updateNSView(_ view: GripView, context: Context) {
+        view.cursor = cursor
+        view.dragCursor = dragCursor ?? cursor
+        view.onDrag = onDrag
+        view.onEnd = onEnd
+        view.onDoubleClick = onDoubleClick
+        view.window?.invalidateCursorRects(for: view)
+    }
+
+    final class GripView: NSView {
+        var cursor = NSCursor.arrow
+        var dragCursor = NSCursor.arrow
+        var onDrag: (CGSize) -> Void = { _ in }
+        var onEnd: () -> Void = {}
+        var onDoubleClick: (() -> Void)?
+        private var pressedAt: NSPoint?
+
+        override func resetCursorRects() { addCursorRect(bounds, cursor: cursor) }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2, let onDoubleClick {
+                pressedAt = nil
+                onDoubleClick()
+                return
+            }
+            pressedAt = event.locationInWindow
+            dragCursor.set()
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let start = pressedAt else { return }
+            let p = event.locationInWindow
+            dragCursor.set()
+            onDrag(CGSize(width: p.x - start.x, height: start.y - p.y))
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard pressedAt != nil else { return }
+            pressedAt = nil
+            onEnd()
+            window?.invalidateCursorRects(for: self)
         }
     }
 }
