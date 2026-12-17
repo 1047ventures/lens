@@ -1,31 +1,81 @@
 # Lens roadmap
 
-What's being built, what's next and what's later, one line each in plain words. This file is the
-roadmap's only home. The history of what already shipped comes from the What's New notes in the app
-(`Lens/Views/WhatsNewView.swift`), so it isn't repeated here. When something ships, take it off this list.
+The plan's only home, in plain words. `scripts/journey.py` turns it, the What's New notes and GitHub into
+the shared "Lens journey" page (see "Roadmap page" in CLAUDE.md). What already shipped comes from
+`WhatsNew.notes`, so it isn't repeated here: when something ships, take it off Now.
 
-Format: `- Title: one or two plain sentences. (#issue or pull request numbers, if any)`
+Line format: `- Title: one or two plain sentences. (#issue or pull request numbers)`
+Extras: `[Who or kind]` at the start (Needs you, Tech debt, Areas), a date at the start (Milestones),
+`@area` at the very end to file an item under a part of Lens (`@all` for every part; otherwise it's filed by its words),
+`{words}` at the end of an Area (the words that file shipped improvements and requests under it).
 Never put client names, people or prices here: this repo is public.
 
 ## Now
-- The Library keeps each shoot in one piece: Camera, card and day folders fold into the shoot they belong to, so a place or a drive shows shoots, not dozens of stray folders. Ready to ship. (#98)
-- Read a drive in seconds: Lens uses the Mac's own index instead of opening every file, shows how far it has got, and says when the drive is safe to unplug.
-- Every drive in one picture: A shoot that sits on two drives shows once, with a warning when a shoot has no backup. A Drives page shows what's on each drive, and a checklist gets everything ready for the move to one shared storage box (a NAS).
-- Organise Lens by client: Each client gets a home, with their people and project notes linked. (#100)
-- Zoom stays connected: The Zoom card said Connected, then said the sign-in had expired. (#99)
-- Dictation keeps every word: Shipped in 2.0.31. Close this once Emma has tried a long message. (#96)
+- The Library keeps each shoot in one piece: Camera, card and day folders fold into the shoot they belong to, so a place or a drive shows shoots, not dozens of stray folders. (#98) @library
+- Every drive in one picture: A shoot that sits on two drives shows once, with a warning when a shoot has no backup. Each drive's page shows what's only on it, and a new page gets everything ready for the move to one shared storage box (a NAS). (#102) @library
+- Read a drive in seconds: Lens uses the Mac's own index instead of opening every file, shows how far it has got, and says when the drive is safe to unplug. @library
+- Organise Lens by client: Each client gets a home, with their people and project notes linked. (#100) @projects
+- Zoom stays connected: The Zoom card said Connected, then said the sign-in had expired. (#99) @inbox
 
-## Next
-- Old shoots become past projects: Lens suggests which client and project each shoot belongs to, from folder names, dates, email and the calendar, and Emma approves them in batches.
-- Shoots on the map without GPS: Most cameras don't record a location, so Lens places shoots from folder names (a city, a school, a venue) or from the project they belong to.
-- Quick update on a project: A quick-update box on the project page replaces "Talk to Claude about this project". (#78)
-- Meeting notes from calls on this Mac: Notes from calls recorded on this Mac land with the right project. Needs bringing up to date before it ships. (#82)
-- One-button Google: Gmail, Drive, Sheets, Docs and Calendar connect in one step, and a fresh Google file in Downloads always wins over an old one. (#3, #11)
-- Simple log-ins: Every connection is one clear step that works the first time. (#10)
+## Up next
+- Every project at a glance: Each project card shows its stage, the next date, who's on it, what's paid and what's left to deliver, so Emma sees her whole workload in one look, client by client. @projects
+- A person page that tells the whole story: Click anyone to see every way they connect to Emma: projects together, emails, calls, payments, who introduced them and what's next, on one timeline. @people
+- Old shoots become past projects: Lens suggests which client and project each shoot belongs to, from folder names, dates, email and the calendar, and Emma approves them in batches. @library
+- Shoots on the map without GPS: Most cameras don't record a location, so Lens places shoots from folder names (a city, a school, a venue) or from the project they belong to. @library
+- Quick update on a project: A quick-update box on the project page replaces "Talk to Claude about this project". (#78) @projects
+- Meeting notes from calls on this Mac: Notes from calls recorded on this Mac land with the right project. (#82) @inbox
+- One-button Google: Gmail, Drive, Sheets, Docs and Calendar connect in one step, and a fresh Google file in Downloads always wins over an old one. (#3, #11) @basics
+- Simple log-ins: Every connection is one clear step that works the first time. (#10) @basics
 
-## Later
-- Inquiries from everywhere: Messages from Instagram, Facebook and the website land in the pipeline with a reply drafted. (#9)
-- Ask Lens sees the screen: Ask Lens knows what's open and answers questions about it. (#8)
-- Move to a NAS: All the drives in one storage box. Lens will already know what's unique, what's a copy and what can be skipped.
-- Finding new clients: A marketing step before the pipeline, so Outreach also starts conversations, not just answers them.
-- Story editors inside Lens: Connect the storyboard and edit tools Emma uses so they open from a project.
+## In the queue
+- The project page leads with what matters: Next date, what's owed and what's due first, then the timeline, people, payments and deliverables one click away. @projects
+- Deliverables on every project: What's promised (films, cuts, photos), when each is due and whether it's delivered, with a nudge before a deadline. @projects
+- Keep in touch: Lens notices when a good relationship has gone quiet and suggests a check-in, with the last thing you talked about. @people
+- Who introduced who: Referrals are tracked, so Emma sees who brings her the most work and can thank them. @people
+- Organisations, not just people: A school, company or venue gets its own page with everyone Emma knows there and all the work done together. @people
+- Clean contacts: Duplicates merge, and details fill in from email signatures. @people
+- What's owed, in one list: Every unpaid invoice across clients, oldest first, with a reminder ready to send. @money
+- Inquiries from everywhere: Instagram and Facebook messages already come in. Next is the website form, all landing in the pipeline with a reply drafted. (#9) @inbox
+- Ask Lens answers about the screen: Ask Lens can already see the screen. Next it answers specific questions about what's open. (#8) @asklens
+
+## Long-term vision
+- Relationship strength: Each person shows how close the relationship is and how recently you talked, so the warmest leads rise to the top. @people
+- A year at a glance: Booked, quoted and earned by month, against the goal, with the busy seasons marked. @money
+- Move to a NAS: All the drives in one storage box. Lens will already know what's unique, what's a copy and what can be skipped. @library
+- Finding new clients: A marketing step before the pipeline, so Outreach also starts conversations, not just answers them. @inbox
+- Story editors inside Lens: The storyboard and edit tools Emma uses open from a project. @projects
+
+## Needs you
+- [Skelly] Share this page with Emma: Open it on claude.ai, click Share, and add Emma. @basics
+- [Skelly] Library changes are ready: The shoot grouping goes first, then every-drive-in-one-picture, which is built on it. (#98, #102) @library
+- [Skelly] Check Google sign-in isn't in Testing: While Google lists Lens as "Testing", sign-ins expire every week. @basics
+- [Emma] Try a long dictated message: Talk to Ask Lens for a minute with pauses. If every word stays, this request can be closed. (#96) @asklens
+- [Emma] Use Email and Outreach for a day: They haven't run on real mail yet. Note anything filed in the wrong place. @inbox
+
+## Tech debt
+- [Out of date] Meeting notes change needs rebuilding: It conflicts with newer work and has to be brought up to date before it can ship. (#82) @inbox
+- [Releases] A release can stall: Once GitHub had no Mac free to build an update, and it needed a manual re-run. Releases should notice and retry. @basics
+- [Untested] Email and Outreach on real Gmail: Built and checked with sample mail only. @inbox
+- [Follow-up] No link to the NAS page from the Drives list yet: The Drives list was being changed by another piece of work at the time. (#102) @library
+- [Untested] Big libraries: The new Library hasn't been checked with more than 3 drives, or in the Studio look. @library
+
+## Milestones
+- 2026-11-06 Lens 1.0: One app for footage cleanup, the pipeline and proposals, log-ins, money, gear and Ask Lens, with updates that install themselves. @all
+- 2026-11-18 Emma's ideas ship by themselves: An idea told to Ask Lens becomes a request, gets built and arrives as an update. @asklens
+- 2026-11-20 Inquiries flow in: Gmail, Zoom notes, Instagram, Facebook, Acuity and directories all feed new inquiries into Lens. @inbox
+- 2026-11-20 Lens becomes the CRM: People, follow-ups, hours, spending, and projects that file things by themselves. (#18, #19, #20, #25, #26) @people
+- 2026-11-24 Lens 2.0: A fresh look, Simple or Everything, and the Library organised by shoot. @all
+- 2026-11-25 Home and Projects rebuilt: Good morning cards, Command K to find anything, projects as pictures, and the pipeline folded into Projects. @projects
+- 2026-12-02 Money that makes sense: Bank files in one go, where the money went, and pricing that interviews you. @money
+- 2026-12-05 Ask Lens just does it: Lens knows the business, makes small changes with an Undo, and keeps requests private. @asklens
+- 2026-12-05 Email gets one home: Every email leads with what the person wants, mail files itself by sender, and Outreach writes every message. @inbox
+- 2026-12-14 Updates can't freeze: Installing an update can no longer get stuck spinning. @basics
+
+## Areas
+- [projects] Projects: First and foremost, Lens runs the work. Emma sees her whole workload at a glance, client by client and then project by project, and clicks into any project for its timeline, people, payments and deliverables. {project, client, key date, shoot day, step, board, deliverable, timeline, calendar, today, home, good morning, revision, reflection}
+- [people] People: A human-centred CRM. Click anyone to see every way they connect to Emma: projects past and present, emails, calls, who introduced them, and what's next together. {people, person, contact, crm, follow-up, business card, linkedin, first name, everyone you work with, relationship, referral}
+- [library] Library: Every shoot on every drive, findable and backed up, even when the drive is unplugged. {drive, library, shoot, footage, cleanup, photos, videos, map, pictures, nas, backup, scan}
+- [money] Money: Quotes, invoices, payments and the numbers, so Emma knows what's billed, what's paid and what she keeps. {money, payment, invoice, zelle, freshbooks, pricing, price, quote, bank, budget, deposit, spending, hours, proposal, books, goal, numbers, owed, paid}
+- [inbox] Email & inquiries: Every new lead and message lands in Lens, filed to the right client and project, with a reply ready. {inquir, email, mail, outreach, helper, instagram, facebook, zoom, gmail, lead, acuity, directories, prospect, call, meeting notes, recording, social}
+- [asklens] Ask Lens: Ask in plain words and Lens does it, with an Undo. {ask lens, talk, claude, attach, dictat, thinks, answers}
+- [basics] Basics: Log-ins, updates, the look and everything that keeps Lens running smoothly. {update, log-in, google, look, window, top bar, sign-in, privacy, private, lagoon, midnight, command k, release}

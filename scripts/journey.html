@@ -1,143 +1,457 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<!--
+  Lens journey: build log and roadmap. Built by scripts/journey.py from ROADMAP.md, the What's New notes
+  (Lens/Views/WhatsNewView.swift), release tags and GitHub. Edit those, not the built page.
+  To refresh the shared page, see "Roadmap page" in CLAUDE.md.
+-->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Lens journey</title>
-<meta name="claude:search" content="The Lens app's roadmap and full history in one page. A board shows what is being built now, what is next and what comes later, followed by a searchable timeline of every update that shipped, newest first. Also called a changelog, release notes or product roadmap.">
+<title>Lens build log &amp; roadmap</title>
+<meta name="claude:search" content="Build log and roadmap for the Lens app. A briefing says what is being built, what shipped last, what is next and what needs a person, then folding sections hold the roadmap, milestones, progress charts, requests, tech debt, the mission and every update that ever shipped, all searchable from one box. Also called a changelog, release notes or product roadmap.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Karla:wght@400;600;700&family=Young+Serif&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#F7F4EC,#0C2422);--card:light-dark(#FFFFFF,#123331);--ink:light-dark(#0F3B39,#E7F0EC);--soft:light-dark(#4F6866,#A9C2BC);--line:light-dark(#E3DED1,#1F4643);--band:light-dark(#003631,#06302C);--onband:#F3F0E7;--teal:light-dark(#0B4A44,#7FC8B6);--amber:light-dark(#9A5A0E,#E3A857);--coral:light-dark(#A8391F,#EE8A6E);--mint:light-dark(#DCEBE4,#1C4A44)}
+:root{color-scheme:light dark;
+--bg:light-dark(#F7F4EC,#0C2422);--card:light-dark(#FFFFFF,#123331);--card2:light-dark(#FBF9F3,#0F2C2A);
+--ink:light-dark(#0F3B39,#E7F0EC);--soft:light-dark(#4F6866,#A9C2BC);--line:light-dark(#E3DED1,#21504B);
+--band:#003631;--onband:#F3F0E7;--bandsoft:#BFD3CF;
+--teal:light-dark(#0B4A44,#7FC8B6);--good:light-dark(#2F7A4F,#7DCB98);--amber:light-dark(#9A5A0E,#E3A857);
+--coral:light-dark(#A8391F,#EE8A6E);--gold:light-dark(#8A6D1E,#D8BC6A);--mint:light-dark(#DCEBE4,#1C4A44);
+--serif:"Young Serif",Georgia,serif}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Karla,system-ui,sans-serif;overflow-x:clip}
-html{scroll-padding-top:72px}
-h1,h2,h3{font-family:"Young Serif",Georgia,serif;font-weight:400;margin:0;line-height:1.08}
+html{scroll-padding-top:140px}
+h1,h2,h3{font-family:var(--serif);font-weight:400;margin:0;line-height:1.08}
 a{color:var(--teal)}
-.wrap{max-width:1240px;margin:0 auto;padding:0 clamp(16px,4vw,40px)}
-header{background:var(--band);color:var(--onband);padding:44px 0 36px}
-header .mark{font-weight:700;letter-spacing:.02em;opacity:.8}
-header h1{font-size:clamp(34px,5.4vw,52px);margin:10px 0 10px;max-width:18ch}
-header p{margin:0;color:#BFD3CF}
-.figs{display:flex;flex-wrap:wrap;gap:14px 44px;margin-top:28px}
-.figs b{display:block;font:400 clamp(30px,4vw,44px)/1 "Young Serif",Georgia,serif;color:var(--onband)}
-.figs span{color:#BFD3CF;font-size:14px}
-nav{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line)}
-nav .wrap{display:flex;gap:6px;overflow-x:auto;padding-block:8px}
-nav a{flex:none;text-decoration:none;color:var(--ink);font-weight:600;padding:10px 14px;border-radius:10px}
-nav a:hover,nav a:focus-visible{background:var(--mint);outline:none}
-section{padding:40px 0 8px}
-section>.wrap>h2{font-size:clamp(28px,3.6vw,38px);margin-bottom:6px}
-.lead{color:var(--soft);margin:0 0 22px;max-width:65ch}
-.board{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px;align-items:start}
-.lane h3{font-size:22px;display:flex;align-items:baseline;gap:10px;margin-bottom:12px}
-.lane h3 small{font:600 14px Karla,sans-serif;color:var(--soft)}
-.lane[data-k=Now] h3{color:var(--teal)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:12px}
-.lane[data-k=Now] .card{border-color:var(--teal);box-shadow:inset 0 3px 0 var(--teal)}
-.card h4{margin:0 0 4px;font-size:17px}
-.card p{margin:0;color:var(--soft);font-size:15px}
+code{overflow-wrap:anywhere}
+.wrap{max-width:900px;margin:0 auto;padding:0 clamp(16px,4vw,32px)}
+header{background:var(--band);color:var(--onband);padding:36px 0 30px}
+.kicker{font-weight:700;color:var(--bandsoft);margin:0 0 8px}
+header h1{font-size:clamp(34px,5.6vw,52px)}
+.meta{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:16px;color:var(--bandsoft);font-size:15px}
+.meta b{color:var(--onband);font-weight:700}
+.hlink{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:12px}
+.hlink a{color:var(--onband);font-weight:600}
+
+.bar{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+.bar .wrap{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding-block:10px}
+.bar input{flex:1 1 260px;font:16px Karla,sans-serif;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:11px 14px;min-height:44px}
+.bar input:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+button{font:600 15px Karla,sans-serif;color:var(--teal);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:0 14px;min-height:44px;cursor:pointer}
+button:hover{background:var(--mint)}
+.hits{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:14px;color:var(--soft)}
+.hits:empty{display:none}
+.hits a{font-weight:600;text-decoration:none;background:var(--mint);border-radius:999px;padding:3px 10px}
+.areas{flex-basis:100%;display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
+.areas a{flex:none;text-decoration:none;font-weight:600;font-size:15px;color:var(--ink);border:1px solid var(--line);background:var(--card);border-radius:999px;padding:8px 14px}
+.areas a:hover{background:var(--mint)}
+.areas a.on{background:var(--band);border-color:var(--band);color:var(--onband)}
+.purpose{margin:0 0 10px;font-size:17px;color:var(--ink);max-width:62ch}
+.mini{display:flex;flex-wrap:wrap;gap:6px 18px;color:var(--soft);font-size:14px}
+.mini b{font:400 22px/1 var(--serif);color:var(--ink);margin-right:4px}
+.where{display:inline-block;font-size:12px;font-weight:600;color:var(--soft);border:1px solid var(--line);border-radius:999px;padding:0 7px;margin-top:8px}
+li .where{margin:0 0 0 6px;vertical-align:1px}
+.go{font-weight:700}
+mark{background:light-dark(#FBE3A8,#6B5214);color:inherit;border-radius:3px;padding:0 1px}
+
+.brief{background:var(--card);border:1px solid var(--line);border-radius:16px;margin:26px 0 10px;overflow:hidden}
+.brief h2{font-size:24px;padding:18px 20px 6px}
+.row{display:grid;grid-template-columns:118px minmax(0,1fr);gap:6px 16px;padding:14px 20px;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.lbl{font-weight:700;font-size:14px;color:var(--soft);padding-top:2px}
+.row.you .lbl{color:var(--coral)}
+.focus{font-weight:700;margin:0 0 8px}
+.pips{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0}
+.pips a{display:inline-block;text-decoration:none;font-size:14px;font-weight:600;border-radius:999px;padding:4px 11px;border:1px dashed var(--line);color:var(--soft)}
+.pips a.done{border:0;background:light-dark(#DDEFE3,#173F2C);color:var(--good)}
+.pips a.done::before{content:"✓ "}
+.pips a.next{border:0;background:var(--mint);color:var(--teal)}
+.pips a.next::before{content:"→ "}
+.bl{list-style:none;margin:0;padding:0;display:grid;gap:7px}
+.bl a{text-decoration:none;color:var(--ink)}
+.bl a:hover b{text-decoration:underline}
+.bl .d{color:var(--soft);font-size:14px;margin-right:8px}
+.is-new .d::before{content:"New";font-weight:700;font-size:12px;color:#fff;background:var(--coral);border-radius:6px;padding:1px 6px;margin-right:6px}
+
+.sec{border-top:1px solid var(--line)}
+.sec>summary{display:flex;align-items:center;gap:12px;padding:20px 0;cursor:pointer;list-style:none}
+.sec>summary::-webkit-details-marker,.ent>summary::-webkit-details-marker{display:none}
+.sec>summary h2{font-size:clamp(23px,3.2vw,29px)}
+.count{font-size:14px;color:var(--soft);white-space:nowrap}
+.rule{flex:1;height:1px;background:var(--line)}
+.chev{color:var(--soft);transition:transform .15s}
+details[open]>summary .chev,details[open]>summary .echev{transform:rotate(90deg)}
+.sec--alert>summary h2{color:var(--coral)}
+.sec-body{padding:0 0 22px}
+.sec-note{color:var(--soft);margin:-6px 0 14px;max-width:65ch}
+.ent{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:8px}
+.ent>summary{display:flex;align-items:baseline;gap:10px;padding:13px 16px;cursor:pointer;list-style:none;min-height:44px}
+.ent>summary:hover{background:var(--card2);border-radius:12px}
+.et{flex:1;font-weight:700}
+.when{font-weight:400;color:var(--soft);font-size:14px;margin-left:8px;white-space:nowrap}
+.echev{color:var(--soft);font-size:12px;transition:transform .15s}
+.eb{padding:0 16px 15px 16px;color:var(--soft)}
+.eb p{margin:0 0 8px}
+.eb b{color:var(--ink)}
+.eb ul{margin:4px 0 0;padding-left:0;list-style:none;display:grid;gap:8px}
+.eb li span{display:block}
+.num{color:var(--soft);font-size:13px;font-variant-numeric:tabular-nums;margin-right:6px}
+.tag{flex:none;font-size:12px;font-weight:700;border-radius:6px;padding:2px 8px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.t-ship{background:light-dark(#DDEFE3,#173F2C);color:var(--good)}
+.t-prog{background:light-dark(#F3EBCF,#3B3317);color:var(--gold)}
+.t-next{background:var(--mint);color:var(--teal)}
+.t-wait{background:light-dark(#F6E7D2,#3A2C14);color:var(--amber)}
+.t-flag{background:light-dark(#F7DFD8,#4A2219);color:var(--coral)}
+.t-idea{background:light-dark(#ECE8DD,#1E3B38);color:var(--soft)}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .chip{font-size:13px;font-weight:600;text-decoration:none;padding:3px 9px;border-radius:999px;background:var(--mint);color:var(--teal)}
-.chip.open{background:light-dark(#F6E7D2,#3A2C14);color:var(--amber)}
-.chip.done{background:light-dark(#E3EFE9,#163C37);color:var(--soft)}
-.asks{list-style:none;padding:0;margin:0;display:grid;gap:8px}
-.asks li{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--amber);border-radius:10px;padding:12px 16px}
-.tools{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:10px}
-.tools input{font:16px Karla,sans-serif;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:11px 14px;width:min(100%,380px)}
-.tools input:focus-visible{outline:2px solid var(--teal);outline-offset:1px}
-.tools span{color:var(--soft);font-size:14px}
-.month{font-size:24px;margin:30px 0 4px;color:var(--teal)}
-.rel{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px 24px;padding:18px 0;border-top:1px solid var(--line)}
-.rel .when b{display:block;font-size:17px}
-.rel .when span{color:var(--soft);font-size:14px}
-.rel ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
-.rel li strong{display:block}
-.rel li span{color:var(--soft)}
-.empty{color:var(--soft);padding:20px 0}
-footer{color:var(--soft);font-size:14px;padding:40px 0 56px}
-@media(max-width:600px){.rel{grid-template-columns:minmax(0,1fr)}.rel .when{display:flex;gap:10px;align-items:baseline}}
+.mlabel{display:block;font-weight:700;font-size:13px;color:var(--gold);margin:12px 0 4px}
+.kpi-v{font:400 34px/1 var(--serif);color:var(--ink)}
+
+.chart{display:flex;align-items:flex-end;gap:4px;height:170px;padding:22px 0 0;border-bottom:1px solid var(--line)}
+.chart div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;font-size:12px;color:var(--soft)}
+.chart i{display:block;width:100%;max-width:38px;background:var(--teal);border-radius:5px 5px 0 0;min-height:2px}
+.chart .peak i{background:var(--gold)}
+.axis{display:flex;gap:4px;font-size:12px;color:var(--soft);margin:4px 0 18px}
+.axis span{flex:1;text-align:center;white-space:nowrap;overflow:hidden}
+svg.line{width:100%;height:190px;display:block}
+.nums{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:18px}
+.nums div{background:var(--card);padding:14px}
+.nums b{display:block;font:400 30px/1.05 var(--serif)}
+.nums span{font-size:13px;color:var(--soft)}
+.note{font-size:14px;color:var(--soft);margin-top:10px}
+.none{color:var(--soft);padding:24px 0;font-size:17px}
+footer{color:var(--soft);font-size:14px;padding:30px 0 60px;border-top:1px solid var(--line)}
+@media(max-width:600px){.bar{position:static}.row{grid-template-columns:minmax(0,1fr)}.nums{grid-template-columns:repeat(2,minmax(0,1fr))}.nums div:last-child{grid-column:1/-1}.ent>summary{flex-wrap:wrap}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
-<header><div class="wrap">
-  <div class="mark">Lens</div>
-  <h1>Where Lens has been, and where it's going</h1>
-  <p id="sub">Built from the code each time Lens ships.</p>
-  <div class="figs" id="figs"></div>
+<header id="top"><div class="wrap">
+  <p class="kicker">Lens · Emma's business app</p>
+  <h1>Build log &amp; roadmap</h1>
+  <div class="meta" id="meta"></div>
+  <div class="hlink" id="hlink"></div>
 </div></header>
-<nav><div class="wrap"><a href="#roadmap">Roadmap</a><a href="#asked" id="askedLink">Asked for, not planned yet</a><a href="#history">Everything that shipped</a></div></nav>
 
-<section id="roadmap"><div class="wrap">
-  <h2>Roadmap</h2>
-  <p class="lead">What's being built right now, what's lined up next, and what's further out. Numbers link to the request or change on GitHub.</p>
-  <div class="board" id="board"></div>
-</div></section>
+<div class="bar"><div class="wrap">
+  <input id="q" type="search" placeholder="Search everything: email, drive, Zoom, money…" aria-label="Search the build log and roadmap" autocomplete="off">
+  <button id="openAll" type="button">Open all</button>
+  <button id="closeAll" type="button">Close all</button>
+  <nav class="areas" id="areas" aria-label="Parts of Lens"></nav>
+  <div class="hits" id="hits" aria-live="polite"></div>
+</div></div>
 
-<section id="asked"><div class="wrap">
-  <h2>Asked for, not planned yet</h2>
-  <p class="lead">Requests from Emma that aren't on the roadmap yet, so nothing gets lost.</p>
-  <ul class="asks" id="asks"></ul>
-</div></section>
-
-<section id="history"><div class="wrap">
-  <h2>Everything that shipped</h2>
-  <p class="lead">Every improvement, newest first, in the same words Lens used to announce it.</p>
-  <div class="tools"><input id="q" type="search" placeholder="Search, for example email or drive" aria-label="Search everything that shipped"><span id="count"></span></div>
-  <div id="list"></div>
-</div></section>
-
-<footer><div class="wrap" id="foot"></div></footer>
+<main class="wrap">
+  <section class="brief" id="brief"><h2 id="briefTitle">Where we stand</h2><div id="briefRows"></div></section>
+  <div id="secs"></div>
+  <p class="none" id="none" hidden>Nothing matches that. Try one shorter word.</p>
+</main>
+<footer><div class="wrap">Built from the Lens code: the roadmap file, the What's New notes Emma sees in the app, and the requests on GitHub. Kept current by Claude each time Lens ships.</div></footer>
 
 <script>
 {
 const D = /*DATA*/null;
+const R = `https://github.com/${D.repo}`;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
-const fmt = (s, o) => s ? day(s).toLocaleDateString('en-US', o) : '';
-const words = {ready:'Ready', draft:'Draft', open:'Open', done:'Done', closed:'Closed'};
-const total = D.history.reduce((n, h) => n + h.items.length, 0);
+const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const today = iso(new Date());
+const fmt = (s, o = {month:'short', day:'numeric'}) => s ? day(s).toLocaleDateString('en-US', o) : '';
+const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
+const L = k => D.lanes[k] || [];
+const st = n => D.status[n] || 'open';
+const words = {ready:'Ready to ship', draft:'Draft', open:'Open', done:'Done', closed:'Closed'};
+const chips = refs => refs?.length ? `<div class="chips">${refs.map(n =>
+  `<a class="chip" href="${R}/issues/${n}">#${n} ${esc(words[st(n)])}</a>`).join('')}</div>` : '';
+const p = t => t ? `<p>${esc(t)}</p>` : '';
 
-document.getElementById('sub').textContent = `Updated ${fmt(D.updated, {month:'long', day:'numeric', year:'numeric'})}. Latest version ${D.latest}.`;
-document.getElementById('figs').innerHTML = [
-  [D.releases, 'updates shipped'], [total, 'improvements'], [fmt(D.started, {month:'short', day:'numeric'}), 'first version'],
-].map(([n, l]) => `<div><b>${esc(n)}</b><span>${esc(l)}</span></div>`).join('');
+// The parts of Lens. Anything without an @area is filed by its words: title words count three times.
+const AREAS = L('Areas').map(a => ({key: a.who, name: a.title, purpose: a.detail, words: a.words || []}));
+const AREA = Object.fromEntries(AREAS.map(a => [a.key, a]));
+const hitsIn = (ws, t) => ws.reduce((n, w) => n + (t.toLowerCase().split(w).length - 1), 0);
+const classify = (title, detail = '') => {
+  let best = 'basics', score = 0;
+  for (const a of AREAS) { const s = hitsIn(a.words, title) * 3 + hitsIn(a.words, detail); if (s > score) { score = s; best = a.key; } }
+  return best;
+};
+const areaOf = it => it.area || classify(it.title, it.detail);
+const inArea = (k, area) => !area || k === area || k === 'all';
 
-const chip = n => { const s = D.status[n] || 'open';
-  return `<a class="chip ${s === 'open' ? 'open' : s === 'done' || s === 'closed' ? 'done' : ''}" href="https://github.com/${D.repo}/issues/${n}">#${n} ${esc(words[s] || '')}</a>`; };
-document.getElementById('board').innerHTML = Object.entries(D.lanes).map(([k, items]) => `
-  <div class="lane" data-k="${esc(k)}"><h3>${esc(k)} <small>${items.length}</small></h3>
-  ${items.map(it => `<div class="card"><h4>${esc(it.title)}</h4><p>${esc(it.detail)}</p>
-    ${it.refs.length ? `<div class="chips">${it.refs.map(chip).join('')}</div>` : ''}</div>`).join('')}</div>`).join('');
+// Stage of something being built now, from its pull request or issue.
+const stage = it => {
+  const s = it.refs.map(st);
+  if (s.includes('ready')) return ['Ready', 't-ship', 'done'];
+  if (s.includes('draft')) return ['Draft', 't-prog', ''];
+  if (s.includes('open')) return ['Fixing', 't-next', 'next'];
+  return ['Building', 't-prog', 'next'];
+};
 
-if (D.unplanned.length) {
-  document.getElementById('asks').innerHTML = D.unplanned.map(r =>
-    `<li><a href="https://github.com/${D.repo}/issues/${r.n}">#${r.n}</a> ${esc(r.title)}</li>`).join('');
-} else {
-  document.getElementById('asked').remove(); document.getElementById('askedLink').remove();
-}
+// "New since your last visit": the visit before this one, with a 30 minute grace so a reload keeps the badges.
+let since = '';
+try {
+  const k = 'lens-journey-visit', now = Date.now(), v = JSON.parse(localStorage.getItem(k) || '{}');
+  if (v.seen && now - v.seen > 30 * 60e3) v.base = v.seen;
+  v.seen = now; localStorage.setItem(k, JSON.stringify(v));
+  if (v.base) since = iso(new Date(v.base));
+} catch (e) {}
+const isNew = d => since && d > since;
 
-const list = document.getElementById('list'), count = document.getElementById('count');
-function draw(q) {
-  q = q.trim().toLowerCase();
-  let shown = 0, month = '', html = '';
-  for (const h of D.history) {
-    const items = h.items.filter(i => !q || (i.title + ' ' + i.detail).toLowerCase().includes(q));
-    if (!items.length) continue;
-    shown += items.length;
-    const m = fmt(h.date, {month:'long', year:'numeric'});
-    if (m !== month) { month = m; html += `<h3 class="month">${esc(m)}</h3>`; }
-    html += `<div class="rel"><div class="when"><b>${esc(fmt(h.date, {month:'short', day:'numeric'}))}</b><span>Version ${esc(h.version)}</span></div>
-      <ul>${items.map(i => `<li><strong>${esc(i.title)}</strong><span>${esc(i.detail)}</span></li>`).join('')}</ul></div>`;
+// Everything, with its part of Lens
+const now = L('Now').map(it => ({...it, id: 'now-' + slug(it.title)}));
+const next = L('Up next').map((it, i) => ({...it, q: 'Q' + (i + 1), id: 'next-' + slug(it.title)}));
+const queue = L('In the queue').map((it, i) => ({...it, q: 'Q' + (next.length + i + 1), id: 'queue-' + slug(it.title)}));
+const vision = L('Long-term vision').map(it => ({...it, id: 'vision-' + slug(it.title)}));
+const needs = L('Needs you').map(it => ({...it, id: 'need-' + slug(it.title)}));
+const debt = L('Tech debt').map(it => ({...it, id: 'debt-' + slug(it.title)}));
+const miles = L('Milestones').map(it => ({...it, id: 'ms-' + slug(it.title)}));
+for (const it of [...now, ...next, ...queue, ...vision, ...needs, ...debt, ...miles]) it.k = areaOf(it);
+for (const h of D.history) for (const i of h.items) i.k = classify(i.title, i.detail);
+const reqs = (D.requests || []).map(r => ({...r, k: classify(r.title)}));
+const done = (D.done || []).map(r => ({...r, k: classify(r.title)}));
+const shipped = D.history.flatMap(h => h.items.map(i => ({...i, date: h.date, version: h.version})));
+const total = shipped.length;
+const shipId = h => 'v' + h.version.replace(/\./g, '-');
+
+// Header and the row of parts
+document.getElementById('meta').innerHTML = [
+  ['Latest version', D.latest], ['Last change', fmt(D.updated, {month:'long', day:'numeric', year:'numeric'})],
+  ['Updates shipped', D.releases], ['Improvements', total],
+].map(([l, v]) => `<span>${esc(l)} <b>${esc(v)}</b></span>`).join('');
+document.getElementById('hlink').innerHTML = `<a href="${R}/issues">Requests on GitHub ↗</a><a href="https://github.com/1047ventures/lens-releases/releases/latest">Latest download ↗</a>`;
+document.getElementById('areas').innerHTML = `<a href="#all" data-area="">All of Lens</a>` +
+  AREAS.map(a => `<a href="#area-${a.key}" data-area="${esc(a.key)}">${esc(a.name)}</a>`).join('');
+
+const ent = (id, k, tag, cls, title, when, body, extra = '') => `
+  <details class="ent" id="${esc(id)}" data-area="${esc(k)}"${extra}><summary>${tag ? `<span class="tag ${cls}">${esc(tag)}</span>` : ''}
+  <span class="et">${esc(title)}${when ? `<span class="when">${esc(when)}</span>` : ''}</span><span class="echev">▶</span></summary>
+  <div class="eb">${body}</div></details>`;
+const sec = (id, title, count, body, {open = false, alert = false, note = ''} = {}) => `
+  <details class="sec${alert ? ' sec--alert' : ''}" id="${id}"${open ? ' open' : ''}><summary><h2>${esc(title)}</h2>
+  <span class="count">${esc(count)}</span><span class="rule"></span><span class="chev">▶</span></summary>
+  <div class="sec-body">${note ? `<p class="sec-note">${note}</p>` : ''}${body}</div></details>`;
+
+// Briefing: all of Lens, or one part
+const briefFor = area => {
+  const f = xs => xs.filter(x => inArea(x.k, area));
+  const a = AREA[area], rows = [];
+  const nw = f(now), nx = f([...next, ...queue]), nd = f(needs);
+  const last = D.history.map(h => ({...h, items: h.items.filter(i => inArea(i.k, area))})).filter(h => h.items.length).slice(0, 4);
+  if (nw.length) rows.push(['Now', '', `<p class="focus">${esc(nw[0].title)}</p><ul class="pips">${nw.map(it =>
+    `<li><a class="${stage(it)[2]}" href="#${it.id}">${esc(it.title)}</a></li>`).join('')}</ul>`]);
+  if (last.length) rows.push(['Last shipped', '', `<ul class="bl">${last.map(h =>
+    `<li class="${isNew(h.date) ? 'is-new' : ''}"><a href="#${shipId(h)}"><span class="d">${esc(fmt(h.date))}</span><b>${esc(h.items[0].title)}</b>${h.items.length > 1 ? ` and ${h.items.length - 1} more` : ''}</a></li>`).join('')}</ul>`]);
+  if (nx.length) rows.push(['Next', '', `<ul class="bl">${nx.slice(0, area ? 4 : 2).map(it =>
+    `<li><a href="#${it.id}"><span class="d">${it.q}</span><b>${esc(it.title)}</b></a></li>`).join('')}</ul>`]);
+  if (nd.length) rows.push(['Needs you', 'you', `<ul class="bl">${nd.slice(0, 3).map(it =>
+    `<li><a href="#${it.id}"><span class="d">${esc(it.who || '')}</span><b>${esc(it.title)}</b></a></li>`).join('')}${nd.length > 3 ? `<li><a href="#needs"><span class="d">+${nd.length - 3}</span>more</a></li>` : ''}</ul>`]);
+  if (a) {
+    const sh = shipped.filter(i => inArea(i.k, area)).length, rq = reqs.filter(r => r.k === area).length;
+    rows.unshift(["What it's for", '', `<p class="purpose">${esc(a.purpose)}</p><div class="mini">
+      <span><b>${sh}</b> shipped</span><span><b>${nw.length}</b> being built</span><span><b>${nx.length}</b> lined up</span><span><b>${rq}</b> requests open</span></div>`]);
   }
-  list.innerHTML = html || '<p class="empty">Nothing matches that. Try a shorter word.</p>';
-  count.textContent = q ? `${shown} of ${total}` : `${total} improvements`;
-}
-const q = document.getElementById('q');
-q.addEventListener('input', () => draw(q.value));
-draw('');
-document.getElementById('foot').textContent = 'This page is rebuilt from the Lens code: the roadmap file and the What\u2019s New notes. To change the plan, ask Claude to update the roadmap.';
+  document.getElementById('briefTitle').textContent = a ? `Where ${a.name} stands` : 'Where we stand';
+  document.getElementById('briefRows').innerHTML = rows.map(([l, c, h]) =>
+    `<div class="row ${c}"><div class="lbl">${l}</div><div>${h}</div></div>`).join('') ||
+    '<div class="row"><div class="lbl">Nothing yet</div><div>Nothing is filed under this part yet.</div></div>';
+};
+
+// Progress, for all of Lens or one part
+const monday = d => { const x = day(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+const wk = d => d.toLocaleDateString('en-US', {month:'short', day:'numeric'});
+let weeks = [];
+const progressFor = area => {
+  weeks = [];
+  for (let w = monday(D.started); w <= day(today); w.setDate(w.getDate() + 7)) weeks.push({start: new Date(w), n: 0});
+  let n = 0;
+  for (const i of shipped) if (inArea(i.k, area)) { n++; const w = monday(i.date || D.started), b = weeks.find(x => +x.start === +w); if (b) b.n++; }
+  const peak = Math.max(...weeks.map(w => w.n), 1);
+  const dn = done.filter(r => !area || r.k === area).length, op = reqs.filter(r => !area || r.k === area).length;
+  const ups = area ? D.history.filter(h => h.items.some(i => inArea(i.k, area))).length : D.releases;
+  document.getElementById('progressBody').innerHTML = `
+    <p class="sec-note">${area ? `${esc(AREA[area].name)} only. ` : ''}An improvement is one line in the What's New card Lens shows after an update. Weeks start on Monday.</p>
+    <div class="chart" role="img" aria-label="Improvements shipped each week: ${weeks.map(w => `${wk(w.start)} ${w.n}`).join(', ')}">
+      ${weeks.map(w => `<div class="${w.n === peak ? 'peak' : ''}">${w.n || ''}<i style="height:${(w.n / peak * 100).toFixed(1)}%"></i></div>`).join('')}</div>
+    <div class="axis">${weeks.map(w => `<span>${esc(wk(w.start))}</span>`).join('')}</div>
+    <svg class="line" id="line" role="img" aria-label="Total improvements over time, now ${n}"></svg>
+    <div class="nums">
+      <div><b>${ups}</b><span>${area ? 'updates touched it' : 'updates shipped'}</span></div>
+      <div><b>${n}</b><span>improvements</span></div>
+      <div><b>${dn}</b><span>of Emma's requests done</span></div>
+      <div><b>${Math.round((day(today) - day(D.started)) / 864e5)}</b><span>days building</span></div>
+      <div><b>${op}</b><span>requests open</span></div>
+    </div>`;
+  const svg = document.getElementById('line');
+  lineObs.disconnect(); lineObs.observe(svg);
+};
+const drawLine = () => {
+  const svg = document.getElementById('line'), w = svg?.clientWidth, h = 190, pad = 28;
+  if (!w) return;
+  const pts = []; let run = 0;
+  for (const x of weeks) { run += x.n; pts.push(run); }
+  const x = i => pad + i * (w - pad * 2) / Math.max(pts.length - 1, 1), y = v => h - 24 - v / Math.max(run, 1) * (h - 56);
+  const path = pts.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  svg.innerHTML = `<path d="${path}L${x(pts.length - 1)},${h - 24}L${x(0)},${h - 24}Z" fill="currentColor" opacity=".08"/>
+    <path d="${path}" fill="none" stroke="currentColor" stroke-width="2.5"/>
+    ${pts.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="${i === pts.length - 1 ? 5 : 3}" fill="${i === pts.length - 1 ? 'var(--gold)' : 'currentColor'}"/>`).join('')}
+    <text x="${x(pts.length - 1) - 8}" y="${y(run) - 12}" text-anchor="end" font-family="Young Serif, Georgia, serif" font-size="22" fill="currentColor">${run} in all</text>
+    ${weeks.map((wk2, i) => i % Math.ceil(weeks.length / 6) === 0 ? `<text x="${x(i)}" y="${h - 6}" text-anchor="middle" font-size="12" fill="currentColor" opacity=".65">${esc(wk(wk2.start))}</text>` : '').join('')}`;
+  svg.style.color = getComputedStyle(document.documentElement).getPropertyValue('--teal');
+};
+const lineObs = new ResizeObserver(drawLine);
+
+// The parts of Lens, each with its purpose, numbers, latest and what's ahead
+const parts = AREAS.map(a => {
+  const sh = shipped.filter(i => i.k === a.key);
+  const ahead = [...now, ...next, ...queue, ...vision].filter(i => i.k === a.key);
+  return ent('part-' + a.key, a.key, '', '', a.name, `${sh.length} shipped · ${ahead.length} ahead`, `${p(a.purpose)}
+    <p><a class="go" href="#area-${a.key}">Show only ${esc(a.name)} →</a></p>
+    ${sh.length ? `<span class="mlabel">Latest</span><ul>${sh.slice(0, 3).map(i =>
+      `<li><span class="num">${esc(fmt(i.date))}</span><b>${esc(i.title)}</b></li>`).join('')}</ul>` : ''}
+    ${ahead.length ? `<span class="mlabel">Ahead</span><ul>${ahead.map(i =>
+      `<li><a href="#${i.id}">${esc(i.q ? i.q + ' ' : '')}${esc(i.title)}</a></li>`).join('')}</ul>` : ''}`);
+});
+
+const reqBody = [
+  ...reqs.map(r => ent('req-' + r.n, r.k, r.planned ? 'Planned' : 'Not planned yet', r.planned ? 't-next' : 't-wait',
+    r.title, 'asked ' + fmt(r.asked), `<p><a href="${R}/issues/${r.n}">Request #${r.n} on GitHub ↗</a></p>`)),
+  ...done.map(r => ent('req-' + r.n, r.k, 'Done', 't-ship', r.title, fmt(r.done),
+    `<p>Asked ${esc(fmt(r.asked))}, done ${esc(fmt(r.done))}. <a href="${R}/issues/${r.n}">Request #${r.n} ↗</a></p>`)),
+].join('');
+const tagFor = k => AREA[k] ? `<span class="where">${esc(AREA[k].name)}</span>` : '';
+
+const sections = [
+  needs.length && sec('needs', 'Needs you', `${needs.length} open`, needs.map(it =>
+    ent(it.id, it.k, it.who, 't-wait', it.title, '', p(it.detail) + chips(it.refs) + tagFor(it.k))).join(''), {open: true, alert: true}),
+  sec('now', 'Being built now', `${now.length} under way`, now.map(it => {
+    const [t, c] = stage(it); return ent(it.id, it.k, t, c, it.title, '', p(it.detail) + chips(it.refs) + tagFor(it.k)); }).join(''), {open: true}),
+  sec('upnext', 'Up next', 'in this order', next.map(it =>
+    ent(it.id, it.k, it.q, 't-next', it.title, '', p(it.detail) + chips(it.refs) + tagFor(it.k))).join('')),
+  sec('queue', 'In the queue', `${queue.length} waiting`, queue.map(it =>
+    ent(it.id, it.k, it.q, 't-wait', it.title, '', p(it.detail) + chips(it.refs) + tagFor(it.k))).join('')),
+  sec('vision', 'Long-term vision', 'where this is heading', vision.map(it =>
+    ent(it.id, it.k, 'Later', 't-idea', it.title, '', p(it.detail) + chips(it.refs) + tagFor(it.k))).join('')),
+  sec('parts', 'The parts of Lens', `${AREAS.length} parts`, parts.join(''),
+    {note: 'Lens is first a way to run the work, client by client and project by project. Each part is improved on its own, so each one does its job as well as it can.'}),
+  sec('milestones', 'Major milestones', 'the story so far', [...miles].reverse().map(it =>
+    ent(it.id, it.k, '', '', it.title, fmt(it.date, {month:'short', day:'numeric', year:'numeric'}), p(it.detail) + chips(it.refs))).join('')),
+  sec('progress', 'Progress over the weeks', 'measured', '<div id="progressBody"></div>'),
+  sec('requests', "Emma's requests", `${reqs.length} open · ${done.length} done`, reqBody,
+    {note: 'Everything Emma has asked for through Ask Lens or GitHub, open ones first.'}),
+  sec('techdebt', 'Tech debt', `${debt.length} open`, debt.map(it =>
+    ent(it.id, it.k, it.who, 't-flag', it.title, '', p(it.detail) + chips(it.refs) + tagFor(it.k))).join(''),
+    {note: 'Things that work today but need tidying, testing or a safety net.'}),
+  sec('shipped', 'Everything that shipped', `${total} improvements`, D.history.map(h =>
+    ent(shipId(h), 'all', 'v' + h.version, 't-ship', h.items[0]?.title + (h.items.length > 1 ? ` + ${h.items.length - 1} more` : ''),
+      fmt(h.date, {month:'short', day:'numeric', year:'numeric'}) + (isNew(h.date) ? ' · new' : ''),
+      `<ul>${h.items.map(i => `<li data-area="${esc(i.k)}"><span><span class="num">${i.n}</span><b>${esc(i.title)}</b> <span class="where">${esc(AREA[i.k]?.name || '')}</span></span><span>${esc(i.detail)}</span></li>`).join('')}</ul>`, ' data-log')).join(''),
+    {note: 'Every update, newest first, in the words Lens used to announce it.'}),
+  sec('places', 'Key places', 'reference', [
+    ent('place-requests', 'ref', '', '', 'Ask for something', '', `<p>Tell Ask Lens inside the app, or open a request on GitHub.</p><p><a href="${R}/issues">Requests ↗</a></p>`),
+    ent('place-download', 'ref', '', '', 'Download the latest Lens', '', `<p>Lens updates itself. This is only for a new Mac.</p><p><a href="https://github.com/1047ventures/lens-releases/releases/latest">Latest release ↗</a></p>`),
+    ent('place-roadmap', 'ref', '', '', 'The roadmap file', '', `<p>This page's plan lives in one file. Change it and the page follows within the hour.</p><p><a href="${R}/blob/main/ROADMAP.md">ROADMAP.md ↗</a></p>`),
+  ].join('')),
+].filter(Boolean);
+document.getElementById('secs').innerHTML = sections.join('');
+
+// Opening a link to something inside a closed section opens the section and the entry
+const reveal = id => {
+  const el = id && document.getElementById(id);
+  if (!el) return;
+  for (let d = el; d; d = d.parentElement?.closest('details')) if (d.tagName === 'DETAILS') d.open = true;
+  return el;
+};
+
+// Filter: one part of Lens and/or search words. Matches open up and light up; the rest hides.
+const q = document.getElementById('q'), hits = document.getElementById('hits'), none = document.getElementById('none');
+const ents = [...document.querySelectorAll('#secs .ent')].map(el => ({el, html: el.querySelector('.eb').innerHTML,
+  title: el.querySelector('.et').innerHTML, log: el.hasAttribute('data-log')}));
+const secsEl = [...document.querySelectorAll('#secs .sec')].map(el => ({el, open: el.open, body: el.querySelector('.sec-body')}));
+const entOpen = new Map(ents.map(x => [x.el, x.el.open]));
+const mark = (root, terms) => {
+  const re = new RegExp(terms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi');
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [];
+  while (walk.nextNode()) { re.lastIndex = 0; if (re.test(walk.currentNode.nodeValue)) nodes.push(walk.currentNode); }
+  for (const n of nodes) {
+    const f = document.createDocumentFragment(); let last = 0;
+    n.nodeValue.replace(re, (m, i) => { f.append(n.nodeValue.slice(last, i)); const k = document.createElement('mark'); k.textContent = m; f.append(k); last = i + m.length; });
+    f.append(n.nodeValue.slice(last)); n.replaceWith(f);
+  }
+};
+let area = '';
+const has = (el, terms) => { const t = el.textContent.toLowerCase(); return terms.every(w => t.includes(w)); };
+const apply = () => {
+  const terms = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  for (const x of ents) { x.el.querySelector('.eb').innerHTML = x.html; x.el.querySelector('.et').innerHTML = x.title; }
+  document.querySelectorAll('#areas a').forEach(a => a.classList.toggle('on', a.dataset.area === area));
+  briefFor(area); progressFor(area);
+  document.getElementById('brief').hidden = !!terms.length;
+  if (!terms.length && !area) {
+    none.hidden = true; hits.innerHTML = '';
+    for (const x of ents) { x.el.hidden = false; x.el.open = entOpen.get(x.el); }
+    for (const s of secsEl) { s.el.hidden = false; s.el.open = s.open; }
+    return;
+  }
+  const found = [];
+  for (const s of secsEl) {
+    let n = 0;
+    if (s.el.id === 'progress') { const m = !terms.length; s.el.hidden = !m; continue; }
+    for (const x of ents.filter(x => s.el.contains(x.el))) {
+      let m;
+      if (x.log) {  // an update: keep only its lines in this part that match the words
+        const lis = [...x.el.querySelectorAll('li')];
+        let k = 0;
+        for (const li of lis) { const ok = inArea(li.dataset.area, area) && has(li, terms); li.hidden = !ok; if (ok) k++; }
+        m = k > 0; if (m) n += terms.length ? k : 1;
+      } else {
+        m = inArea(x.el.dataset.area, area) && has(x.el, terms); if (m) n++;
+      }
+      x.el.hidden = !m;
+      x.el.open = m && terms.length > 0;
+      if (m && terms.length) mark(x.el, terms);
+    }
+    s.el.hidden = !n; s.el.open = n > 0 && (terms.length > 0 || s.open || ['parts', 'upnext', 'queue', 'vision'].includes(s.el.id));
+    if (n) found.push([s.el.id, s.el.querySelector('h2').textContent, n]);
+  }
+  const count = found.reduce((a, f) => a + f[2], 0);
+  none.hidden = !!count;
+  const label = terms.length ? `${count} match${count === 1 ? '' : 'es'}${area ? ' in ' + AREA[area].name : ''}:` : `${AREA[area].name}:`;
+  hits.innerHTML = count && terms.length ? `<span>${esc(label)}</span>` + found.map(([id, t, n]) => `<a href="#${id}">${esc(t)} ${n}</a>`).join('') : '';
+  if (area && !terms.length) { const p2 = document.getElementById('part-' + area); if (p2) p2.open = true; }
+};
+const setArea = (k, scroll) => {
+  area = AREA[k] ? k : '';
+  apply();
+  if (scroll) document.getElementById('top').scrollIntoView();
+};
+
+document.addEventListener('click', e => {
+  const a = e.target.closest('a[href^="#"]');
+  if (!a) return;
+  const id = a.getAttribute('href').slice(1);
+  if (id === 'all' || id.startsWith('area-')) { e.preventDefault(); setArea(id.slice(5), true); history.replaceState(null, '', id === 'all' ? '#' : '#' + id); }
+  else reveal(id);
+});
+const route = () => {
+  const h = location.hash.slice(1);
+  if (h.startsWith('area-')) setArea(h.slice(5));
+  else { setArea(''); const el = reveal(h); el && setTimeout(() => el.scrollIntoView(), 50); }
+};
+addEventListener('hashchange', route);
+route();
+
+document.getElementById('openAll').onclick = () => document.querySelectorAll('#secs details:not([hidden])').forEach(d => d.open = true);
+document.getElementById('closeAll').onclick = () => document.querySelectorAll('#secs details').forEach(d => d.open = false);
+let timer;
+q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(apply, 120); });
+document.addEventListener('keydown', e => {
+  if (e.key === '/' && document.activeElement !== q && !e.metaKey && !e.ctrlKey) { e.preventDefault(); q.focus(); }
+  else if (e.key === 'Escape' && document.activeElement === q) { q.value = ''; apply(); }
+});
 }
 </script>
 <script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
