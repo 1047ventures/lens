@@ -60,8 +60,7 @@ final class LensAI: ObservableObject {
     @Published private(set) var requests: [ChangeRequest] = []
     @Published private(set) var monthSpend: Double = 0
 
-    /// The most capable Claude model available (Emma asked for the highest one).
-    static let model = "claude-fable-5-2"
+    static let model = "claude-opus-5-5"
     static let issuesRepo = "1047ventures/lens"
 
     var hasKey: Bool { !(Keychain.get("anthropic.apiKey") ?? "").isEmpty }
@@ -932,11 +931,11 @@ final class LensAI: ObservableObject {
 
     private func record(_ usage: [String: Any]) {
         func n(_ k: String) -> Double { Double((usage[k] as? Int) ?? 0) }
-        // Claude Fable 5.2: $8 / M input, $40 / M output, cache reads $0.20 / M, cache writes 1.25×.
+        // Claude Opus 5.5: $4 / M input, $20 / M output, cache reads $0.20 / M, cache writes 1.25×.
         let searches = Double(((usage["server_tool_use"] as? [String: Any])?["web_search_requests"] as? Int) ?? 0)
         // Web searches are $10 per 1,000.
-        let cost = n("input_tokens") * 8 / 1e6 + n("output_tokens") * 40 / 1e6
-            + n("cache_read_input_tokens") * 0.2 / 1e6 + n("cache_creation_input_tokens") * 10 / 1e6 + searches * 0.01
+        let cost = n("input_tokens") * 4 / 1e6 + n("output_tokens") * 20 / 1e6
+            + n("cache_read_input_tokens") * 0.2 / 1e6 + n("cache_creation_input_tokens") * 5 / 1e6 + searches * 0.01
         let month = Date().formatted(.dateTime.year().month(.twoDigits))
         if spend.month != month { spend = Spend(month: month, dollars: 0) }
         spend.dollars += cost

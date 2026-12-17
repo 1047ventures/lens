@@ -20,8 +20,6 @@ enum WhatsNew {
                  detail: "Click anyone on a project or a client page to see every client and project you've worked on together. Back takes you to exactly where you were."),
             Item(icon: "note.text", title: "How it went",
                  detail: "Write a few lines on how a project went: what you quoted, what it really took, what you'd do differently. Ask Lens reminds you when you price that client, or similar work, next time."),
-            Item(icon: "sparkles", title: "Ask Lens uses Claude's strongest model",
-                 detail: "Ask Lens now runs on Claude Fable 5.2, the most capable model there is. It costs about twice as much per question as before; the running total is at the bottom of Ask Lens."),
         ]),
         ("2.0.31", [
             Item(icon: "mic", title: "Talk as long as you like",
