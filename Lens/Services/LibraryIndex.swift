@@ -82,7 +82,7 @@ enum ShootFolder {
         var start: [String: String] = [:]
         var span: [String: (first: Date, last: Date)] = [:]
         for f in folders {
-            let root = climb(f.path) { isCameraFolder($0) || isSortingFolder($0) }
+            let root = aboveParts(f.path)
             start[f.path] = root
             let s = span[root] ?? (f.first, f.last)
             span[root] = (min(s.first, f.first), max(s.last, f.last))
@@ -104,7 +104,49 @@ enum ShootFolder {
                 up = (up as NSString).deletingLastPathComponent
             }
         }
-        return start.mapValues { done[$0] ?? $0 }
+        // Last, a folder whose parts were all shot within the same couple of weeks is one shoot
+        // ("Day 2/Sam", "Day 2/Alex"), unless its name says it holds a whole year or place.
+        var under: [String: (first: Date, last: Date, parts: Int)] = [:]
+        for root in Set(done.values) {
+            guard let mine = span[root] else { continue }
+            let parent = (root as NSString).deletingLastPathComponent
+            guard !isContainer(parent), !isBroad(parent) else { continue }
+            let s = under[parent] ?? (mine.first, mine.last, 0)
+            under[parent] = (min(s.first, mine.first), max(s.last, mine.last), s.parts + 1)
+        }
+        var joined: [String: String] = [:]
+        for (parent, s) in under where s.parts > 1 && s.last.timeIntervalSince(s.first) <= near {
+            for root in Set(done.values) where (root as NSString).deletingLastPathComponent == parent { joined[root] = parent }
+        }
+        return start.mapValues { r in let d = done[r] ?? r; return joined[d] ?? d }
+    }
+
+    /// A folder named for a year ("Colorado 2026", "Clients 2025-2026") holds many shoots.
+    private static func isBroad(_ path: String) -> Bool {
+        let name = (path as NSString).lastPathComponent
+        return name.split { !$0.isNumber }.contains { $0.count == 4 && ($0.hasPrefix("19") || $0.hasPrefix("20")) }
+    }
+
+    /// Photos that come with things she bought (LUT packs, presets, templates, their help pages), not shoots.
+    static func isNotFootage(_ path: String) -> Bool {
+        path.lowercased().split(separator: "/").contains { part in
+            let words = part.split { !$0.isLetter }.map(String.init)
+            return words.contains { ["lut", "luts", "presets", "help", "tutorial", "tutorials", "documentation", "template", "templates"].contains($0) }
+        }
+    }
+
+    /// The folder above the highest part of a shoot in the path: "Gala/RAW DAY 2/Family Portraits" is the Gala.
+    private static func aboveParts(_ path: String) -> String {
+        var best = climb(path) { isCameraFolder($0) || isSortingFolder($0) }
+        var up = path
+        while !isContainer(up) {
+            let parent = (up as NSString).deletingLastPathComponent
+            if isContainer(parent) { break }
+            let name = (up as NSString).lastPathComponent
+            if isCameraFolder(name) || isSortingFolder(name) { best = parent }
+            up = parent
+        }
+        return best
     }
 
     /// Goes up while the folder's name says it's only a part of something, stopping below a place
@@ -156,6 +198,11 @@ enum ShootFolder {
         let words = name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
         guard !words.isEmpty else { return true }
         if sortingNames.contains(words.joined(separator: " ")) { return true }
+        // Made only of words that sort files ("ALL RAW", "BEST JPEGS", "RAW DAY 1", "Wide cam", "Canon R6 Mark3")
+        if words.contains(where: { partWords.contains($0) || isCameraModel($0) }),
+           words.allSatisfy({ partWords.contains($0) || $0.count <= 2 || $0.allSatisfy(\.isNumber) || isCameraModel($0) }) { return true }
+        // A shooter's own pile: "Sam Raw", "Raw Alex", "Riley B-Roll"
+        if words.count <= 3, words.contains(where: { ["raw", "raws", "jpegs", "jpeg", "jpg", "broll", "edits"].contains($0) }) { return true }
         // "Card 2", "A Cam", "cam B", "Day 1", "SD3"
         var rest = words.joined()
         for kind in ["camera", "card", "cam", "day", "reel", "roll", "sd"] {
@@ -165,6 +212,21 @@ enum ShootFolder {
             return rest.count <= 1 || (rest.count <= 3 && rest.allSatisfy(\.isNumber))
         }
         return false
+    }
+
+    private static let partWords: Set<String> = [
+        "all", "best", "raw", "raws", "jpeg", "jpegs", "jpg", "jpgs", "edits", "edit", "edited", "selects", "select",
+        "from", "both", "days", "day", "cf", "sd", "card", "cards", "cam", "camera", "cameras", "closeup", "close", "wide",
+        "tight", "medium", "angle", "broll", "roll", "final", "finals", "export", "exports", "proxy", "proxies",
+        "photos", "videos", "video", "footage", "clips", "audio", "drone", "canon", "sony", "nikon", "fuji", "fujifilm",
+        "panasonic", "lumix", "dji", "gopro", "iphone", "blackmagic", "bmpcc", "pocket", "mark", "mk", "mkii", "mkiii",
+        "and", "the", "of", "originals", "unedited", "retouched", "web", "print", "hi", "res", "low", "full"
+    ]
+
+    /// Camera model words like A7S3, FX30, R6, GH5, Mark3, S5ii.
+    private static func isCameraModel(_ w: String) -> Bool {
+        guard w.count <= 6, w.contains(where: \.isNumber), w.first?.isLetter == true else { return false }
+        return w.allSatisfy { $0.isLetter || $0.isNumber }
     }
 
     private static let sortingNames: Set<String> = [
@@ -233,7 +295,7 @@ final class LibraryIndex: ObservableObject {
         for drive in drives {
             autoreleasepool {
                 let facts = FileFacts.load(drive.id)
-                for row in DriveCatalog.rows(on: drive) where row.kind != .project {
+                for row in DriveCatalog.rows(on: drive) where row.kind != .project && !ShootFolder.isNotFootage(row.path) {
                     let fact = facts[row.path]
                     var place = fact?.place
                     if place == nil, let lat = fact?.lat, let lon = fact?.lon { place = PlaceBook.shared.cached(lat, lon) }
