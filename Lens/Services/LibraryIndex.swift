@@ -73,6 +73,14 @@ enum ShootFolder {
         return isCameraFolder(last) ? "Camera card" : last
     }
 
+    /// How a folder shows inside its shoot: by her own folder right under the shoot ("RAW DAY 1"),
+    /// so the deeper ones ("RAW DAY 1/RAW") and the camera's own folders join it.
+    static func section(_ path: String, root: String) -> String {
+        guard path != root, path.hasPrefix(root + "/") else { return withoutCameraFolders(path) }
+        let first = path.dropFirst(root.count + 1).split(separator: "/").first.map(String.init) ?? ""
+        return withoutCameraFolders(root + "/" + first)
+    }
+
     /// The same folder with any camera-made folders at the end taken off.
     static func withoutCameraFolders(_ path: String) -> String { climb(path, past: isCameraFolder) }
 
@@ -115,7 +123,8 @@ enum ShootFolder {
             under[parent] = (min(s.first, mine.first), max(s.last, mine.last), s.parts + 1)
         }
         var joined: [String: String] = [:]
-        for (parent, s) in under where s.parts > 1 && s.last.timeIntervalSince(s.first) <= near {
+        // A folder that only wraps one other ("Field Trip/Sam") is the same shoot too.
+        for (parent, s) in under where (s.parts > 1 && s.last.timeIntervalSince(s.first) <= near) || (s.parts == 1 && span[parent] == nil) {
             for root in Set(done.values) where (root as NSString).deletingLastPathComponent == parent { joined[root] = parent }
         }
         return start.mapValues { r in let d = done[r] ?? r; return joined[d] ?? d }

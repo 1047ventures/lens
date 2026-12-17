@@ -891,7 +891,7 @@ struct ShootFilesView: View {
         var order: [String] = []
         var out: [String: (folder: LibraryFolder, parts: Set<String>)] = [:]
         for f in folders {
-            let path = f.isPhotosDay ? f.folder : ShootFolder.withoutCameraFolders(f.folder)
+            let path = f.isPhotosDay ? f.folder : ShootFolder.section(f.folder, root: f.root)
             let key = f.driveID + "|" + path
             if out[key] == nil { order.append(key); out[key] = (LibraryFolder(driveID: f.driveID, folder: path, root: f.root), []) }
             out[key]?.folder.add(f)
