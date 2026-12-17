@@ -168,6 +168,15 @@ struct LibraryDrivesView: View {
                 ForEach(runningImports, id: \.host) { job in importTile(job) }
                 ForEach(catalog.outside) { drive in tile(drive) }
             }
+            if !catalog.outside.isEmpty {
+                NavigationLink { LibraryNASView() } label: {
+                    Label("Getting ready for the NAS", systemImage: "server.rack")
+                        .font(Theme.font(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.teal)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 4)
+            }
         }
     }
 

@@ -20,6 +20,8 @@ struct Shoot: Identifiable {
     var paid = false
     /// Where it goes on the map: where most of its photos were taken, or else the project's place.
     var spot: CLLocationCoordinate2D?
+    /// Whether it's on more than one drive.
+    var backup: BackupStatus?
 
     var id: UUID { project.id }
     var date: Date? { project.shootDate ?? first }
@@ -140,6 +142,7 @@ struct LibraryShootsView: View {
             }
             loosePile(shelf)
             if !appearance.simple {
+                nasPanel
                 LibraryFileTable(query: query, shelf: shelf)
             }
         }
@@ -164,6 +167,30 @@ struct LibraryShootsView: View {
             guard waiting, attempt < 3 else { return }
             try? await Task.sleep(for: .seconds(75))
             if Task.isCancelled { return }
+        }
+    }
+
+    // MARK: Getting ready for the NAS
+
+    /// One line on how much footage there is and how much has no backup; the full page has the lists.
+    @ViewBuilder private var nasPanel: some View {
+        let book = index.copies
+        if !book.drives.isEmpty {
+            let alone = book.drives.values.reduce(Int64(0)) { $0 + $1.onlyHereBytes }
+            HStack(spacing: 14) {
+                Image(systemName: "server.rack").font(Theme.font(size: 18)).foregroundStyle(Theme.text3).frame(width: 26)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Getting ready for the NAS").font(Theme.font(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                    (Text("\(ByteFormat.string(book.bytes)) of footage with each copy counted once, \(ByteFormat.string(book.extraBytes)) of extra copies")
+                     + (alone > 0 ? Text(", \(ByteFormat.string(alone)) only on one drive").foregroundColor(Theme.amber) : Text("")) + Text("."))
+                        .font(Theme.font(size: 13)).foregroundStyle(Theme.text3)
+                }
+                Spacer(minLength: 12)
+                NavigationLink { LibraryNASView() } label: { Text("See what needs a backup") }
+                    .buttonStyle(SecondaryButtonStyle())
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .panel(padding: 18)
         }
     }
 
@@ -355,8 +382,10 @@ struct LibraryShootsView: View {
             guard let folderIDs = shelf.byProject[project.id], !folderIDs.isEmpty else { continue }
             var s = Shoot(project: project, folders: folderIDs)
             var photoSample: [Int] = [], videoSample: [Int] = []
+            var parts: [String: CopyStats] = [:]
             for fi in folderIDs where index.folders.indices.contains(fi) {
                 let f = index.folders[fi]
+                parts[f.driveID, default: CopyStats()] += f.copies
                 s.photos += f.photos; s.videos += f.videos; s.bytes += f.bytes
                 s.first = min(s.first ?? f.first, f.first)
                 s.drives[f.driveID, default: 0] += f.items.count
@@ -369,6 +398,9 @@ struct LibraryShootsView: View {
                 }
             }
             s.sample = Array((photoSample + videoSample).prefix(3))
+            // Its backups show with it, on the card and under each drive it's on.
+            s.backup = BackupStatus.of(parts, name: driveName)
+            for d in s.backup?.drives ?? [] where s.drives[d] == nil { s.drives[d] = 0 }
             let items = folderIDs.flatMap { fi in index.folders.indices.contains(fi) ? index.folders[fi].items : [] }
                 .compactMap { index.items.indices.contains($0) ? index.items[$0] : nil }
             s.spot = MapSpot.common(items)
@@ -554,8 +586,9 @@ private struct ShootCard: View {
             Text(counts).font(Theme.font(size: 12)).foregroundStyle(Theme.text2).monospacedDigit()
             if let extra { Text(extra).font(Theme.font(size: 12)).foregroundStyle(Theme.muted).lineLimit(1) }
             HStack(spacing: 6) {
-                ForEach(shoot.drives.keys.sorted(), id: \.self) { id in driveChip(id) }
+                ForEach(chipOrder, id: \.self) { id in driveChip(id) }
             }
+            if let backup = shoot.backup { BackupLine(status: backup) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
@@ -563,6 +596,12 @@ private struct ShootCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.line))
         .contentShape(Rectangle())
+    }
+
+    /// The drives it's mainly on first, then its backups.
+    private var chipOrder: [String] {
+        let first = shoot.backup?.drives ?? []
+        return first.filter { shoot.drives[$0] != nil } + shoot.drives.keys.filter { !first.contains($0) }.sorted()
     }
 
     private var whenWhere: String {
@@ -619,6 +658,26 @@ private struct ShootCard: View {
     }
 }
 
+// MARK: - Backup status
+
+/// One line saying whether a shoot has a backup: "On 2 drives", or in amber what's missing.
+struct BackupLine: View {
+    let status: BackupStatus
+    var size: CGFloat = 12
+
+    var body: some View {
+        Label {
+            Text(status.headline).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: status.level == .safe ? "checkmark.circle" : "exclamationmark.triangle")
+        }
+        .font(Theme.font(size: size, weight: status.level == .safe ? .regular : .medium))
+        .foregroundStyle(status.level == .safe ? Theme.text3 : Theme.amber)
+        .help(status.level == .safe ? "Every photo and video here is on more than one drive."
+                                    : "Copy these to another drive so there's a backup.")
+    }
+}
+
 // MARK: - A folder that isn't part of a shoot yet
 
 private struct LooseFolderRow: View {
@@ -636,7 +695,7 @@ private struct LooseFolderRow: View {
                         .font(Theme.font(size: 15)).foregroundStyle(Theme.text3).frame(width: 20)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(folder.name).font(Theme.font(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                        Text(detail).font(Theme.font(size: 11)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+                        detail.font(Theme.font(size: 11)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer(minLength: 8)
                 }
@@ -667,14 +726,26 @@ private struct LooseFolderRow: View {
         .unsorted(driveID: folder.driveID, folder: folder.folder)
     }
 
-    private var detail: String {
+    /// Counts, size, which drives it's on (in amber when it has no full backup), and the folder it sits in.
+    private var detail: Text {
         var parts: [String] = []
         if folder.videos > 0 { parts.append("\(folder.videos) video\(folder.videos == 1 ? "" : "s")") }
         if folder.photos > 0 { parts.append("\(folder.photos) photo\(folder.photos == 1 ? "" : "s")") }
         parts.append(ByteFormat.string(folder.bytes))
-        parts.append(catalog.drives.first { $0.id == folder.driveID }?.name ?? "")
-        if let parent = whereItIs { parts.append(parent) }
-        return parts.joined(separator: " · ")
+        let name = { (id: String) in catalog.drives.first { $0.id == id }?.name ?? "A drive" }
+        var text = Text(parts.joined(separator: " · ") + " · ")
+        if let backup = BackupStatus.of([folder.driveID: folder.copies], name: name) {
+            if backup.level == .alone, let problem = backup.problem {
+                text = text + Text(problem).foregroundColor(Theme.amber)
+            } else {
+                text = text + Text("On " + BackupStatus.list(backup.drives.map(name)))
+                if let problem = backup.problem { text = text + Text(" · " + problem).foregroundColor(Theme.amber) }
+            }
+        } else {
+            text = text + Text(name(folder.driveID))
+        }
+        if let parent = whereItIs { text = text + Text(" · " + parent) }
+        return text
     }
 
     /// The folder it sits in, the way she'd say it: "Pictures", not the whole path from the top of the Mac.

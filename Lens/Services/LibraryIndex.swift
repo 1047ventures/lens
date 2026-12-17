@@ -41,8 +41,12 @@ struct LibraryFolder: Identifiable, Hashable {
     /// The folder she'd call the shoot: this one, or one above it when this is only a part of it
     /// (a camera card's own folders, Raw, Selects, Exports). See `ShootFolder`.
     var root = ""
+    /// How many of its files are also on other drives. See `CopyStats`.
+    var copies = CopyStats()
 
     var id: String { driveID + "|" + folder }
+    /// The shoot folder it's part of, as `CopyBook` knows it.
+    var rootKey: String { driveID + "|" + root }
     var isPhotosDay: Bool { driveID == PhotosLibrary.driveID }
     var name: String {
         if isPhotosDay { return "Photos app, " + first.formatted(.dateTime.month(.wide).day().year()) }
@@ -55,6 +59,7 @@ struct LibraryFolder: Identifiable, Hashable {
         items += other.items
         photos += other.photos; videos += other.videos; bytes += other.bytes
         first = min(first, other.first); last = max(last, other.last)
+        copies += other.copies
     }
 }
 
@@ -257,6 +262,8 @@ final class LibraryIndex: ObservableObject {
 
     @Published private(set) var items: [LibraryItem] = []
     @Published private(set) var folders: [LibraryFolder] = []
+    /// Which shoots are on more than one drive, worked out from the saved file lists.
+    @Published private(set) var copies = CopyBook()
     @Published private(set) var loading = false
     /// Goes up every time the lists change, so views can tell.
     @Published private(set) var version = 0
@@ -291,19 +298,24 @@ final class LibraryIndex: ObservableObject {
             guard !Task.isCancelled else { return }
             items = built.items
             folders = built.folders
+            copies = built.copies
             version += 1
             loading = false
         }
     }
 
-    nonisolated private static func build(_ drives: [CatalogDrive]) -> (items: [LibraryItem], folders: [LibraryFolder]) {
+    nonisolated private static func build(_ drives: [CatalogDrive]) -> (items: [LibraryItem], folders: [LibraryFolder], copies: CopyBook) {
         var items: [LibraryItem] = []
+        // Each file's name and size, for drives that can hold copies of a shoot (not the Photos app or websites).
+        var keys: [Int] = []
+        let copyDrives = drives.filter { !$0.isPhotos && !$0.isWebsite }.prefix(64).map(\.id)
         var byKey: [String: LibraryFolder] = [:]
         let day = DateFormatter()
         day.dateFormat = "yyyy-MM-dd"
         for drive in drives {
             autoreleasepool {
                 let facts = FileFacts.load(drive.id)
+                let canCopy = copyDrives.contains(drive.id)
                 for row in DriveCatalog.rows(on: drive) where row.kind != .project && !ShootFolder.isNotFootage(row.path) {
                     let fact = facts[row.path]
                     var place = fact?.place
@@ -327,6 +339,7 @@ final class LibraryIndex: ObservableObject {
                     f.last = max(f.last, item.date)
                     byKey[key] = f
                     items.append(item)
+                    keys.append(canCopy ? CopyBook.key(item.name, row.size) : 0)
                 }
             }
         }
@@ -341,7 +354,8 @@ final class LibraryIndex: ObservableObject {
                 for i in spots { folders[i].root = roots[folders[i].folder] ?? folders[i].folder }
             }
         }
-        return (items, folders)
+        let copies = CopyBook.make(items: items, keys: keys, folders: &folders, drives: Array(copyDrives))
+        return (items, folders, copies)
     }
 
     // MARK: Which shoot each folder belongs to
@@ -358,7 +372,8 @@ final class LibraryIndex: ObservableObject {
         let key = hasher.finalize()
         if let cached = shelfCache, cached.key == key { return cached.shelf }
         let shelf = Shelf.make(folders: folders, projects: projects, links: links.data.links,
-                               bases: Dictionary(uniqueKeysWithValues: catalog.drives.map { ($0.id, catalog.base(of: $0)) }))
+                               bases: Dictionary(uniqueKeysWithValues: catalog.drives.map { ($0.id, catalog.base(of: $0)) }),
+                               copies: copies)
         shelfCache = (key, shelf)
         return shelf
     }
@@ -373,7 +388,8 @@ struct Shelf {
     /// Folder id → its project.
     var owner: [String: UUID] = [:]
 
-    static func make(folders: [LibraryFolder], projects: [Project], links: [FolderLink], bases: [String: String?]) -> Shelf {
+    static func make(folders: [LibraryFolder], projects: [Project], links: [FolderLink], bases: [String: String?],
+                     copies: CopyBook = CopyBook()) -> Shelf {
         // A project's footage folder, and where it went on the server, both count as its folders.
         var prefixes: [(path: String, id: UUID)] = []
         for p in projects {
@@ -386,6 +402,7 @@ struct Shelf {
         let projectIDs = Set(projects.map(\.id))
         var shelf = Shelf()
         var loose: [String: LibraryFolder] = [:]
+        var looseOrder: [Int] = []
         for (i, f) in folders.enumerated() {
             var best: (length: Int, id: UUID)?
             let base = bases[f.driveID] ?? nil
@@ -406,19 +423,284 @@ struct Shelf {
                 shelf.byProject[best.id, default: []].append(i)
                 shelf.owner[f.id] = best.id
             } else {
-                let key = f.driveID + "|" + f.root
-                var whole = loose[key] ?? LibraryFolder(driveID: f.driveID, folder: f.root, root: f.root)
-                whole.add(f)
-                loose[key] = whole
+                looseOrder.append(i)
             }
         }
-        shelf.loose = loose.values.sorted { $0.id < $1.id }
+        // A project with the same shoot filed from two drives (its footage folder and the server copy,
+        // say) counts it once: the fullest copy stays, the others are only backups.
+        var filedLeads: [String: Set<String>] = [:]
+        for (id, spots) in shelf.byProject {
+            var byLead: [String: [String: [Int]]] = [:]
+            for i in spots { byLead[copies.lead(folders[i].rootKey), default: [:]][folders[i].driveID, default: []].append(i) }
+            var keep: [Int] = []
+            for drives in byLead.values {
+                guard drives.count > 1 else { keep += drives.values.flatMap { $0 }; continue }
+                let main = drives.max { a, b in
+                    let na = a.value.reduce(0) { $0 + folders[$1].items.count }, nb = b.value.reduce(0) { $0 + folders[$1].items.count }
+                    return na != nb ? na < nb : a.key > b.key
+                }!
+                keep += main.value
+            }
+            for i in spots { filedLeads[copies.lead(folders[i].rootKey), default: []].insert(folders[i].rootKey) }
+            shelf.byProject[id] = keep.sorted()
+        }
+        for i in looseOrder {
+            let f = folders[i]
+            // A copy of a shoot that's already filed under a project is a backup, not a new shoot.
+            let lead = copies.lead(f.rootKey)
+            if let filed = filedLeads[lead], filed.contains(where: { $0 != f.rootKey }) { continue }
+            var whole = loose[f.rootKey] ?? LibraryFolder(driveID: f.driveID, folder: f.root, root: f.root)
+            whole.add(f)
+            loose[f.rootKey] = whole
+        }
+        // The same shoot on two drives shows once: the fullest copy, with its backup status.
+        var byLead: [String: LibraryFolder] = [:]
+        for (key, var whole) in loose {
+            if let exact = copies.roots[key], whole.items.count == copies.rootItems[key] { whole.copies = exact }
+            let lead = copies.lead(key)
+            if let other = byLead[lead] {
+                let better = whole.copies.files != other.copies.files ? whole.copies.files > other.copies.files : whole.id < other.id
+                if !better { continue }
+            }
+            byLead[lead] = whole
+        }
+        shelf.loose = byLead.values.sorted { $0.id < $1.id }
         return shelf
     }
 
     static func join(_ base: String, _ rel: String) -> String {
         if rel.isEmpty { return base }
         return base.hasSuffix("/") ? base + rel : base + "/" + rel
+    }
+}
+
+// MARK: - The same shoot on more than one drive
+
+/// How many of a set of photos and videos are also on other drives. A file counts as the same file
+/// on another drive when its name and size match; folder names don't matter, since backups are often
+/// renamed or put in a different folder.
+struct CopyStats: Hashable {
+    /// Different files (two with the same name and size count once) and their size.
+    var files = 0
+    var bytes: Int64 = 0
+    /// Files no other drive has, and their size.
+    var onlyHere = 0
+    var onlyHereBytes: Int64 = 0
+    /// Another drive → how many of these files it has too.
+    var elsewhere: [String: Int] = [:]
+
+    static func += (a: inout CopyStats, b: CopyStats) {
+        a.files += b.files; a.bytes += b.bytes
+        a.onlyHere += b.onlyHere; a.onlyHereBytes += b.onlyHereBytes
+        for (d, n) in b.elsewhere { a.elsewhere[d, default: 0] += n }
+    }
+}
+
+/// Which shoots are on more than one drive, worked out from Lens's saved list of each drive's files,
+/// so it holds with every drive in the drawer. The Photos app and websites aren't part of it.
+struct CopyBook {
+    /// Shoot folder ("drive id|folder") → the copy it's shown as: the fullest copy of the same shoot.
+    /// Only folders that are a copy of another are listed.
+    var leads: [String: String] = [:]
+    /// Each shoot folder's files, counted once, and how many are on other drives.
+    var roots: [String: CopyStats] = [:]
+    /// How many photos and videos each shoot folder holds in all.
+    var rootItems: [String: Int] = [:]
+    /// Each drive's files, counted once. `onlyHere` is what no other drive has.
+    var drives: [String: CopyStats] = [:]
+    /// Every photo and video on every drive, each counted once, and the extra copies on top.
+    var files = 0
+    var bytes: Int64 = 0
+    var extraFiles = 0
+    var extraBytes: Int64 = 0
+
+    func lead(_ rootKey: String) -> String { leads[rootKey] ?? rootKey }
+
+    /// What makes two files the same: the name and the size.
+    static func key(_ name: String, _ size: Int64) -> Int {
+        var h = Hasher()
+        h.combine(name.lowercased())
+        h.combine(size)
+        let k = h.finalize()
+        return k == 0 ? 1 : k
+    }
+
+    static func make(items: [LibraryItem], keys: [Int], folders: inout [LibraryFolder], drives: [String]) -> CopyBook {
+        var book = CopyBook()
+        guard !drives.isEmpty else { return book }
+        var bit: [String: Int] = [:]
+        for (i, id) in drives.enumerated() { bit[id] = i }
+
+        // Which drives each file is on, one bit per drive.
+        var spread: [Int: (mask: UInt64, size: Int64)] = [:]
+        spread.reserveCapacity(items.count)
+        for (i, item) in items.enumerated() where keys[i] != 0 {
+            guard let b = bit[item.driveID] else { continue }
+            spread[keys[i], default: (0, item.size)].mask |= UInt64(1) << UInt64(b)
+        }
+        var perDrive = [CopyStats](repeating: CopyStats(), count: drives.count)
+        for v in spread.values {
+            let n = v.mask.nonzeroBitCount
+            book.files += 1; book.bytes += v.size
+            book.extraFiles += n - 1; book.extraBytes += v.size * Int64(n - 1)
+            var m = v.mask
+            while m != 0 {
+                let b = m.trailingZeroBitCount; m &= m - 1
+                perDrive[b].files += 1; perDrive[b].bytes += v.size
+                if n == 1 { perDrive[b].onlyHere += 1; perDrive[b].onlyHereBytes += v.size }
+            }
+        }
+        for (b, s) in perDrive.enumerated() where s.files > 0 { book.drives[drives[b]] = s }
+
+        func stats(_ set: Set<Int>, own: Int) -> CopyStats {
+            var s = CopyStats()
+            var counts = [Int](repeating: 0, count: drives.count)
+            let mine = UInt64(1) << UInt64(own)
+            for k in set {
+                guard let v = spread[k] else { continue }
+                s.files += 1; s.bytes += v.size
+                var m = v.mask & ~mine
+                if m == 0 { s.onlyHere += 1; s.onlyHereBytes += v.size }
+                while m != 0 { let b = m.trailingZeroBitCount; m &= m - 1; counts[b] += 1 }
+            }
+            for (b, n) in counts.enumerated() where n > 0 { s.elsewhere[drives[b]] = n }
+            return s
+        }
+
+        // Each folder, and each shoot folder as a whole.
+        var rootSets: [String: Set<Int>] = [:]
+        var rootDrive: [String: Int] = [:]
+        for fi in folders.indices {
+            guard let own = bit[folders[fi].driveID] else { continue }
+            var set = Set<Int>(minimumCapacity: folders[fi].items.count)
+            for ii in folders[fi].items where keys.indices.contains(ii) && keys[ii] != 0 { set.insert(keys[ii]) }
+            folders[fi].copies = stats(set, own: own)
+            let rk = folders[fi].rootKey
+            rootSets[rk, default: []].formUnion(set)
+            rootDrive[rk] = own
+            book.rootItems[rk, default: 0] += folders[fi].items.count
+        }
+        for (rk, set) in rootSets { book.roots[rk] = stats(set, own: rootDrive[rk] ?? 0) }
+
+        // Which shoot folders are copies of one another: most of one's files are in the other, and on
+        // that drive they're mostly in that one folder (not spread over many shoots).
+        let names = Array(rootSets.keys)
+        let driveOf = names.map { rootDrive[$0] ?? 0 }
+        let size = names.map { rootSets[$0]?.count ?? 0 }
+        let plain = names.map { key in
+            String((key as NSString).lastPathComponent.lowercased().filter { $0.isLetter || $0.isNumber })
+        }
+        var holders: [Int: [Int32]] = [:]
+        for (i, rk) in names.enumerated() {
+            for k in rootSets[rk] ?? [] where (spread[k]?.mask.nonzeroBitCount ?? 0) > 1 {
+                holders[k, default: []].append(Int32(i))
+            }
+        }
+        var shared: [Int64: Int] = [:]
+        for list in holders.values where list.count > 1 && list.count <= 16 {
+            for x in 0..<(list.count - 1) {
+                for y in (x + 1)..<list.count where driveOf[Int(list[x])] != driveOf[Int(list[y])] {
+                    let a = Int64(min(list[x], list[y])), b = Int64(max(list[x], list[y]))
+                    shared[a << 32 | b, default: 0] += 1
+                }
+            }
+        }
+        var best: [Int: (other: Int, shared: Int)] = [:]
+        var toward: [Int: Int] = [:]   // folder and drive → files the folder shares with that drive's folders
+        for (pair, n) in shared {
+            let a = Int(pair >> 32), b = Int(pair & 0xffff_ffff)
+            for (me, them) in [(a, b), (b, a)] {
+                toward[me << 7 | driveOf[them], default: 0] += n
+                if let cur = best[me], cur.shared > n || (cur.shared == n && plain[cur.other] == plain[me]) { continue }
+                best[me] = (them, n)
+            }
+        }
+        func bigger(_ a: Int, than b: Int) -> Bool { size[a] != size[b] ? size[a] > size[b] : names[a] < names[b] }
+        var parent: [Int: Int] = [:]
+        for (me, pick) in best where bigger(pick.other, than: me) {
+            // A folder with the same name needs fewer files in common: it's likely the same shoot.
+            let need = plain[me] == plain[pick.other] && !plain[me].isEmpty ? 0.3 : 0.5
+            let onThatDrive = toward[me << 7 | driveOf[pick.other]] ?? pick.shared
+            guard Double(pick.shared) >= need * Double(size[me]), Double(pick.shared) >= 0.6 * Double(onThatDrive) else { continue }
+            parent[me] = pick.other
+        }
+        for me in parent.keys {
+            var top = me, steps = 0
+            while let up = parent[top], steps < 64 { top = up; steps += 1 }
+            book.leads[names[me]] = names[top]
+        }
+        return book
+    }
+}
+
+/// Whether a shoot has a backup: "On 2 drives", "Only on Card A: no backup", or a backup that's
+/// missing files. Worked out file by file from `CopyStats`, so a renamed backup still counts.
+struct BackupStatus: Hashable {
+    enum Level: Int { case safe, partial, alone }
+    var level: Level
+    /// Every drive it's on, its own drive first.
+    var drives: [String]
+    /// How many drives each of its files is on, at least ("On 2 drives").
+    var count: Int
+    /// What's wrong, when something is: "Only on Card A: no backup", "Backup on Card B is missing 140 files".
+    var problem: String?
+    /// For a backup that's missing files: which drive, and how many it's missing.
+    var gapDrive: String?
+    var gap = 0
+
+    /// "On 2 drives", or what's wrong.
+    var headline: String { problem.map { level == .partial ? "On \(count) drives · \($0)" : $0 } ?? "On \(count) drives" }
+
+    /// `parts`: drive → the shoot's files on that drive. `name` gives a drive's name.
+    static func of(_ parts: [String: CopyStats], name: (String) -> String) -> BackupStatus? {
+        var level = Level.safe
+        var drives: [String] = []
+        var count = Int.max
+        var alone: [(drive: String, unbacked: Int, all: Bool)] = []
+        var partial: (drive: String, missing: Int)?
+        for (home, s) in parts.sorted(by: { $0.value.files > $1.value.files }) where s.files > 0 {
+            if !drives.contains(home) { drives.append(home) }
+            // Another drive holds a copy when it has at least half of these files.
+            let holders = s.elsewhere.filter { $0.value * 2 >= s.files }.sorted { $0.value > $1.value }
+            for h in holders where !drives.contains(h.key) { drives.append(h.key) }
+            if holders.isEmpty && s.onlyHere > 0 {
+                alone.append((home, s.onlyHere, s.onlyHere == s.files))
+                count = 1
+            } else if holders.isEmpty {
+                // Every file is somewhere else, just not all in one place.
+                count = min(count, 2)
+            } else {
+                count = min(count, holders.count + 1)
+                if let full = holders.first, full.value < s.files {
+                    let missing = s.files - full.value
+                    if partial == nil || missing > partial!.missing { partial = (full.key, missing) }
+                }
+            }
+        }
+        guard !drives.isEmpty else { return nil }
+        var problem: String?
+        if !alone.isEmpty {
+            level = .alone
+            let homes = alone.map { name($0.drive) }
+            if alone.count == 1, !alone[0].all {
+                problem = "\(files(alone[0].unbacked)) only on \(homes[0]): no backup"
+            } else {
+                problem = "Only on \(list(homes)): no backup"
+            }
+        } else if let partial {
+            level = .partial
+            problem = "Backup on \(name(partial.drive)) is missing \(files(partial.missing))"
+        }
+        return BackupStatus(level: level, drives: drives, count: max(1, count == .max ? 1 : count), problem: problem,
+                            gapDrive: level == .partial ? partial?.drive : nil, gap: level == .partial ? partial?.missing ?? 0 : 0)
+    }
+
+    static func files(_ n: Int) -> String { "\(n.formatted()) file\(n == 1 ? "" : "s")" }
+
+    /// "A", "A and B", "A, B and C".
+    static func list(_ names: [String]) -> String {
+        guard names.count > 1 else { return names.first ?? "" }
+        return names.dropLast().joined(separator: ", ") + " and " + names.last!
     }
 }
 
