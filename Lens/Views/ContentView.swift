@@ -356,13 +356,14 @@ struct ContentView: View {
             // First time Lens opens, show the tour.
             if !UserDefaults.standard.bool(forKey: "tourSeen") { navigator.startTour() }
             Updater.shared.start()
-            // A drive Lens knows gets read again whenever it's plugged back in.
+            // A drive Lens knows gets read again whenever it's plugged back in (new files only; the
+            // rest is remembered). Looking for space to free up waits until she asks.
             DriveCatalog.shared.onKnownDrivePlugged = { [weak viewModel] url in
                 guard let viewModel else { return }
                 if !viewModel.roots.contains(where: { $0.path.hasPrefix(url.path) }) { viewModel.addRoot(url) }
-                viewModel.scan()
+                DriveCatalog.shared.read(url)
             }
-            if !viewModel.pluggedRoots.isEmpty && !viewModel.hasScanned { viewModel.scan() }
+            for url in DriveCatalog.shared.mounted.values { DriveCatalog.shared.read(url) }
         }
         // After every scan (including the rescan an undo triggers), notice footage that came back from the server.
         // Once Google is connected, look at email straight away rather than waiting for the hourly check.

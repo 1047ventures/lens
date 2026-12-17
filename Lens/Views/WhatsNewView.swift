@@ -16,6 +16,8 @@ enum WhatsNew {
         ("2.0.33", [
             Item(icon: "folder", title: "The Library keeps each shoot in one piece",
                  detail: "Camera card folders and folders like Raw, Selects and Exports now count as part of the shoot they're in, instead of each showing up on its own. Click a place on the map and your shoots come first. Anything else from there is tucked under one line."),
+            Item(icon: "externaldrive.badge.checkmark", title: "Adding a drive is much faster",
+                 detail: "Lens now reads a drive in a few minutes instead of half an hour. Its card shows how far along it is, then says Done. Safe to unplug. Each drive card also has a spot to note where it lives, like a shelf or a box. Looking for space to free up now only runs when you ask."),
         ]),
         ("2.0.31", [
             Item(icon: "mic", title: "Talk as long as you like",
