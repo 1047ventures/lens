@@ -56,6 +56,10 @@ A privacy check on every pull request blocks email addresses and a private list 
   An hourly task on Skelly's Mac rebuilds it from GitHub's main branch (`python3 scripts/journey.py --from-github`)
   and updates the page when something changed, so merged changes show up within the hour. Nothing to do by hand.
   The design is `scripts/journey.html`; the builder is `scripts/journey.py`.
+- The approved redesign (Projects at a glance, the board, one project, one person, the phone) is a design canvas,
+  "Lens redesign: Projects, People, phone" (https://claude.ai/artifact/BiCtX5pHK5P4DZqBMhhka7, artifact
+  `56bc3523-0d33-48eb-af88-d5bb54db384c`), made-up sample data. When Emma asks about the new look or her artifacts,
+  link both pages in the chat. Read them with the artifacts tools (`read_artifact`, `list_files`), never a web fetch.
 
 ## Working from Emma's Mac
 Emma can change Lens herself with Claude Code. When the person at the keyboard is Emma (not Skelly):
