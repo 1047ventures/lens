@@ -90,7 +90,8 @@ enum FileFacts {
 
     /// Reads camera, date taken and GPS for every photo and video on a drive that Lens hasn't read
     /// yet (or that changed), saves as it goes, then names the places. Read-only: nothing on the
-    /// drive is changed. `known` holds videos a scan already read in full, by full path.
+    /// drive is changed. Asked again while it's running (a newer list was just made), the running
+    /// read goes round once more, so `finished` only fires when everything listed has details.
     ///
     /// Photos come from Spotlight in one question for the whole drive. Videos are opened one by one,
     /// a few at a time (only their notes are read). A camera missing from a clip is taken from one
@@ -98,11 +99,31 @@ enum FileFacts {
     /// `progress` gets (files with details, files in all) as it goes; `finished` fires once the
     /// details are saved, before place names are looked up (that doesn't touch the drive).
     @discardableResult
-    static func update(drive: CatalogDrive, base: String, known: [String: MediaFile] = [:],
+    static func update(drive: CatalogDrive, base: String,
                        progress: (@Sendable (Int, Int) async -> Void)? = nil,
                        finished: (@Sendable (Outcome) async -> Void)? = nil) async -> Outcome {
         guard await running.start(drive.id) else { return .alreadyRunning }
-        defer { Task { await running.finish(drive.id) } }
+        while true {
+            if await readPass(drive: drive, base: base, progress: progress) == .stopped {
+                await running.finish(drive.id)
+                await finished?(.stopped)
+                return .stopped
+            }
+            if await running.takeAgain(drive.id) { continue }
+            await finished?(.done)
+            // Place names come from Apple's map service, not the drive, so this can run unplugged.
+            var facts = load(drive.id)
+            if await namePlaces(&facts) {
+                save(facts, driveID: drive.id)
+                await LibraryIndex.shared.factsChanged()
+            }
+            if await running.finishUnlessAgain(drive.id) { return .done }
+        }
+    }
+
+    /// One pass over the drive's list: everything not read yet gets read and saved.
+    private static func readPass(drive: CatalogDrive, base: String,
+                                 progress: (@Sendable (Int, Int) async -> Void)?) async -> Outcome {
 
         let rows = DriveCatalog.rows(on: drive).filter { $0.kind != .project }
         var facts = load(drive.id)
@@ -137,7 +158,6 @@ enum FileFacts {
         }
         func stop() async -> Outcome {
             if fresh > 0 { save(facts, driveID: drive.id); await LibraryIndex.shared.factsChanged() }
-            await finished?(.stopped)
             return .stopped
         }
         await progress?(done, total)
@@ -188,17 +208,8 @@ enum FileFacts {
         var noCamera: [CatalogRow] = []
         for chunk in videoRows.chunked(200) {
             guard stillThere() else { return await stop() }
-            let read = await readEach(Array(chunk), width: 4) { row -> FileFact in
-                let path = full(row.path)
-                if let m = known[path] {
-                    var fact = FileFact(camera: m.cameraModel, taken: m.captureDate, lat: m.gpsLatitude, lon: m.gpsLongitude,
-                                        place: m.locationLabel)
-                    let extra = await readVideoExtras(URL(fileURLWithPath: path))
-                    fact.people = extra.people
-                    fact.scene = extra.scene
-                    return fact
-                }
-                return await readVideo(URL(fileURLWithPath: path), useNote: false)
+            let read = await readEach(Array(chunk), width: 4) { row in
+                await readVideo(URL(fileURLWithPath: full(row.path)), useNote: false)
             }
             // A drive pulled out mid-way gives empty answers; don't keep those.
             guard stillThere() else { return await stop() }
@@ -241,12 +252,11 @@ enum FileFacts {
             await checkpoint()
         }
 
-        if fresh > 0 { save(facts, driveID: drive.id) }
+        if fresh > 0 {
+            save(facts, driveID: drive.id)
+            await LibraryIndex.shared.factsChanged()
+        }
         await progress?(total, total)
-        await finished?(.done)
-        let named = await namePlaces(&facts)
-        if named { save(facts, driveID: drive.id) }
-        if fresh > 0 || named { await LibraryIndex.shared.factsChanged() }
         return .done
     }
 
@@ -525,11 +535,24 @@ private extension Array {
     }
 }
 
-/// Keeps two reads of the same drive from running at once.
+/// Keeps two reads of the same drive from running at once. A read asked for while one is running
+/// is remembered, and the running one goes round again instead.
 private actor RunningSet {
     private var ids: Set<String> = []
-    func start(_ id: String) -> Bool { ids.insert(id).inserted }
-    func finish(_ id: String) { ids.remove(id) }
+    private var again: Set<String> = []
+    func start(_ id: String) -> Bool {
+        if ids.contains(id) { again.insert(id); return false }
+        ids.insert(id)
+        return true
+    }
+    func takeAgain(_ id: String) -> Bool { again.remove(id) != nil }
+    /// Ends the read unless another was asked for meanwhile (then it carries on and returns false).
+    func finishUnlessAgain(_ id: String) -> Bool {
+        if again.remove(id) != nil { return false }
+        ids.remove(id)
+        return true
+    }
+    func finish(_ id: String) { ids.remove(id); again.remove(id) }
 }
 
 // MARK: - Place names

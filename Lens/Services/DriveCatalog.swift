@@ -354,27 +354,35 @@ final class DriveCatalog: ObservableObject {
             let updated = writer.finish()
             await MainActor.run {
                 DriveCatalog.shared.merge(updated)
+                DriveCatalog.shared.reading[id]?.stage = .details
                 DriveCatalog.shared.readFacts(for: updated)
             }
         }
     }
 
+    /// Reads again every drive Lens already knows that's plugged in now (when Lens opens). Only new
+    /// or changed files are read in full; a drive it hasn't met waits for her to add it.
+    func readKnownPlugged() {
+        let known = Set(outside.map(\.id))
+        for (id, url) in mounted where known.contains(id) { read(url) }
+    }
+
     /// Reads camera, date and place for each drive's photos and videos in the background, so the
-    /// Library can sort by them. Files already read are skipped. `known` holds videos a scan
-    /// already read, by full path.
-    func readFacts(for updated: [CatalogDrive], known: [String: MediaFile] = [:]) {
+    /// Library can sort by them. Files already read are skipped. If the drive is already being
+    /// read, that read goes round again to pick up the newest list.
+    func readFacts(for updated: [CatalogDrive]) {
         for drive in updated {
             guard let base = base(of: drive) else { continue }
             let id = drive.id
             // Her Mac has its own "Looking…"; progress is for the drives she plugs in and out.
             let shown = !drive.isMac && !drive.isPhotos && !drive.isWebsite
             Task.detached(priority: .utility) {
-                // Another read of this drive may be under way (or naming places after one). Wait for
-                // it, then read again: it may be working from an older list. Known files are skipped.
-                while await FileFacts.update(drive: drive, base: base, known: known, progress: { done, total in
+                await FileFacts.update(drive: drive, base: base, progress: { done, total in
                     guard shown else { return }
                     await MainActor.run {
                         let catalog = DriveCatalog.shared
+                        // A new list is being made: wait for it rather than report on the old one.
+                        if catalog.reading[id]?.stage == .listing { return }
                         var state = catalog.reading[id] ?? DriveRead(stage: .details)
                         if done < total { state.didWork = true }
                         state.stage = .details
@@ -386,13 +394,12 @@ final class DriveCatalog: ObservableObject {
                     guard shown else { return }
                     await MainActor.run {
                         let catalog = DriveCatalog.shared
+                        if catalog.reading[id]?.stage == .listing { return }
                         var state = catalog.reading[id] ?? DriveRead(stage: .done)
                         state.stage = outcome == .done ? .done : .stopped
                         catalog.reading[id] = state
                     }
-                }) == .alreadyRunning {
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
-                }
+                })
             }
         }
     }

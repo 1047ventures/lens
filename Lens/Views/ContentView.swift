@@ -363,7 +363,7 @@ struct ContentView: View {
                 if !viewModel.roots.contains(where: { $0.path.hasPrefix(url.path) }) { viewModel.addRoot(url) }
                 DriveCatalog.shared.read(url)
             }
-            for url in DriveCatalog.shared.mounted.values { DriveCatalog.shared.read(url) }
+            DriveCatalog.shared.readKnownPlugged()
         }
         // After every scan (including the rescan an undo triggers), notice footage that came back from the server.
         // Once Google is connected, look at email straight away rather than waiting for the hourly check.
