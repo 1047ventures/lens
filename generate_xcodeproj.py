@@ -140,6 +140,7 @@ FILES = [
     (f"{APP_NAME}/Services/PeopleImport.swift",           f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Services/CardReader.swift",             f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Views/PeopleView.swift",                f"{APP_NAME}/Views"),
+    (f"{APP_NAME}/Views/PersonPage.swift",                f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/PeopleBringInViews.swift",        f"{APP_NAME}/Views"),
 ]
 
