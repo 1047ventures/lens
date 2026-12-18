@@ -35,6 +35,8 @@ final class ProjectStore: ObservableObject {
         guard let index = projects.firstIndex(where: { $0.id == project.id }) else { return }
         var project = project
         project.settleKeyDates()
+        // Becoming a retainer from anywhere (a menu, the edit sheet): it starts quarterly, next session at the start of next quarter.
+        if project.stage == .retainer && project.retainer == nil { project.makeRetainer() }
         projects[index] = project
         save()
     }

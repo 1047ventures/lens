@@ -29,7 +29,7 @@ A privacy check on every pull request blocks email addresses and a private list 
 - If a change is something Emma would notice and like, add a short line for it to `WhatsNew.notes`
   (`Views/WhatsNewView.swift`), in a new entry for the next version. Lens shows it to her once after the update.
 - Ask Lens changes go through `LensAI.confirm`: small changes to her own data that can be undone (projects, key
-  dates, people, follow-ups, inquiries, deal steps, calendar events on her own calendar) go through with a Done line
+  dates, people, follow-ups, inquiries, deal steps, payments and invoices, calendar events on her own calendar) go through with a Done line
   and Undo; rate changes, remembered rules and app change requests always show an approval card (`LensAI.ask`). Once a
   conversation has read other people's words in full (emails, meeting notes, web pages), every change shows a card.
   Her "Ask before changes" setting can make every change ask. Nothing is ever sent to anyone from Ask Lens.

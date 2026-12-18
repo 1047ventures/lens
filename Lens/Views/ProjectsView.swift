@@ -401,6 +401,10 @@ enum SimpleProject {
         case .delivered: return "Delivered. Waiting for the final payment."
         case .revisions: return "They asked for changes. Make the edits and send it back."
         case .paid: return p.folderPath != nil && !p.isOnServer ? "Paid. Move the footage to the server when you're ready." : "All paid. Nicely done."
+        case .retainer:
+            guard let r = p.retainer else { return "Repeat work. Set how often and the next session." }
+            if let d = r.nextSession { return "\(r.cadence.label) retainer. Next session \(when(d))." }
+            return "\(r.cadence.label) retainer. Set the next session."
         case .archived: return p.didntHappen == true ? "This one didn't go through." : "Done. One of your past projects."
         }
     }

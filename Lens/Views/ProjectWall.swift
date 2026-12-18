@@ -91,6 +91,15 @@ enum WallAttention {
                 return Attention(why: DealCard.nextMove(q) + ".", next: nil, urgent: true, weight: 100 + q.daysSinceTouch())
             }
             return nil
+        case .retainer:
+            guard let d = p.retainer?.nextSession else { return nil }
+            let days = -daysAgo(d)
+            if days < 0 {
+                return Attention(why: "The \(p.retainer!.cadence.label.lowercased()) session was \(SimpleProject.when(d)).",
+                                 next: "Finish the round, or set the next session.", urgent: true, weight: 150 - days)
+            }
+            if (0...2).contains(days) { return Attention(why: "Next session \(SimpleProject.when(d)).", next: nil, urgent: false, weight: 0) }
+            return nil
         case .booked, .deposit, .shoot:
             guard let d = p.nextShootDay else { return nil }
             let days = -daysAgo(d)
@@ -273,7 +282,7 @@ struct ProjectTile: View {
                                startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .top) {
-                        pill(lostOne ? "Didn't book" : project.stage.label)
+                        pill(lostOne ? "Didn't book" : project.stage == .retainer && project.retainer != nil ? "\(project.retainer!.cadence.label) retainer" : project.stage.label)
                         if project.isTiming {
                             HStack(spacing: 5) { Circle().fill(Theme.coral).frame(width: 7, height: 7); Text("Timing") }
                                 .font(Theme.font(size: 11, weight: .semibold)).foregroundStyle(.white)
@@ -343,6 +352,8 @@ struct ProjectTile: View {
         if !project.client.isEmpty { parts.append(project.client) } else { parts.append("Your own idea") }
         if project.stage == .lead, let q = deals.quote(for: project), q.stage.isOpen {
             parts.append(DealCard.nextMove(q))
+        } else if project.stage == .retainer, let d = project.retainer?.nextSession {
+            parts.append("Next session " + SimpleProject.when(d))
         } else if let d = project.nextShootDay {
             parts.append(SimpleProject.when(d))
         }
@@ -369,7 +380,7 @@ struct ProjectTile: View {
     /// The seven steps, drawn to read on any picture.
     private var steps: some View {
         HStack(spacing: 3) {
-            ForEach(ProjectStage.allCases) { step in
+            ForEach(ProjectStage.flow) { step in
                 Capsule()
                     .fill(step.order <= project.stage.order ? Color.white.opacity(step == project.stage ? 1 : 0.7)
                                                                   : Color.white.opacity(0.22))
@@ -470,12 +481,12 @@ struct ProjectBoard: View {
     @EnvironmentObject private var deals: DealStore
     @EnvironmentObject private var money: MoneyStore
 
-    /// Deposit paid and Revisions are side steps: they get a column only when something is in them.
+    /// Deposit paid, Revisions and Ongoing retainer are side steps: they get a column only when something is in them.
     private var columns: [(step: ProjectStage, items: [Project])] {
-        ProjectStage.steps.compactMap { step in
+        (ProjectStage.steps + [.retainer]).compactMap { step in
             let items = projects.active.filter { $0.stage == step }
                 .sorted { ($0.nextKeyDate?.date ?? $0.createdAt) < ($1.nextKeyDate?.date ?? $1.createdAt) }
-            if items.isEmpty && (step == .deposit || step == .revisions) { return nil }
+            if items.isEmpty && (step == .deposit || step == .revisions || step == .retainer) { return nil }
             return (step, items)
         }
     }
@@ -585,6 +596,9 @@ private struct BoardCard: View {
                     Text(project.client.isEmpty ? "Your own idea" : project.client)
                         .font(Theme.font(size: 12.5)).foregroundStyle(soft).lineLimit(1)
                 }
+                if project.stage == .retainer, let r = project.retainer {
+                    RetainerBadge(retainer: r, ink: hot ? Theme.onCoral : nil, size: 11)
+                }
                 HStack(spacing: 6) {
                     if let lead = (project.people ?? []).first {
                         InitialsBadge(name: lead.name, size: 24, tint: hot ? Theme.coral : Theme.teal)
@@ -638,6 +652,9 @@ private struct BoardCard: View {
     /// "$4,500", or "$2,750 owed" once it's delivered and not all paid.
     private var amount: String? {
         if project.stage == .lead, let q = deals.quote(for: project), deals.value(of: q) != nil { return deals.valueText(of: q) }
+        if project.stage == .retainer, let price = project.roundPrice, let r = project.retainer {
+            return "\(Money.short(price)) \(r.cadence.per)"
+        }
         let books = ProjectBooks.make(project, money: money, deals: deals)
         guard let price = books.price else { return nil }
         if project.stage.order >= ProjectStage.delivered.order {
@@ -653,6 +670,7 @@ private struct BoardCard: View {
             let days = q.daysSinceTouch()
             return days == 0 ? "Today" : days == 1 ? "Yesterday" : "\(days) days ago"
         }
+        if project.stage == .retainer, project.retainer?.nextSession != nil { return nil }   // the badge says it
         if let k = project.nextKeyDate {
             let soon = (Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: Date()), to: k.date).day ?? 99) < 7
             let w = soon ? SimpleProject.when(k.date) : k.date.formatted(.dateTime.month(.abbreviated).day())

@@ -16,6 +16,14 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.35", [
+            Item(icon: "dollarsign.circle", title: "Ask Lens fixes payments",
+                 detail: "Tell Ask Lens a payment landed on the wrong project and it moves it. It can also record a payment, fix or remove one that was matched wrongly, and mark an invoice paid or not paid. Each change has an Undo, and both projects' timelines say what moved."),
+            Item(icon: "arrow.triangle.2.circlepath", title: "Ongoing retainers",
+                 detail: "Clients who book the same work every month or quarter now have their own step, Ongoing retainer, in rose on Projects and the Board, with how often and the next session. Finish this round keeps each round in its history with its own price and payment."),
+            Item(icon: "calendar", title: "Dates land on the right day",
+                 detail: "Dates added through Ask Lens no longer show up a day early."),
+        ]),
         ("2.0.34", [
             Item(icon: "square.grid.2x2", title: "Projects at a glance",
                  detail: "Projects opens on four numbers (this week, owed to you, waiting on you, booked this month) and a card for each client with every live project and its eight steps. The client who needs you most lights up in coral and says why. Switch to Board to see every project by step, with what each column is worth."),

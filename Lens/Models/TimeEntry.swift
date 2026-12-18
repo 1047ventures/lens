@@ -21,7 +21,7 @@ enum TimeKind: String, Codable, CaseIterable, Identifiable {
     static func guess(for stage: ProjectStage) -> TimeKind {
         switch stage {
         case .shoot: return .shoot
-        case .edit, .delivered, .revisions: return .edit
+        case .edit, .delivered, .revisions, .retainer: return .edit
         case .paid, .archived: return .admin
         case .lead, .booked, .deposit: return .planning
         }
@@ -104,11 +104,27 @@ struct ProjectBooks {
     static func make(_ project: Project, money: MoneyStore, deals: DealStore) -> ProjectBooks {
         let mine = money.txns.filter { $0.projectID == project.id }
         let dealPrice = deals.deals.first { $0.projectID == project.id }.flatMap { deals.value(of: $0) }
+        var price = project.price ?? dealPrice
+        // A retainer is worth every finished round at its own price, plus the round she's in now.
+        if let r = project.retainer {
+            let done = (r.rounds ?? []).compactMap(\.price)
+            let now = r.roundPrice ?? price
+            if !done.isEmpty || now != nil { price = done.reduce(0, +) + (now ?? 0) }
+        }
         return ProjectBooks(
-            price: project.price ?? dealPrice,
+            price: price,
             received: mine.filter { $0.amount > 0 && $0.category.group == .income }.reduce(0) { $0 + $1.amount },
             expenses: MoneyStore.expenses(in: mine),
             hours: project.totalHours)
+    }
+
+    /// What's come in on a retainer since the round she's in now began.
+    @MainActor
+    static func roundPaid(_ project: Project, money: MoneyStore) -> Double {
+        guard let r = project.retainer else { return 0 }
+        let start = r.roundStart
+        return money.txns.filter { $0.projectID == project.id && $0.amount > 0 && $0.category.group == .income && $0.date >= start }
+            .reduce(0) { $0 + $1.amount }
     }
 }
 

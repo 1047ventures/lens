@@ -270,14 +270,14 @@ struct StageBar: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(ProjectStage.allCases) { step in
+            ForEach(ProjectStage.flow) { step in
                 RoundedRectangle(cornerRadius: height / 2)
                     .fill(color(for: step))
                     .frame(height: height)
             }
         }
         .accessibilityElement()
-        .accessibilityLabel("Step \(stage.order + 1) of \(ProjectStage.allCases.count), \(stage.label)")
+        .accessibilityLabel(stage == .retainer ? stage.label : "Step \(stage.order + 1) of \(ProjectStage.flow.count), \(stage.label)")
     }
 
     private func color(for step: ProjectStage) -> Color {
@@ -300,6 +300,7 @@ extension ProjectStage {
         case .delivered: return Palette.gold
         case .revisions: return Palette.orchid
         case .paid: return Palette.lime
+        case .retainer: return Palette.rose
         case .archived: return Theme.muted
         }
     }
@@ -609,7 +610,7 @@ struct StepBar: View {
             }
         }
         .accessibilityElement(children: onStep == nil ? .ignore : .contain)
-        .accessibilityLabel(stage == .archived ? "All eight steps done" : "Step \(stage.order + 1) of 8, \(stage.label)")
+        .accessibilityLabel(stage == .archived ? "All eight steps done" : stage == .retainer ? stage.label : "Step \(stage.order + 1) of 8, \(stage.label)")
     }
 }
 
@@ -670,7 +671,7 @@ struct StageCard<Actions: View>: View {
         let c = Theme.current
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center) {
-                Text(([stage == .archived ? "All steps done" : "Step \(stage.order + 1) of 8"] + [since].compactMap { $0 })
+                Text(([stage.stepText] + [since].compactMap { $0 })
                         .joined(separator: " · "))
                     .font(Theme.font(size: 13, weight: .bold)).foregroundStyle(c.sideMuted)
                 Spacer()

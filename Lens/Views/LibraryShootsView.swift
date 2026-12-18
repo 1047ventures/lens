@@ -1139,7 +1139,7 @@ struct ShootFilesView: View {
                 .font(Theme.font(size: 15)).foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .top, spacing: 6) {
-                ForEach(ProjectStage.allCases) { step in
+                ForEach(ProjectStage.flow) { step in
                     VStack(alignment: .leading, spacing: 6) {
                         Capsule()
                             .fill(step.order < p.stage.order ? Theme.tealDim : step == p.stage ? Theme.teal : Theme.track)
@@ -1152,7 +1152,7 @@ struct ShootFilesView: View {
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Step \(p.stage.order + 1) of \(ProjectStage.allCases.count), \(p.stage.label)")
+            .accessibilityLabel(p.stage == .retainer ? p.stage.label : "Step \(p.stage.order + 1) of \(ProjectStage.flow.count), \(p.stage.label)")
             if !people.isEmpty || !recent.isEmpty {
                 HStack(alignment: .top, spacing: 32) {
                     if !people.isEmpty {
@@ -1236,6 +1236,7 @@ struct ShootFilesView: View {
         case .delivered: now = "It's delivered and waiting on payment."
         case .revisions: now = "The client asked for changes, so it's back in the edit."
         case .paid: now = "It's delivered and paid."
+        case .retainer: now = "It's an ongoing retainer, booked again every \(p.retainer?.cadence == .monthly ? "month" : "quarter")."
         case .archived: now = p.didntHappen == true ? "It didn't go through." : "It's finished, one of your past projects."
         }
         return first + now
