@@ -229,7 +229,7 @@ struct ProjectTile: View {
 
     var body: some View {
         Button {
-            navigator.projectID = project.id
+            navigator.openProject(project.id)
         } label: {
             ZStack(alignment: .bottomLeading) {
                 ProjectCoverView(project: project)

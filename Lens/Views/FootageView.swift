@@ -6,6 +6,7 @@ enum FootageRoute: Hashable {
     case folder(driveID: String, path: String)
     case drive(id: String)
     case shoot(UUID)
+    /// A whole shoot folder with its subfolders (or a Photos app day). `.folder` is one folder only.
     case unsorted(driveID: String, folder: String)
 }
 
@@ -92,23 +93,34 @@ struct FootageView: View {
                 Text("Every shoot, on every drive. Find footage by project, date, place or camera.")
                     .font(Theme.font(size: 15))
                     .foregroundStyle(Theme.muted)
+                ForEach(readingNow, id: \.drive.id) { item in
+                    HStack(spacing: 8) {
+                        if item.read.busy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.teal)
+                        }
+                        Text("\(item.drive.name): \(item.read.line)")
+                            .font(Theme.font(size: 13, weight: .semibold))
+                            .foregroundStyle(item.read.busy ? Theme.text2 : Theme.teal)
+                    }
+                    .padding(.top, 4)
+                }
             }
             Spacer()
             Button("Add a website…") { addingSite = true }
                 .buttonStyle(SecondaryButtonStyle())
             Button("Add drive…") { addDrive() }
-                .buttonStyle(SecondaryButtonStyle())
-            Button {
-                viewModel.scan()
-            } label: {
-                if viewModel.isScanning {
-                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Scanning…") }
-                } else {
-                    Text("Scan now")
-                }
-            }
-            .buttonStyle(PrimaryButtonStyle())
-            .disabled(viewModel.pluggedRoots.isEmpty || viewModel.isScanning)
+                .buttonStyle(PrimaryButtonStyle())
+        }
+    }
+
+    /// Drives being read right now, and ones just finished that are still plugged in.
+    private var readingNow: [(drive: CatalogDrive, read: DriveRead)] {
+        catalog.outside.compactMap { drive in
+            guard let read = catalog.reading[drive.id], catalog.isPlugged(drive), read.busy || (read.stage == .done && read.didWork)
+            else { return nil }
+            return (drive, read)
         }
     }
 
@@ -139,7 +151,7 @@ struct FootageView: View {
                 Text("Lens looks through your drives for duplicate photos and videos, old editing caches you can clear, loose files to sort into the right folders, and finished projects ready to move to the server. Nothing is deleted or moved until you say so.")
                     .font(Theme.font(size: 14)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 10) {
-                    Button("Scan my drives") { viewModel.scan(runAutoApply: false) }
+                    Button("Scan for space to free up") { viewModel.scan(runAutoApply: false) }
                         .buttonStyle(PrimaryButtonStyle())
                         .disabled(viewModel.roots.isEmpty)
                     if viewModel.roots.isEmpty {
@@ -471,7 +483,10 @@ struct FootageView: View {
         panel.allowsMultipleSelection = true
         panel.prompt = "Add"
         if panel.runModal() == .OK {
-            panel.urls.forEach(viewModel.addRoot)
+            for url in panel.urls {
+                viewModel.addRoot(url)
+                catalog.read(url)
+            }
         }
     }
 

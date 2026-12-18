@@ -149,20 +149,32 @@ final class PeopleStore: ObservableObject {
         update(p)
     }
 
-    /// Puts someone on a project (or deal). Undoes an earlier "take off".
+    /// Puts someone on a project (or deal). Undoes an earlier "take off". The project's own People list
+    /// gets them too, so the project page and the person page always agree.
     func link(_ person: Person, project id: UUID) {
         guard var p = self.person(id: person.id) else { return }
         if !p.projectIDs.contains(id) { p.projectIDs.append(id) }
         p.unlinked.removeAll { $0 == id }
         update(p)
+        guard let store = projects, let project = store.project(id: id), !Self.isListed(p, project) else { return }
+        let member = ProjectPerson(name: p.name, email: p.primaryEmail, role: Self.isClient(p, of: project) ? "Client" : "")
+        store.edit(id) { pr in
+            pr.people = (pr.people ?? []) + [member]
+            pr.notPeople = pr.notPeople?.filter { !p.emails.contains($0.lowercased()) }
+        }
     }
 
+    /// Takes someone off a deal or project, on both sides: they leave the project's own People list too.
     func unlink(_ person: Person, from id: UUID) {
         guard var p = self.person(id: person.id) else { return }
         p.projectIDs.removeAll { $0 == id }
         p.dealIDs.removeAll { $0 == id }
         if !p.unlinked.contains(id) { p.unlinked.append(id) }
         update(p)
+        guard let store = projects, let project = store.project(id: id) else { return }
+        for member in (project.people ?? []) where Self.matches(p, member) {
+            store.removePerson(member, from: id)
+        }
     }
 
     /// Folds `other` into `keep`: emails, tags, links, notes and history all end up on one person.
@@ -173,6 +185,9 @@ final class PeopleStore: ObservableObject {
         people.remove(at: j)
         for k in people.indices where people[k].notSame.contains(other.id) {
             people[k].notSame = people[k].notSame.map { $0 == other.id ? keep.id : $0 }
+        }
+        for k in people.indices where people[k].introducedBy == other.id {
+            people[k].introducedBy = people[k].id == keep.id ? nil : keep.id
         }
         save()
     }
@@ -640,6 +655,7 @@ final class PeopleStore: ObservableObject {
         p.cardPhotos = photos.isEmpty ? nil : photos
         if p.metOn == nil { p.metOn = b.metOn }
         if p.connectedOn == nil { p.connectedOn = b.connectedOn }
+        if p.introducedBy == nil, b.introducedBy != a.id { p.introducedBy = b.introducedBy }
         return p
     }
 
@@ -655,16 +671,29 @@ final class PeopleStore: ObservableObject {
         p.dealIDs.compactMap { deals?.deal(id: $0) }.sorted { $0.lastTouch > $1.lastTouch }
     }
 
-    /// Only projects that still list them on the project's own People list count. Older automatic links
-    /// stay saved but aren't shown, so taking someone off a project takes them off everywhere.
+    /// Every project they're on, read from the projects themselves (see `isOn`), newest first. Reading the
+    /// project side means a client shows up on their own page even when their saved links are behind.
     func projects(for p: Person) -> [Project] {
-        p.projectIDs.compactMap { projects?.project(id: $0) }.filter { Self.isOn(p, $0) }
+        let all = projects?.projects ?? []
+        let contactFor = Self.clientContactFor(p, in: all)
+        return all.filter { Self.isOn(p, $0, contactFor: contactFor) }
             .sorted { ($0.shootDate ?? $0.createdAt) > ($1.shootDate ?? $1.createdAt) }
+    }
+
+    /// The organisations this person is the client contact for: listed as Client on one of its projects,
+    /// and it's the company on their own page. Their other projects with it count as theirs too.
+    static func clientContactFor(_ p: Person, in all: [Project]) -> Set<String> {
+        let company = Person.nameKey(p.company)
+        guard !company.isEmpty else { return [] }
+        let listed = all.contains { pr in
+            Person.nameKey(pr.client) == company && (pr.people ?? []).contains { $0.role == "Client" && matches(p, $0) }
+        }
+        return listed ? [company] : []
     }
 
     func people(onProject id: UUID) -> [Person] {
         guard let project = projects?.project(id: id) else { return [] }
-        return sorted.filter { $0.projectIDs.contains(id) && Self.isOn($0, project) }
+        return sorted.filter { Self.isOn($0, project) }
     }
 
     /// The People entry for someone on a project's own list, if there is one.
@@ -675,14 +704,34 @@ final class PeopleStore: ObservableObject {
         return key.isEmpty ? nil : sorted.first { Person.nameKey($0.name) == key }
     }
 
+    /// True when they're on the project: on its own People list, or its client is them. Taking them off
+    /// (from their page, or from the project's People list) always wins.
+    static func isOn(_ p: Person, _ project: Project, contactFor: Set<String> = []) -> Bool {
+        guard !p.unlinked.contains(project.id) else { return false }
+        guard isListed(p, project) || isClient(p, of: project) || contactFor.contains(Person.nameKey(project.client)) else { return false }
+        let notOn = project.notPeople ?? []
+        return notOn.isEmpty || !p.emails.contains { e in notOn.contains { $0.lowercased() == e } }
+    }
+
     /// True when the project's own People list has this person (by email, or by name when there's no email).
-    static func isOn(_ p: Person, _ project: Project) -> Bool {
-        (project.people ?? []).contains { member in
-            let email = member.email.trimmingCharacters(in: .whitespaces).lowercased()
-            if email.contains("@") { return p.emails.contains(email) }
-            let key = Person.nameKey(member.name)
-            return !key.isEmpty && Person.nameKey(p.name) == key
-        }
+    static func isListed(_ p: Person, _ project: Project) -> Bool {
+        (project.people ?? []).contains { matches(p, $0) }
+    }
+
+    static func matches(_ p: Person, _ member: ProjectPerson) -> Bool {
+        let email = member.email.trimmingCharacters(in: .whitespaces).lowercased()
+        if email.contains("@") { return p.emails.contains(email) }
+        let key = Person.nameKey(member.name)
+        return !key.isEmpty && Person.nameKey(p.name) == key
+    }
+
+    /// The project's client is this person: by their own name, or by their organisation once Lens or she
+    /// linked them to the project (so not everyone at a big organisation lands on every project).
+    static func isClient(_ p: Person, of project: Project) -> Bool {
+        let key = Person.nameKey(project.client)
+        guard !key.isEmpty else { return false }
+        if Person.nameKey(p.name) == key { return true }
+        return p.projectIDs.contains(project.id) && Person.nameKey(p.company) == key
     }
     func people(onDeal id: UUID) -> [Person] { sorted.filter { $0.dealIDs.contains(id) } }
 
@@ -714,12 +763,21 @@ final class PeopleStore: ObservableObject {
         let label: String
     }
 
+    /// Roles on a project's People list that work with the user rather than pay her.
+    static let teamRoles: Set<String> = ["Crew", "Editor", "Director", "Producer"]
+
+    /// True when they're on the project as part of the user's team (crew, editor…), not on the client's side.
+    static func isTeam(_ p: Person, on project: Project) -> Bool {
+        (project.people ?? []).contains { teamRoles.contains($0.role) && matches(p, $0) }
+    }
+
     /// What they've paid: income booked to their projects, or paid invoices when the bank lines aren't sorted yet.
+    /// Projects they're crew or an editor on don't count: the client paid for those.
     func payments(for p: Person) -> [Payment] {
         guard let money else { return [] }
         var out: [Payment] = []
-        let projectIDs = Set(p.projectIDs)
-        let names = projects(for: p)
+        let names = projects(for: p).filter { !Self.isTeam(p, on: $0) }
+        let projectIDs = Set(names.map(\.id))
         for id in projectIDs {
             let label = names.first { $0.id == id }?.name ?? "A project"
             let txns = money.txns.filter { $0.projectID == id && $0.amount > 0 && $0.category.group == .income }

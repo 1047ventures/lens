@@ -73,6 +73,8 @@ struct Person: Codable, Identifiable, Hashable {
     var metOn: Date?
     /// The day they connected on LinkedIn.
     var connectedOn: Date?
+    /// The person who introduced them to the user. Optional so older files still load.
+    var introducedBy: UUID?
 
     init(name: String, emails: [String] = [], automatic: Bool = false) {
         self.name = name
@@ -83,7 +85,7 @@ struct Person: Codable, Identifiable, Hashable {
     private enum CodingKeys: String, CodingKey {
         case id, name, emails, phone, company, role, link, met, tags, notes, followUp, followUpNote, touches,
              dealIDs, projectIDs, unlinked, threads, notSame, automatic, createdAt,
-             addedFrom, addedOn, reviewed, cardPhotos, metOn, connectedOn
+             addedFrom, addedOn, reviewed, cardPhotos, metOn, connectedOn, introducedBy
     }
 
     init(from decoder: Decoder) throws {
@@ -115,6 +117,7 @@ struct Person: Codable, Identifiable, Hashable {
         cardPhotos = (try? c.decodeIfPresent([String].self, forKey: .cardPhotos)) ?? nil
         metOn = (try? c.decodeIfPresent(Date.self, forKey: .metOn)) ?? nil
         connectedOn = (try? c.decodeIfPresent(Date.self, forKey: .connectedOn)) ?? nil
+        introducedBy = (try? c.decodeIfPresent(UUID.self, forKey: .introducedBy)) ?? nil
     }
 
     /// "From Gmail", "From your website"…

@@ -77,6 +77,7 @@ FILES = [
     (f"{APP_NAME}/Views/TodayDashboard.swift",            f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/ProjectsView.swift",              f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/ProjectWall.swift",               f"{APP_NAME}/Views"),
+    (f"{APP_NAME}/Views/ClientsView.swift",               f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/ProjectSummary.swift",            f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/TopBar.swift",                    f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Services/ProjectCover.swift",           f"{APP_NAME}/Services"),
@@ -93,9 +94,11 @@ FILES = [
     (f"{APP_NAME}/Views/LibraryFolderView.swift",         f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/LibraryDriveView.swift",          f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/LibraryShootsView.swift",         f"{APP_NAME}/Views"),
+    (f"{APP_NAME}/Views/LibraryNASView.swift",            f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/LibraryMapView.swift",            f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Services/LibraryIndex.swift",           f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Services/FileFacts.swift",              f"{APP_NAME}/Services"),
+    (f"{APP_NAME}/Services/SpotlightFacts.swift",         f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Views/SiteImportView.swift",            f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/TourView.swift",                  f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Services/SiteImporter.swift",           f"{APP_NAME}/Services"),
@@ -137,6 +140,7 @@ FILES = [
     (f"{APP_NAME}/Services/PeopleImport.swift",           f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Services/CardReader.swift",             f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Views/PeopleView.swift",                f"{APP_NAME}/Views"),
+    (f"{APP_NAME}/Views/PersonPage.swift",                f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/PeopleBringInViews.swift",        f"{APP_NAME}/Views"),
 ]
 

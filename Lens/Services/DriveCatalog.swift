@@ -26,10 +26,34 @@ struct CatalogDrive: Codable, Identifiable, Hashable {
     /// Where the drive was last plugged in ("/Volumes/Footage SSD"), so a project's footage folder
     /// can be matched to it while it sits in the drawer. Optional so older saved lists still load.
     var mountPath: String? = nil
+    /// Where the drive is kept when it's unplugged ("Blue box, top shelf"), as she typed it.
+    var whereItLives: String? = nil
 
     var isPhotos: Bool { source == "photos" }
     var isWebsite: Bool { source == "web" }
     var fractionUsed: Double { total > 0 ? Double(max(0, total - free)) / Double(total) : 0 }
+}
+
+/// How far Lens is with reading a drive, shown on its tile and at the top of the Library.
+struct DriveRead: Equatable {
+    enum Stage: Equatable { case listing, details, done, stopped }
+    var stage: Stage
+    var found = 0
+    var done = 0
+    var total = 0
+    /// True when this read had files to list or read (so "Safe to unplug" is news worth showing).
+    var didWork = false
+
+    var busy: Bool { stage == .listing || stage == .details }
+
+    var line: String {
+        switch stage {
+        case .listing: return found > 0 ? "Listing files: \(found.formatted()) found" : "Listing files…"
+        case .details: return "Reading details: \(done.formatted()) of \(total.formatted())"
+        case .done: return "Done. Safe to unplug."
+        case .stopped: return "Unplugged partway. Lens picks up where it left off next time."
+        }
+    }
 }
 
 /// One folder that matched a search, with the files in it that matched.
@@ -89,6 +113,9 @@ final class CatalogWriter {
     }
 
     private var sessions: [String: Session] = [:]
+    /// Told how many files have been listed so far, every few hundred.
+    var onProgress: ((Int) -> Void)?
+    private var listed = 0
     /// Only the Mac scan writes the Mac's list, so a footage folder on the Mac can't replace it.
     private let includeMac: Bool
 
@@ -118,6 +145,17 @@ final class CatalogWriter {
         case .project: session.project += 1
         }
         if session.buffer.count > 256 * 1024 { flush(session) }
+        listed += 1
+        if listed % 250 == 0 { onProgress?(listed) }
+    }
+
+    /// Throws the half-made lists away (the drive was pulled out mid-way), keeping the last full ones.
+    func discard() {
+        for session in sessions.values {
+            try? session.handle.close()
+            try? FileManager.default.removeItem(at: session.tempURL)
+        }
+        sessions.removeAll()
     }
 
     private func flush(_ session: Session) {
@@ -159,6 +197,8 @@ final class DriveCatalog: ObservableObject {
     @Published private(set) var newDrive: URL?
     @Published private(set) var macScanning = false
     @Published private(set) var photosReading = false
+    /// Drives being read right now (or just finished), by drive ID.
+    @Published private(set) var reading: [String: DriveRead] = [:]
     /// She said no to Photos access (it can be turned on in System Settings).
     @Published private(set) var photosRefused = PhotosLibrary.refused
     /// Called when a drive Lens already knows is plugged back in, so it can be read again.
@@ -252,6 +292,13 @@ final class DriveCatalog: ObservableObject {
 
     func dismissNewDrive() { newDrive = nil }
 
+    func setWhereItLives(_ id: String, _ text: String) {
+        guard let i = drives.firstIndex(where: { $0.id == id }) else { return }
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        drives[i].whereItLives = clean.isEmpty ? nil : text
+        save()
+    }
+
     func rename(_ id: String, to name: String) {
         guard let i = drives.firstIndex(where: { $0.id == id }) else { return }
         drives[i].name = name
@@ -272,6 +319,7 @@ final class DriveCatalog: ObservableObject {
             if let i = drives.firstIndex(where: { $0.id == drive.id }) {
                 drive.name = drives[i].name
                 if drive.mountPath == nil { drive.mountPath = drives[i].mountPath }
+                if drive.whereItLives == nil { drive.whereItLives = drives[i].whereItLives }
                 drives[i] = drive
             } else {
                 drives.append(drive)
@@ -282,12 +330,77 @@ final class DriveCatalog: ObservableObject {
         LibraryIndex.shared.catalogChanged()
     }
 
+    /// Reads a whole outside drive: first the list of its photos and videos, then when, where and
+    /// on what camera each was taken. Read-only; nothing on the drive is moved or changed. Progress
+    /// shows on the drive's tile and at the top of the Library until it says it's safe to unplug.
+    func read(_ url: URL) {
+        guard let info = Self.volume(for: url), !info.drive.isMac else { return }
+        let id = info.drive.id
+        guard reading[id]?.busy != true else { return }
+        reading[id] = DriveRead(stage: .listing, didWork: true)
+        let root = URL(fileURLWithPath: info.root)
+        Task.detached(priority: .userInitiated) {
+            let writer = CatalogWriter()
+            writer.onProgress = { count in
+                Task { @MainActor in DriveCatalog.shared.reading[id]?.found = count }
+            }
+            _ = FileScanner.scan(roots: [root], catalog: writer)
+            // Pulled out mid-way: keep the last full list rather than half of one.
+            guard FileManager.default.fileExists(atPath: root.path) else {
+                writer.discard()
+                await MainActor.run { DriveCatalog.shared.reading[id]?.stage = .stopped }
+                return
+            }
+            let updated = writer.finish()
+            await MainActor.run {
+                DriveCatalog.shared.merge(updated)
+                DriveCatalog.shared.reading[id]?.stage = .details
+                DriveCatalog.shared.readFacts(for: updated)
+            }
+        }
+    }
+
+    /// Reads again every drive Lens already knows that's plugged in now (when Lens opens). Only new
+    /// or changed files are read in full; a drive it hasn't met waits for her to add it.
+    func readKnownPlugged() {
+        let known = Set(outside.map(\.id))
+        for (id, url) in mounted where known.contains(id) { read(url) }
+    }
+
     /// Reads camera, date and place for each drive's photos and videos in the background, so the
-    /// Library can sort by them. `known` holds videos a scan already read, by full path.
-    func readFacts(for updated: [CatalogDrive], known: [String: MediaFile] = [:]) {
+    /// Library can sort by them. Files already read are skipped. If the drive is already being
+    /// read, that read goes round again to pick up the newest list.
+    func readFacts(for updated: [CatalogDrive]) {
         for drive in updated {
             guard let base = base(of: drive) else { continue }
-            Task.detached(priority: .utility) { await FileFacts.update(drive: drive, base: base, known: known) }
+            let id = drive.id
+            // Her Mac has its own "Looking…"; progress is for the drives she plugs in and out.
+            let shown = !drive.isMac && !drive.isPhotos && !drive.isWebsite
+            Task.detached(priority: .utility) {
+                await FileFacts.update(drive: drive, base: base, progress: { done, total in
+                    guard shown else { return }
+                    await MainActor.run {
+                        let catalog = DriveCatalog.shared
+                        // A new list is being made: wait for it rather than report on the old one.
+                        if catalog.reading[id]?.stage == .listing { return }
+                        var state = catalog.reading[id] ?? DriveRead(stage: .details)
+                        if done < total { state.didWork = true }
+                        state.stage = .details
+                        state.done = done
+                        state.total = total
+                        catalog.reading[id] = state
+                    }
+                }, finished: { outcome in
+                    guard shown else { return }
+                    await MainActor.run {
+                        let catalog = DriveCatalog.shared
+                        if catalog.reading[id]?.stage == .listing { return }
+                        var state = catalog.reading[id] ?? DriveRead(stage: .done)
+                        state.stage = outcome == .done ? .done : .stopped
+                        catalog.reading[id] = state
+                    }
+                })
+            }
         }
     }
 

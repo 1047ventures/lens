@@ -82,6 +82,9 @@ final class Navigator: ObservableObject {
     weak var projects: ProjectStore?
 
     func open(_ section: SidebarSection) {
+        // Going to a section from the top bar starts fresh: no way back to collect, and Projects opens on the list.
+        trail = []
+        if section == .projects || section == .pipeline { clientKey = nil }
         self.section = section == .pipeline ? .projects : section
         if section == .pipeline { projectID = nil }
     }
@@ -107,9 +110,75 @@ final class Navigator: ObservableObject {
     }
 
     func openPerson(_ id: UUID) {
+        leaveMark()
         personID = id
         section = .people
     }
+
+    // MARK: Clients and the way back
+
+    /// The client whose page is open in Projects (`ClientBook.key` of their name).
+    @Published var clientKey: String?
+
+    /// A page she can come back to: a client, a project or a person.
+    enum Place: Equatable {
+        case client(String)
+        case project(UUID)
+        case person(UUID)
+    }
+
+    /// Where she came from, newest last, so following a person or a client never loses her place.
+    @Published private(set) var trail: [Place] = []
+
+    /// The page showing now, when it's a client, a project or a person.
+    var here: Place? {
+        switch section {
+        case .people: return personID.map(Place.person)
+        case .projects:
+            if let projectID { return .project(projectID) }
+            return clientKey.map(Place.client)
+        default: return nil
+        }
+    }
+
+    /// Remembers the page she's on before she follows a link to another one.
+    private func leaveMark() {
+        guard let here, trail.last != here else { return }
+        trail.append(here)
+        if trail.count > 30 { trail.removeFirst(trail.count - 30) }
+    }
+
+    func openClient(_ name: String) {
+        let key = ClientBook.key(name)
+        guard !key.isEmpty else { return }
+        leaveMark()
+        clientKey = key
+        projectID = nil
+        section = .projects
+    }
+
+    /// The page she was on before this one.
+    var backPlace: Place? { trail.last }
+
+    /// Back to the page she was on before.
+    func goBack() {
+        guard let place = trail.popLast() else { return }
+        switch place {
+        case .client(let key):
+            clientKey = key
+            projectID = nil
+            section = .projects
+        case .project(let id):
+            projectID = id
+            section = .projects
+        case .person(let id):
+            personID = id
+            section = .people
+        }
+    }
+
+    /// Back to a list (All projects, All people): the trail starts fresh.
+    func clearTrail() { trail = [] }
 
     /// A Library page to open when the Library next shows, like one shoot's photos and videos.
     @Published var footageRoute: FootageRoute?
@@ -128,6 +197,7 @@ final class Navigator: ObservableObject {
     }
 
     func openProject(_ id: UUID) {
+        leaveMark()
         projectID = id
         section = .projects
     }
@@ -197,15 +267,17 @@ struct ContentView: View {
                         .transition(.opacity)
                 }
             }
+            // Ask Lens floats over the page, which stays usable behind it.
+            .overlay {
+                if navigator.askOpen { AskLensFloat().transition(.opacity) }
+            }
+            .animation(.easeOut(duration: 0.15), value: navigator.askOpen)
             .overlay {
                 if navigator.findOpen { FindBar().transition(.opacity) }
             }
-            .overlay(alignment: .bottomTrailing) {
+            // The tour steps aside to the left while Ask Lens is open in its corner.
+            .overlay(alignment: navigator.askOpen ? .bottomLeading : .bottomTrailing) {
                 if navigator.touring { TourCard().transition(.opacity) }
-            }
-            .inspector(isPresented: $navigator.askOpen) {
-                AskLensView()
-                    .inspectorColumnWidth(min: 320, ideal: 380, max: 560)
             }
             .toolbar {
                 ToolbarItem(placement: .navigation) {
@@ -356,13 +428,14 @@ struct ContentView: View {
             // First time Lens opens, show the tour.
             if !UserDefaults.standard.bool(forKey: "tourSeen") { navigator.startTour() }
             Updater.shared.start()
-            // A drive Lens knows gets read again whenever it's plugged back in.
+            // A drive Lens knows gets read again whenever it's plugged back in (new files only; the
+            // rest is remembered). Looking for space to free up waits until she asks.
             DriveCatalog.shared.onKnownDrivePlugged = { [weak viewModel] url in
                 guard let viewModel else { return }
                 if !viewModel.roots.contains(where: { $0.path.hasPrefix(url.path) }) { viewModel.addRoot(url) }
-                viewModel.scan()
+                DriveCatalog.shared.read(url)
             }
-            if !viewModel.pluggedRoots.isEmpty && !viewModel.hasScanned { viewModel.scan() }
+            DriveCatalog.shared.readKnownPlugged()
         }
         // After every scan (including the rescan an undo triggers), notice footage that came back from the server.
         // Once Google is connected, look at email straight away rather than waiting for the hourly check.

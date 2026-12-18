@@ -47,6 +47,20 @@ A privacy check on every pull request blocks email addresses and a private list 
 - Zoom notes: `Services/ZoomAPI.swift` (Zoom sign-in, read-only API), `Services/ZoomNotes.swift` (sync and
   matching, Gmail fallback), `Views/MeetingNotesView.swift`. Setting up Zoom on Emma's Mac: `ZOOM-SETUP.md`.
 
+## Roadmap page
+- The plan lives in `ROADMAP.md` (Now, Up next, In the queue, Long-term vision, Needs you, Tech debt, Milestones,
+  and the parts of Lens), its only home. The history of what shipped comes from `WhatsNew.notes`. When work starts,
+  moves or ships, update `ROADMAP.md` in the same pull request, and file new items under a part with `@area`.
+- Skelly and Emma read it all on one shared page, "Lens build log & roadmap"
+  (https://claude.ai/artifact/6B1UHEnEQyAD85KRASVuKb, artifact `29e36bbd-77c7-41d1-a90c-f28b65acfa16`).
+  An hourly task on Skelly's Mac rebuilds it from GitHub's main branch (`python3 scripts/journey.py --from-github`)
+  and updates the page when something changed, so merged changes show up within the hour. Nothing to do by hand.
+  The design is `scripts/journey.html`; the builder is `scripts/journey.py`.
+- The approved redesign (Projects at a glance, the board, one project, one person, the phone) is a design canvas,
+  "Lens redesign: Projects, People, phone" (https://claude.ai/artifact/BiCtX5pHK5P4DZqBMhhka7, artifact
+  `56bc3523-0d33-48eb-af88-d5bb54db384c`), made-up sample data. When Emma asks about the new look or her artifacts,
+  link both pages in the chat. Read them with the artifacts tools (`read_artifact`, `list_files`), never a web fetch.
+
 ## Working from Emma's Mac
 Emma can change Lens herself with Claude Code. When the person at the keyboard is Emma (not Skelly):
 - Work on a new branch named `emma/<short-topic>`, never on `main`. Pull `main` first.
