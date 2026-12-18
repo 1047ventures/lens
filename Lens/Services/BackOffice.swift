@@ -552,7 +552,11 @@ final class BackOffice: ObservableObject {
             if let thread, thread.lastDate > d.lastTouch, !wroteLast(thread) { continue }   // they answered
             let quoteOut = d.stage == .proposalOut || d.stage == .talking
             let kind: Outreach.Kind
-            if quoteOut && (4..<21).contains(days) { kind = .proposalFollowUp }
+            // A relationship gets a gentle check-in now and then, never a quote follow-up.
+            if d.isRelationship {
+                guard (Deal.checkInAfterDays..<180).contains(days) else { continue }
+                kind = .quietLead
+            } else if quoteOut && (4..<21).contains(days) { kind = .proposalFollowUp }
             else if quoteOut && (21..<120).contains(days) { kind = .quietLead }
             else if d.stage == .inquiry, (10..<120).contains(days), let thread, wroteLast(thread) { kind = .quietLead }
             else { continue }
@@ -651,7 +655,9 @@ final class BackOffice: ObservableObject {
     }
 
     private func dealFacts(_ d: Deal) -> [String] {
-        var out = ["Quote: \(d.title), for \(d.client). Stage: \(d.stage.label)."]
+        var out = d.isRelationship
+            ? ["A relationship she's building with \(d.client) (\(d.title)), not a job she has quoted. Keep the check-in warm and personal, with no talk of quotes or prices."]
+            : ["Quote: \(d.title), for \(d.client). Stage: \(d.stage.label)."]
         if let date = d.eventDate { out.append("Their date: \(date.formatted(date: .long, time: .omitted)).") }
         if !d.location.isEmpty { out.append("Where: \(d.location).") }
         if let o = d.chosenOption ?? d.options.first, !o.pitch.isEmpty { out.append("What she offered: \(o.pitch)") }

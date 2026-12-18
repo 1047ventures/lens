@@ -105,7 +105,7 @@ struct ProjectBooks {
         let mine = money.txns.filter { $0.projectID == project.id }
         let dealPrice = deals.deals.first { $0.projectID == project.id }.flatMap { deals.value(of: $0) }
         return ProjectBooks(
-            price: project.price ?? dealPrice,
+            price: project.isRelationship ? nil : project.price ?? dealPrice,
             received: mine.filter { $0.amount > 0 && $0.category.group == .income }.reduce(0) { $0 + $1.amount },
             expenses: MoneyStore.expenses(in: mine),
             hours: project.totalHours)

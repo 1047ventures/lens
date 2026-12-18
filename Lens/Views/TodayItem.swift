@@ -64,7 +64,7 @@ extension TodayItem {
             }
         }
 
-        for deal in deals.open where deal.stage == .inquiry {
+        for deal in deals.open where deal.stage == .inquiry && !deal.isRelationship {
             guard let due = deal.proposalDue, due < Date().addingTimeInterval(36 * 3600) else { continue }
             let late = due < Date()
             result.append(TodayItem(tone: late ? .overdue : .soon,
@@ -75,6 +75,12 @@ extension TodayItem {
         }
 
         for deal in deals.open.filter({ $0.isStale && !($0.stage == .inquiry && $0.proposalDue != nil) }).sorted(by: { (deals.value(of: $0) ?? 0) > (deals.value(of: $1) ?? 0) }) {
+            if deal.isRelationship {
+                result.append(TodayItem(tone: .neutral, kicker: "Time to check in", title: deal.title,
+                                   detail: DealCard.nextMove(deal),
+                                   actionTitle: "Open project", projectID: deal.projectID) { navigator.openDeal(deal.id) })
+                continue
+            }
             result.append(TodayItem(tone: .soon, kicker: "\(deal.stage.label) · \(deals.valueText(of: deal))", title: deal.title,
                                detail: DealCard.nextMove(deal),
                                actionTitle: "Open project", projectID: deal.projectID) { navigator.openDeal(deal.id) })

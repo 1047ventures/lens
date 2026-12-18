@@ -422,7 +422,7 @@ struct ProposalBuilderView: View {
         if deal.options.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 Text("No scope yet.").font(Theme.font(size: 14)).foregroundStyle(Theme.text3)
-                Button("Start from a one-day shoot") { edit { $0.options = [.starter()] } }.buttonStyle(PrimaryButtonStyle())
+                Button("Start from a one-day shoot") { edit { $0.options = [.starter()]; $0.noPrice = nil } }.buttonStyle(PrimaryButtonStyle())
             }
             .panel()
         } else {
@@ -439,7 +439,7 @@ struct ProposalBuilderView: View {
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(deal.options) { option in
                             OptionColumn(dealID: dealID, optionID: option.id, isSelected: false,
-                                         isChosen: deal.chosenOptionID == option.id, canRemove: deal.options.count > 1) {}
+                                         isChosen: deal.chosenOptionID == option.id, canRemove: true) {}
                         }
                     }
                 }

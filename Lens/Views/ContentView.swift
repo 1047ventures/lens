@@ -222,6 +222,7 @@ struct ContentView: View {
     @State private var morning: [TodayItem]?
     @ObservedObject private var appearance = Appearance.shared
     @ObservedObject private var updater = Updater.shared
+    @ObservedObject private var askVoice = VoiceInput.askLens
 
     /// Once a day, at launch: a few cards for what needs her. Nothing to do, nothing shown.
     private func startMorning() {
@@ -243,7 +244,9 @@ struct ContentView: View {
         // No sidebar: the bar across the top gets her everywhere, and the page gets the whole width.
         VStack(spacing: 0) {
             UpdateBanner()
-            Group {
+            // One container (not a Group, which would rebuild the overlays with every page) so Ask Lens
+            // and its microphone stay put while she moves between pages.
+            ZStack(alignment: .topLeading) {
                 switch navigator.section ?? .today {
                 case .today: TodayView()
                 case .pipeline: ProjectsView()
@@ -320,8 +323,14 @@ struct ContentView: View {
                     } label: {
                         // Words, not just an icon, so it's obvious what it does.
                         HStack(spacing: 6) {
-                            Image(systemName: "sparkles")
-                            Text("Ask Lens").fontWeight(.semibold)
+                            if askVoice.listening {
+                                // Still listening, even with the panel closed: a tap opens it to stop.
+                                Image(systemName: "waveform").foregroundStyle(Theme.coral)
+                                    .symbolEffect(.variableColor.iterative, isActive: true)
+                            } else {
+                                Image(systemName: "sparkles")
+                            }
+                            Text(askVoice.listening ? "Listening" : "Ask Lens").fontWeight(.semibold)
                         }
                         .font(Theme.font(size: 13))
                         .padding(.horizontal, 12)

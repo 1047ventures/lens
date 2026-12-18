@@ -26,14 +26,16 @@ struct ProjectMoneyCard: View {
     var openMore: (() -> Void)? = nil
     @EnvironmentObject private var money: MoneyStore
     @EnvironmentObject private var deals: DealStore
+    @EnvironmentObject private var projects: ProjectStore
     @State private var fixing = false
+    @State private var pricing = false
 
     var body: some View {
         // Only the invoices and payments on this project count, never others for the same client.
         let invoices = money.receivables.filter { $0.projectID == project.id }
         let invoiced = invoices.reduce(0) { $0 + $1.amount }
         let paid = books.received
-        let quoted: Double? = project.stage == .lead ? deals.quote(for: project).flatMap { deals.value(of: $0) } ?? books.price : books.price
+        let quoted: Double? = project.stage == .lead ? deals.quotedValue(for: project) : books.price
         let total = max(quoted ?? 0, invoiced, paid)
         let owed = project.stage == .lead ? 0 : max(0, (quoted ?? invoiced) - paid)
         let open = invoices.filter { money.openBalance($0) > 0.005 }.sorted { $0.due < $1.due }
@@ -69,7 +71,8 @@ struct ProjectMoneyCard: View {
             .frame(height: 10)
             .accessibilityLabel("\(Money.short(paid)) paid of \(Money.short(total))")
             HStack(alignment: .top, spacing: 8) {
-                figure(project.stage == .lead ? "Quoting" : "Price", quoted.map { Money.short($0) } ?? "Not set")
+                figure(project.stage == .lead ? "Quoting" : "Price",
+                       project.isRelationship ? "No quote" : quoted.map { Money.short($0) } ?? "Not set")
                 figure("Invoiced", Money.short(invoiced))
                 figure("Paid", Money.short(paid))
             }
@@ -77,6 +80,9 @@ struct ProjectMoneyCard: View {
                 Text("The invoices here add up to more than the price. If some are for another project, move them.")
                     .font(Theme.font(size: 12)).foregroundStyle(Theme.amber)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if pricing && !project.isRelationship {
+                ProjectPriceEditor(project: project, size: 18)
             }
             Spacer(minLength: 0)
             HStack(spacing: 12) {
@@ -86,6 +92,23 @@ struct ProjectMoneyCard: View {
                         .font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.teal)
                 }
                 Spacer(minLength: 0)
+                if project.stage == .lead {
+                    Button(project.isRelationship ? "Quote it" : "Relationship") {
+                        deals.setRelationship(!project.isRelationship, for: project.id, projects: projects)
+                        pricing = false
+                    }
+                    .buttonStyle(.plain)
+                    .font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Palette.violet)
+                    .help(project.isRelationship
+                          ? "Make this a job to quote again"
+                          : "A connection you're building, not a job to quote. The price goes, it isn't counted in your quotes, and Lens reminds you to check in now and then.")
+                }
+                if !project.isRelationship {
+                    Button(pricing ? "Done" : "Price") { pricing.toggle() }
+                        .buttonStyle(.plain)
+                        .font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.teal)
+                        .help("Change or clear the price")
+                }
                 Button("Fix") { fixing = true }
                     .buttonStyle(.plain)
                     .font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.teal)
@@ -97,6 +120,7 @@ struct ProjectMoneyCard: View {
     }
 
     private func headline(quoted: Double?, paid: Double, owed: Double) -> String {
+        if project.isRelationship { return "Relationship" }
         if project.stage == .lead { return quoted.map { Money.short($0) + " quoted" } ?? "No price yet" }
         if owed > 0.5 { return Money.short(owed) + " owed" }
         if let quoted, quoted > 0, paid >= quoted - 0.5 { return "All paid" }

@@ -224,6 +224,11 @@ struct ProjectEditor: View {
     @State private var folderPath: String?
     @State private var keywords = ""
     @State private var priceText = ""
+    /// The price as it showed when the sheet opened, so an untouched price is left alone.
+    @State private var shownPriceText = ""
+    @EnvironmentObject private var deals: DealStore
+    @EnvironmentObject private var projects: ProjectStore
+    @EnvironmentObject private var money: MoneyStore
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -241,7 +246,9 @@ struct ProjectEditor: View {
                 TextField("Location", text: $location)
                 TextField("Keywords", text: $keywords, prompt: Text("CU, documentary"))
                     .help("Words that show a Zoom call or email is about this project, separated by commas")
-                TextField("Price", text: $priceText, prompt: Text("Leave empty to use the quote's price"))
+                if (initial ?? prefill)?.isRelationship != true {
+                    TextField("Price", text: $priceText, prompt: Text("Leave empty for no price"))
+                }
                 Toggle("Has a shoot date", isOn: $hasDate)
                 if hasDate {
                     DatePicker("Shoot date", selection: $shootDate)
@@ -289,7 +296,9 @@ struct ProjectEditor: View {
         stage = initial.stage
         folderPath = initial.folderPath
         keywords = (initial.keywords ?? []).joined(separator: ", ")
-        priceText = initial.price.map { String(Int($0.rounded())) } ?? ""
+        let shown = self.initial.map { ProjectBooks.make($0, money: money, deals: deals).price } ?? initial.price
+        priceText = shown.map { String(Int($0.rounded())) } ?? ""
+        shownPriceText = priceText
     }
 
     private func chooseFolder() {
@@ -313,9 +322,13 @@ struct ProjectEditor: View {
         project.folderPath = folderPath
         let words = keywords.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         project.keywords = words.isEmpty ? nil : words
-        project.price = MoneyStore.parseAmount(priceText).flatMap { $0 > 0 ? $0 : nil }
+        let priceChanged = priceText.trimmingCharacters(in: .whitespaces) != shownPriceText
+        let newPrice = MoneyStore.parseAmount(priceText).flatMap { $0 > 0 ? $0 : nil }
+        if initial == nil || priceChanged { project.price = newPrice }
         if stageChanged { project.events.append(ProjectEvent(text: "Moved to \(stage.label)")) }
         onSave(project)
+        // A changed or cleared price goes on the project's quote too, so the proposal doesn't put the old one back.
+        if let id = initial?.id, priceChanged { deals.setPrice(newPrice, for: id, projects: projects) }
         dismiss()
     }
 }

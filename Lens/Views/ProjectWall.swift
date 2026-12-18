@@ -175,7 +175,7 @@ struct ProjectWall: View {
     private func title(for step: ProjectStage, _ items: [Project]) -> String {
         var t = step.label
         if step == .lead {
-            let total = items.compactMap { deals.quote(for: $0).flatMap { deals.value(of: $0) } }.reduce(0, +)
+            let total = items.compactMap { deals.quotedValue(for: $0) }.reduce(0, +)
             if total > 0 { t += " · up to \(Money.short(total))" }
         }
         return t
@@ -352,7 +352,7 @@ struct ProjectTile: View {
     /// The quote's value at Quoting, otherwise the price.
     private var worth: String? {
         if lostOne { return nil }
-        if project.stage == .lead, let q = deals.quote(for: project), deals.value(of: q) != nil { return deals.valueText(of: q) }
+        if project.stage == .lead, let text = deals.quotedText(for: project) { return text }
         let books = ProjectBooks.make(project, money: money, deals: deals)
         return books.price.map { Money.short($0) }
     }
@@ -566,7 +566,7 @@ private struct BoardCard: View {
 
     /// What a project is worth on the board: the quote while quoting, otherwise the price.
     @MainActor static func value(_ p: Project, deals: DealStore, money: MoneyStore) -> Double? {
-        if p.stage == .lead { return deals.quote(for: p).flatMap { deals.value(of: $0) } }
+        if p.stage == .lead { return deals.quotedValue(for: p) }
         return ProjectBooks.make(p, money: money, deals: deals).price
     }
 
@@ -637,7 +637,7 @@ private struct BoardCard: View {
 
     /// "$4,500", or "$2,750 owed" once it's delivered and not all paid.
     private var amount: String? {
-        if project.stage == .lead, let q = deals.quote(for: project), deals.value(of: q) != nil { return deals.valueText(of: q) }
+        if project.stage == .lead, let text = deals.quotedText(for: project) { return text }
         let books = ProjectBooks.make(project, money: money, deals: deals)
         guard let price = books.price else { return nil }
         if project.stage.order >= ProjectStage.delivered.order {
