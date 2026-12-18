@@ -81,7 +81,8 @@ struct TodayNumbers {
 
         let active = projects.active
         // Every open quote is a project at Quoting, so each step just counts its projects.
-        funnel = ProjectStage.allCases.filter { $0 != .archived }.map { stage in
+        // Ongoing retainer only shows once there's one.
+        funnel = ProjectStage.allCases.filter { $0 != .archived && ($0 != .retainer || active.contains { $0.stage == .retainer }) }.map { stage in
             let here = active.filter { $0.stage == stage }
             let value = here.compactMap { p in
                 stage == .lead ? deals.quote(for: p).flatMap { deals.value(of: $0) } ?? ProjectBooks.make(p, money: money, deals: deals).base
@@ -546,6 +547,7 @@ struct StageFunnel: View {
                         Text(Self.name(step.stage))
                             .font(Theme.font(size: 12, weight: .semibold))
                             .foregroundStyle(step.count > 0 ? step.stage.color : Theme.muted)
+                            .lineLimit(1).minimumScaleFactor(0.75)
                             .frame(width: 88, alignment: .leading)
                         GeometryReader { geo in
                             let w = step.count == 0 ? 6 : max(10, geo.size.width * CGFloat(step.count) / CGFloat(maxCount))

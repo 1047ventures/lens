@@ -53,6 +53,7 @@ Never put client names, people or prices here: this repo is public.
 - [Releases] A release can stall: Once GitHub had no Mac free to build an update, and it needed a manual re-run. Releases should notice and retry. @basics
 - [Untested] Email and Outreach on real Gmail: Built and checked with sample mail only. @inbox
 - [Follow-up] No link to the NAS page from the Drives list yet: The Drives list was being changed by another piece of work at the time. (#102) @library
+- [Untested] Payments and retainers from Ask Lens: Moving, fixing and removing payments, and the Ongoing retainer step, were checked with sample data only. (#108) @money
 - [Untested] Big libraries: The new Library hasn't been checked with more than 3 drives, or in the Studio look. @library
 
 ## Milestones

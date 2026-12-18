@@ -223,7 +223,11 @@ struct ClientCard: View {
                         .padding(.horizontal, 10).padding(.vertical, 3)
                         .background(Capsule().fill(lit ? onLit.opacity(0.22) : p.stage.color.opacity(0.14)))
                 }
-                StepBar(stage: p.stage, fill: lit ? onLit : p.stage.color, rest: lit ? onLit.opacity(0.25) : Theme.track, height: 6)
+                if p.stage == .retainer, let r = p.retainer {
+                    RetainerBadge(retainer: r, ink: lit ? onLit : nil)
+                } else {
+                    StepBar(stage: p.stage, fill: lit ? onLit : p.stage.color, rest: lit ? onLit.opacity(0.25) : Theme.track, height: 6)
+                }
                 HStack(alignment: .firstTextBaseline) {
                     Text(nextLine(p, attention))
                         .font(Theme.font(size: 13, weight: flagged ? .bold : .regular))
@@ -279,6 +283,7 @@ struct ClientCard: View {
     private func nextLine(_ p: Project, _ a: Attention?) -> String {
         if let a, a.urgent { return a.why }
         if p.stage == .lead, let q = deals.quote(for: p), q.stage.isOpen { return DealCard.nextMove(q) }
+        if p.stage == .retainer, let d = p.retainer?.nextSession { return "Next session " + SimpleProject.when(d) }
         if let k = p.nextKeyDate {
             let w = SimpleProject.when(k.date)
             let time = k.hasTime == true ? ", " + k.date.formatted(date: .omitted, time: .shortened) : ""
@@ -292,6 +297,11 @@ struct ClientCard: View {
         if p.stage == .lead {
             guard let q = deals.quote(for: p), deals.value(of: q) != nil else { return nil }
             return deals.valueText(of: q) + " quoted"
+        }
+        if p.stage == .retainer, let price = p.roundPrice, price > 0 {
+            let paid = ProjectBooks.roundPaid(p, money: money)
+            if paid >= price - 0.5 { return Money.short(price) + " paid" }
+            return paid > 0.5 ? "\(Money.short(paid)) of \(Money.short(price)) paid" : "\(Money.short(price)) \(p.retainer?.cadence.per ?? "")"
         }
         let books = ProjectBooks.make(p, money: money, deals: deals)
         guard let price = books.price, price > 0 else { return books.received > 0 ? Money.short(books.received) + " in" : nil }

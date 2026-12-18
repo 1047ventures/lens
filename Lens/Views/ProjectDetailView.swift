@@ -44,6 +44,9 @@ struct ProjectDetailView: View {
                         topBar
                         header
                         topRow
+                        if project.stage == .retainer || !(project.retainer?.rounds ?? []).isEmpty {
+                            ProjectRetainerCard(project: project)
+                        }
                         if appearance.simple { simpleBelow } else { everythingBelow }
                     }
                     .padding(.horizontal, 44)
@@ -219,6 +222,7 @@ struct ProjectDetailView: View {
         if let a = WallAttention.check(project, deals: deals, money: money), a.urgent { return a.sentence }
         var line = SimpleProject.nextLine(project)
         if project.stage == .lead, let quote, quote.stage.isOpen { line = DealCard.nextMove(quote) + "." }
+        if project.stage == .retainer { return line }
         if project.stage == .delivered,
            let due = money.receivables.filter({ $0.projectID == project.id && $0.paidOn == nil }).map(\.due).min() {
             line = "Delivered. The final payment is due \(SimpleProject.when(due))."
@@ -271,6 +275,14 @@ struct ProjectDetailView: View {
                 Button("Reopen") { deals.reopen(quote, projects: projects) }.buttonStyle(OnDarkButtonStyle())
                     .help("They came back: put it back at Quoting")
             }
+        case .retainer:
+            Button("Finish this round") {
+                guard var p = projects.project(id: project.id) else { return }
+                p.finishRound(paid: ProjectBooks.roundPaid(p, money: money))
+                projects.update(p)
+            }
+            .buttonStyle(OnDarkButtonStyle())
+            .help("Keep this round in the history with its price and payment, and move the next session on")
         case .revisions:
             Button("Changes sent, mark as paid") { projects.setStage(.paid, for: project) }.buttonStyle(OnDarkButtonStyle())
         case .shoot:
@@ -299,6 +311,9 @@ struct ProjectDetailView: View {
             }
             if project.stage == .delivered {
                 Button("They want changes") { projects.setStage(.revisions, for: project) }
+            }
+            if project.stage == .paid || project.stage == .delivered {
+                Button("Make it an ongoing retainer") { projects.setStage(.retainer, for: project) }
             }
             if project.stage == .edit, project.folderURL == nil {
                 Button("Choose the footage folder…") { chooseFolder() }

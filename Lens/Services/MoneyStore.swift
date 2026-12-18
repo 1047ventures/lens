@@ -373,7 +373,7 @@ final class MoneyStore: ObservableObject {
     /// Folds together lines that are clearly one payment: each has no other possible match, and they're
     /// within a week of each other. Anything less certain is left for her to say (`possibleSamePayments`).
     @discardableResult
-    private func linkSamePayments() -> Bool {
+    fileprivate func linkSamePayments() -> Bool {
         let counted = txns.filter { $0.projectID != nil && $0.amount > 0 && $0.category.group == .income }
         var changed = false
         for (_, list) in Dictionary(grouping: counted, by: { $0.projectID! }) where list.count > 1 {
@@ -648,14 +648,14 @@ final class MoneyStore: ObservableObject {
     }
 
     /// The income kind for a new payment: what the project's other income is, else Other income.
-    private func incomeCategory(for projectID: UUID?) -> MoneyCategory {
+    func incomeCategory(for projectID: UUID?) -> MoneyCategory {
         guard let projectID else { return .otherIncome }
         return data.txns.first { $0.projectID == projectID && $0.amount > 0 && $0.category.group == .income }?.category ?? .otherIncome
     }
 
     /// Marks an invoice paid once its payments cover it. With `reopen`, an invoice whose payments no longer
     /// cover it is open again.
-    private func settle(_ invoiceID: UUID, reopen: Bool = false) {
+    fileprivate func settle(_ invoiceID: UUID, reopen: Bool = false) {
         guard let j = data.receivables.firstIndex(where: { $0.id == invoiceID }) else { return }
         let linked = data.txns.filter { $0.invoiceID == invoiceID && $0.amount > 0 }
         let total = linked.reduce(0) { $0 + $1.amount }
@@ -876,5 +876,101 @@ final class MoneyStore: ObservableObject {
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = .prettyPrinted
         if let raw = try? encoder.encode(data) { try? raw.write(to: DealStore.url("money.json"), options: .atomic) }
+    }
+}
+
+// MARK: - Payments changed from Ask Lens, each with Undo
+
+extension MoneyStore {
+    /// The payments and invoices on some projects as they were before a change, so Undo can put them back.
+    struct Snapshot {
+        fileprivate let txns: [Txn]
+        fileprivate let receivables: [Receivable]
+        fileprivate let removedNotes: [String]?
+    }
+
+    /// What's on these projects (and these lines, wherever they are) right now.
+    func snapshot(projects: Set<UUID>, txns ids: Set<UUID> = []) -> Snapshot {
+        let lines = data.txns.filter { t in
+            ids.contains(t.id) || t.projectID.map(projects.contains) == true || t.sameAs.map(ids.contains) == true
+        }
+        let invoices = data.receivables.filter { r in
+            r.projectID.map(projects.contains) == true || lines.contains { $0.invoiceID == r.id }
+        }
+        return Snapshot(txns: lines, receivables: invoices, removedNotes: data.removedNotes)
+    }
+
+    /// Puts back what a snapshot saw. Lines added since (`added`) go away; lines and invoices it saw are as they were.
+    func restore(_ s: Snapshot, removing added: Set<UUID> = []) {
+        data.txns.removeAll { added.contains($0.id) }
+        for t in s.txns {
+            if let i = data.txns.firstIndex(where: { $0.id == t.id }) { data.txns[i] = t } else { data.txns.append(t) }
+        }
+        for r in s.receivables {
+            if let i = data.receivables.firstIndex(where: { $0.id == r.id }) { data.receivables[i] = r }
+        }
+        data.removedNotes = s.removedNotes
+        save()
+    }
+
+    /// Every payment in on a project (folded copies left out), newest first.
+    func payments(projectID: UUID) -> [Txn] {
+        txns.filter { $0.projectID == projectID && $0.amount > 0 && [.income, .unsorted].contains($0.category.group) }
+            .sorted { $0.date > $1.date }
+    }
+
+    func txn(_ id: UUID) -> Txn? { data.txns.first { $0.id == id } }
+
+    /// A payment she told Ask Lens about. Paying an invoice on the project (by its number) when one matches,
+    /// otherwise booked on the project, using the bank line for it when it's already in the books.
+    /// Returns the payment's id, whether it was added new, and the invoice it paid.
+    func recordPayment(amount: Double, date: Date, method: String?, invoiceNumber: String?, projectID: UUID,
+                       client: String, projectName: String) -> (id: UUID, added: Bool, invoice: Receivable?)? {
+        guard amount > 0 else { return nil }
+        let number = invoiceNumber?.trimmingCharacters(in: CharacterSet(charactersIn: " #")).lowercased() ?? ""
+        let who = client.isEmpty ? "Client" : client
+        if !number.isEmpty, let r = data.receivables.first(where: {
+            $0.projectID == projectID && ($0.number ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " #")).lowercased() == number
+        }) {
+            guard let made = recordInvoicePayment(r.id, amount: amount, date: date, method: method,
+                                                  description: "\(who) paid \(r.name)", note: nil) else { return nil }
+            return (made.id, made.added, data.receivables.first { $0.id == r.id })
+        }
+        let what = number.isEmpty ? projectName : "\(projectName), invoice #\(invoiceNumber!.trimmingCharacters(in: CharacterSet(charactersIn: " #")))"
+        let made = bookPayment(amount: amount, date: date, description: "\(who) paid for \(what)", projectID: projectID,
+                               category: incomeCategory(for: projectID), note: nil, method: method)
+        let invoice = linkIfSure(made.id)
+        return (made.id, made.added, invoice)
+    }
+
+    /// Fixes a payment's amount, day or how it was paid. Its invoice is worked out again.
+    func correctPayment(_ id: UUID, amount: Double?, date: Date?, method: String?) {
+        guard let i = data.txns.firstIndex(where: { $0.id == id }) else { return }
+        if let amount, amount > 0 { data.txns[i].amount = data.txns[i].amount < 0 ? -amount : amount }
+        if let date { data.txns[i].date = date }
+        if let method, !method.isEmpty { data.txns[i].method = method }
+        if let invoice = data.txns[i].invoiceID { settle(invoice, reopen: true) }
+        linkSamePayments()
+        save()
+    }
+
+    /// A payment matched wrongly: one Lens or she added goes away (a FreshBooks one won't come back on the next
+    /// sync); a line from the bank stays in the books but comes off the project and its invoice.
+    func removePayment(_ id: UUID) {
+        guard let t = data.txns.first(where: { $0.id == id }) else { return }
+        if t.addedByHand == true, t.isFreshBooks, let note = t.note {
+            data.removedNotes = (data.removedNotes ?? []) + [note]
+        }
+        unbookPayment(id, added: true)
+    }
+
+    /// Marks an invoice paid (booking what was still open on it) or unpaid. Unpaid takes its payments off it:
+    /// the money stays on the project, so it can be moved or removed.
+    func setInvoicePaid(_ id: UUID, paid: Bool, on date: Date = Date()) {
+        guard let r = data.receivables.first(where: { $0.id == id }) else { return }
+        if paid { markInvoicePaid(r, on: date); return }
+        for t in data.txns where t.invoiceID == id { unlink(t.id) }
+        if let i = data.receivables.firstIndex(where: { $0.id == id }) { data.receivables[i].paidOn = nil }
+        save()
     }
 }

@@ -195,6 +195,9 @@ struct ProjectStageView<Footage: View>: View {
             KeyDatesCard(project: project)
             ProjectTimePanel(project: project, books: books)
             DepositCard(project: project, books: books)
+        case .retainer:
+            KeyDatesCard(project: project)
+            ProjectMoneyPanel(project: project, books: books)
         case .paid, .archived:
             ProjectMoneyPanel(project: project, books: books)
             wrapCard

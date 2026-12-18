@@ -5,14 +5,32 @@ import Foundation
 /// Each step is saved in projects.json by its number, so the numbers never change: a new step gets
 /// a new number. The order the cases are written in is the order of the steps (use `order`, not the number).
 enum ProjectStage: Int, Codable, CaseIterable, Identifiable {
-    case lead = 0, booked = 1, deposit = 7, shoot = 2, edit = 3, delivered = 4, revisions = 8, paid = 5, archived = 6
+    case lead = 0, booked = 1, deposit = 7, shoot = 2, edit = 3, delivered = 4, revisions = 8, paid = 5, retainer = 9, archived = 6
 
     var id: Int { rawValue }
 
     /// Where the step sits in the flow, from 0 (Quoting) up. Compare steps with this, never the saved number.
     var order: Int { Self.allCases.firstIndex(of: self) ?? 0 }
 
-    var previous: ProjectStage? { order > 0 ? Self.allCases[order - 1] : nil }
+    /// The step before, along the usual flow. Ongoing retainer sits to the side: nothing comes before it.
+    var previous: ProjectStage? {
+        if self == .retainer { return nil }
+        let flow = Self.flow
+        guard let i = flow.firstIndex(of: self), i > 0 else { return nil }
+        return flow[i - 1]
+    }
+
+    /// The usual flow from Quoting to Past projects. Ongoing retainer is a side step for repeat work, so it isn't in it.
+    static var flow: [ProjectStage] { allCases.filter { $0 != .retainer } }
+
+    /// "Step 5 of 8", "All steps done" or "Ongoing", for the top of a stage card.
+    var stepText: String {
+        switch self {
+        case .archived: return "All steps done"
+        case .retainer: return "Repeat work"
+        default: return "Step \(order + 1) of 8"
+        }
+    }
 
     /// The step's name everywhere in Lens, read as what's happening now.
     var label: String {
@@ -25,6 +43,7 @@ enum ProjectStage: Int, Codable, CaseIterable, Identifiable {
         case .delivered: return "Getting paid"
         case .revisions: return "Revisions"
         case .paid: return "Wrapping up"
+        case .retainer: return "Ongoing retainer"
         case .archived: return "Past projects"
         }
     }
@@ -40,6 +59,7 @@ enum ProjectStage: Int, Codable, CaseIterable, Identifiable {
         case .delivered: return "They have it, and you're waiting to be paid."
         case .revisions: return "The client came back for changes or extra edits."
         case .paid: return "Paid, and not put away on the server yet."
+        case .retainer: return "They book the same work every month or quarter. Each round keeps its own price and payment."
         case .archived: return "Done. Kept here so you can see all your past work."
         }
     }
@@ -55,6 +75,7 @@ enum ProjectStage: Int, Codable, CaseIterable, Identifiable {
         case .delivered: return "What you delivered, the invoice, and anything still owed."
         case .revisions: return "The changes they asked for, the extra editing hours, and any extra payment."
         case .paid: return "Payments in, what you kept, a testimonial, and moving the footage to the server."
+        case .retainer: return "Each round's sessions, price and payment, and the date of the next session."
         case .archived: return "Where the footage went, and the final numbers."
         }
     }
@@ -70,14 +91,22 @@ enum ProjectStage: Int, Codable, CaseIterable, Identifiable {
         case .delivered: return "Mark as delivered"
         case .revisions: return "They want changes"
         case .paid: return "Mark as paid"
+        case .retainer: return "Make it an ongoing retainer"
         case .archived: return "Move to past projects"
         }
     }
 
-    var next: ProjectStage? { order + 1 < Self.allCases.count ? Self.allCases[order + 1] : nil }
+    /// The step after, along the usual flow. An ongoing retainer ends in Past projects.
+    var next: ProjectStage? {
+        if self == .retainer { return .archived }
+        let flow = Self.flow
+        guard let i = flow.firstIndex(of: self), i + 1 < flow.count else { return nil }
+        return flow[i + 1]
+    }
 
-    /// The eight working steps, Quoting to Wrapping up (Past projects isn't a step she works in).
-    static var steps: [ProjectStage] { allCases.filter { $0 != .archived } }
+    /// The eight working steps, Quoting to Wrapping up (Past projects isn't a step she works in, and Ongoing
+    /// retainer is a side step).
+    static var steps: [ProjectStage] { allCases.filter { $0 != .archived && $0 != .retainer } }
 
     /// The step a history line is about ("Paid", "Moved to Edit", "Shoot day at…"), if any.
     static func mentioned(in text: String) -> ProjectStage? {
@@ -87,7 +116,8 @@ enum ProjectStage: Int, Codable, CaseIterable, Identifiable {
             ("deposit", .deposit), ("paid", .paid), ("deliver", .delivered), ("shot", .shoot), ("shoot", .shoot),
             ("edit", .edit), ("booked", .booked), ("lead", .lead), ("inquiry", .lead), ("archiv", .archived),
             ("quoting", .lead), ("planning", .booked), ("getting paid", .delivered), ("wrapping up", .paid), ("put away", .archived),
-            ("revision", .revisions), ("past project", .archived), ("didn't go through", .archived)
+            ("revision", .revisions), ("past project", .archived), ("didn't go through", .archived),
+            ("ongoing retainer", .retainer), ("retainer", .retainer)
         ]
         return starts.first { t.hasPrefix($0.0) }?.1
     }
@@ -284,6 +314,9 @@ struct Project: Codable, Identifiable, Hashable {
     /// What she's handing over: the film, a social cut, the stills, each with a due day and whether it's gone.
     /// Optional so older saved projects still load; nil means none added yet (see `deliverableList`).
     var deliverables: [Deliverable]?
+    /// Repeat work booked every month or quarter: how often, the next session and each finished round.
+    /// Optional so older saved projects still load; nil for a one-off job.
+    var retainer: Retainer?
 
     init(name: String, client: String = "", shootDate: Date? = nil, location: String = "",
          folderPath: String? = nil, stage: ProjectStage = .lead) {
@@ -310,6 +343,126 @@ struct Project: Codable, Identifiable, Hashable {
         guard let folderPath else { return [] }
         let prefix = folderPath.hasSuffix("/") ? folderPath : folderPath + "/"
         return all.filter { $0.path.hasPrefix(prefix) }
+    }
+}
+
+// MARK: - Ongoing retainer
+
+/// How often a retainer client books the work.
+enum RetainerCadence: String, Codable, CaseIterable, Identifiable {
+    case monthly, quarterly
+    var id: String { rawValue }
+
+    var label: String { self == .monthly ? "Monthly" : "Quarterly" }
+    /// "a month", "a quarter"
+    var per: String { self == .monthly ? "a month" : "a quarter" }
+    var months: Int { self == .monthly ? 1 : 3 }
+
+    /// A cadence saved by a newer Lens that this one doesn't know reads as Quarterly, so the file still loads.
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = RetainerCadence(rawValue: raw) ?? .quarterly
+    }
+
+    /// The start of the next month or quarter after a day.
+    func nextStart(after day: Date) -> Date {
+        let cal = Calendar.current
+        var c = cal.dateComponents([.year, .month], from: day)
+        let month = c.month ?? 1
+        c.month = self == .quarterly ? ((month - 1) / 3) * 3 + 1 : month
+        c.day = 1
+        let start = cal.date(from: c) ?? day
+        return cal.date(byAdding: .month, value: months, to: start) ?? day
+    }
+
+    /// One round on from a session day (Mar 12 to Jun 12 for quarterly).
+    func following(_ day: Date) -> Date {
+        Calendar.current.date(byAdding: .month, value: months, to: day) ?? day.addingTimeInterval(Double(months) * 30 * 86400)
+    }
+
+    /// What a round is called: "Q4 2026" or "December 2026".
+    func roundName(for day: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month], from: day)
+        if self == .quarterly { return "Q\(((c.month ?? 1) - 1) / 3 + 1) \(c.year ?? 0)" }
+        return day.formatted(.dateTime.month(.wide).year())
+    }
+}
+
+/// One finished round of a retainer (Q4, say), kept with its own price and what was paid for it.
+struct RetainerRound: Codable, Hashable, Identifiable {
+    var id = UUID()
+    /// "Q4 2026" or "December 2026".
+    var name: String
+    /// The day she marked it finished. Payments from the round before up to this day belong to it.
+    var finished: Date
+    var price: Double?
+    var paid: Double?
+}
+
+/// Repeat work: how often, the next session, the price of a round and every finished round.
+struct Retainer: Codable, Hashable {
+    var cadence: RetainerCadence
+    var nextSession: Date?
+    /// What one round costs. Nil means the project's own price.
+    var roundPrice: Double?
+    /// Finished rounds, oldest first. Optional so it can grow without breaking saved files.
+    var rounds: [RetainerRound]?
+    /// When it became a retainer: the first round's payments count from here.
+    var started: Date?
+
+    init(cadence: RetainerCadence, nextSession: Date? = nil, roundPrice: Double? = nil, started: Date? = Date()) {
+        self.cadence = cadence
+        self.nextSession = nextSession
+        self.roundPrice = roundPrice
+        self.started = started
+    }
+
+    /// Where the round she's in now began: the day the last one finished, or the day it became a retainer.
+    var roundStart: Date { rounds?.last?.finished ?? started ?? .distantPast }
+
+    /// "Quarterly · next session Mar 2"
+    var line: String {
+        var parts = [cadence.label + " retainer"]
+        if let nextSession { parts.append("next session " + nextSession.formatted(.dateTime.month(.abbreviated).day())) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+extension Project {
+    /// What one round of this retainer costs: its own round price, else the project's price.
+    var roundPrice: Double? { retainer?.roundPrice ?? price }
+
+    /// Turns it into a retainer (or changes one), keeping any rounds already finished. A new one starts with the
+    /// next session at the start of the coming month or quarter, unless a day is given.
+    mutating func makeRetainer(cadence: RetainerCadence? = nil, nextSession: Date? = nil, roundPrice: Double? = nil) {
+        var r = retainer ?? Retainer(cadence: cadence ?? .quarterly, roundPrice: price)
+        if let cadence { r.cadence = cadence }
+        if let nextSession { r.nextSession = nextSession }
+        if r.nextSession == nil { r.nextSession = r.cadence.nextStart(after: Date()) }
+        if let roundPrice, roundPrice > 0 { r.roundPrice = roundPrice }
+        retainer = r
+    }
+
+    /// Closes the round she's in now: it goes in the retainer's history with its price and what was paid, a line
+    /// goes in the timeline, and the next session moves on one round. Returns the round.
+    @discardableResult
+    mutating func finishRound(paid: Double?, name: String? = nil, on day: Date = Date()) -> RetainerRound? {
+        guard var r = retainer else { return nil }
+        let session = r.nextSession ?? day
+        let own = (name ?? "").trimmingCharacters(in: .whitespaces)
+        let round = RetainerRound(name: own.isEmpty ? r.cadence.roundName(for: min(session, day)) : own,
+                                  finished: day, price: roundPrice, paid: paid)
+        r.rounds = (r.rounds ?? []) + [round]
+        var next = r.cadence.following(session)
+        let today = Calendar.current.startOfDay(for: day)
+        while next < today { next = r.cadence.following(next) }
+        r.nextSession = next
+        retainer = r
+        var text = "\(round.name) round finished"
+        if let price = round.price { text += ": \(Money.short(price))" }
+        if let paid = round.paid { text += round.price == nil ? ": \(Money.short(paid)) paid" : ", \(Money.short(paid)) paid" }
+        events.append(ProjectEvent(date: day, text: text))
+        return round
     }
 }
 
