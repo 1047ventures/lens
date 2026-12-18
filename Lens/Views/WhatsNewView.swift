@@ -16,6 +16,16 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.38", [
+            Item(icon: "person.2", title: "Relationships, not quotes",
+                 detail: "Not every lead is a job. On a project at Quoting, click Relationship on the Money card (or Edit, then Mark as a relationship). The price goes, it isn't counted in your quotes or Open deals, and Lens suggests a friendly check-in now and then instead of quote follow-ups. Its emails and history all stay."),
+            Item(icon: "dollarsign.circle", title: "Change or clear any price",
+                 detail: "Click Price on a project's Money card, or Change next to the price on its Money tab, to set a new price or clear it. A cleared price stays empty, and Ask Lens can set or clear a price for you too. You can also delete any proposal option, even the first one."),
+            Item(icon: "mic", title: "The mic keeps listening",
+                 detail: "Start the microphone in Ask Lens and move to any page: it keeps listening until you tap stop. The Ask Lens button says Listening so you always know."),
+            Item(icon: "sun.max", title: "A brighter, calmer Today",
+                 detail: "Today now goes from your highlights to Money in and Where your jobs are, then what needs you, your time, the week ahead and a small snapshot of the month. Each section has its own colour and more room to breathe."),
+        ]),
         ("2.0.37", [
             Item(icon: "text.book.closed", title: "How it went, next to Money",
                  detail: "Each project has a How it went tab right after Money. Write what you quoted, what it really took and what you'd do differently. It saves as you type, and Ask Lens reads it when you price similar work."),

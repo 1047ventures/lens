@@ -8,10 +8,10 @@ struct AskLensView: View {
     @EnvironmentObject private var ai: LensAI
     @EnvironmentObject private var gmail: GmailSync
     @EnvironmentObject private var navigator: Navigator
-    @State private var draft = ""
-    @State private var voiceBase = ""
-    @State private var attached: [URL] = []
-    @StateObject private var voice = VoiceInput()
+    /// What she's writing and the microphone live outside the panel, so they carry on across every page
+    /// (and while the panel is closed) until she stops the mic or sends.
+    @ObservedObject private var message = AskLensComposer.shared
+    @ObservedObject private var voice = VoiceInput.askLens
     @State private var showLearned = false
     @EnvironmentObject private var logins: ConnectionStore
     @AppStorage("askLens.approvals") private var approvals = "smart"
@@ -185,7 +185,7 @@ struct AskLensView: View {
                 .fixedSize(horizontal: false, vertical: true)
             ForEach(suggestions, id: \.self) { s in
                 Button {
-                    if s.hasSuffix(": ") { draft = s; focused = true }
+                    if s.hasSuffix(": ") { message.draft = s; focused = true }
                     else { Task { await ai.send(s) } }
                 } label: {
                     Text(s).font(Theme.font(size: 12, weight: .semibold))
@@ -405,14 +405,14 @@ struct AskLensView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(Theme.amber)
             }
-            if !attached.isEmpty {
+            if !message.attached.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(attached, id: \.self) { url in
+                        ForEach(message.attached, id: \.self) { url in
                             HStack(spacing: 4) {
                                 Image(systemName: "paperclip").font(Theme.font(size: 10))
                                 Text(url.lastPathComponent).font(Theme.font(size: 11)).lineLimit(1)
-                                Button { attached.removeAll { $0 == url } } label: {
+                                Button { message.attached.removeAll { $0 == url } } label: {
                                     Image(systemName: "xmark").font(Theme.font(size: 9, weight: .bold))
                                 }.buttonStyle(.plain).help("Remove")
                             }
@@ -430,7 +430,7 @@ struct AskLensView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(Theme.text3)
                 .help("Attach photos, PDFs or files")
-                TextField("Ask Lens…", text: $draft, axis: .vertical)
+                TextField("Ask Lens…", text: $message.draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(Theme.font(size: 13))
                     .lineLimit(1...10)
@@ -443,10 +443,15 @@ struct AskLensView: View {
                     .newLineOnShiftReturn()
                     .onChange(of: voice.text) { _, spoken in
                         guard !spoken.isEmpty else { return }
-                        draft = voiceBase.isEmpty ? spoken : voiceBase + " " + spoken
+                        message.draft = message.voiceBase.isEmpty ? spoken : message.voiceBase + " " + spoken
+                    }
+                    // The mic kept going while the panel was closed: show everything heard so far.
+                    .onAppear {
+                        guard voice.listening, !voice.text.isEmpty else { return }
+                        message.draft = message.voiceBase.isEmpty ? voice.text : message.voiceBase + " " + voice.text
                     }
                 Button {
-                    if !voice.listening { voiceBase = draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    if !voice.listening { message.voiceBase = message.draft.trimmingCharacters(in: .whitespacesAndNewlines) }
                     voice.toggle()
                 } label: {
                     Image(systemName: voice.listening ? "stop.circle.fill" : "mic.circle.fill").font(Theme.font(size: 24))
@@ -508,7 +513,7 @@ struct AskLensView: View {
     }
 
     private func attach(_ url: URL) {
-        if !attached.contains(url) { attached.append(url) }
+        if !message.attached.contains(url) { message.attached.append(url) }
     }
 
     nonisolated private static func savePicture(_ image: NSImage, name: String?) -> URL? {
@@ -524,7 +529,7 @@ struct AskLensView: View {
     }
 
     private var canSend: Bool {
-        ai.hasKey && !ai.busy && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attached.isEmpty)
+        ai.hasKey && !ai.busy && (!message.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !message.attached.isEmpty)
     }
 
     private func pickFiles() {
@@ -533,12 +538,12 @@ struct AskLensView: View {
         panel.canChooseDirectories = false
         panel.prompt = "Attach"
         panel.message = "Photos, PDFs or text files for Lens to look at."
-        if panel.runModal() == .OK { attached.append(contentsOf: panel.urls.filter { !attached.contains($0) }) }
+        if panel.runModal() == .OK { message.attached.append(contentsOf: panel.urls.filter { !message.attached.contains($0) }) }
     }
 
     private func takeDraft() {
         guard let text = navigator.askDraft else { return }
-        draft = text
+        message.draft = text
         navigator.askDraft = nil
         focused = true
     }
@@ -547,10 +552,10 @@ struct AskLensView: View {
     private func send() {
         guard canSend else { return }
         voice.cancel()
-        let text = draft, files = attached
-        draft = ""
-        voiceBase = ""
-        attached = []
+        let text = message.draft, files = message.attached
+        message.draft = ""
+        message.voiceBase = ""
+        message.attached = []
         Task { await ai.send(text, attachments: files) }
     }
 
@@ -796,4 +801,15 @@ struct GripArea: NSViewRepresentable {
             window?.invalidateCursorRects(for: self)
         }
     }
+}
+
+/// The Ask Lens message being written, kept for the whole time Lens is open so switching pages
+/// or closing the panel never loses it.
+@MainActor
+final class AskLensComposer: ObservableObject {
+    static let shared = AskLensComposer()
+    @Published var draft = ""
+    /// What was typed before the microphone started; spoken words go after it.
+    @Published var voiceBase = ""
+    @Published var attached: [URL] = []
 }

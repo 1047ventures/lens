@@ -284,6 +284,11 @@ struct Project: Codable, Identifiable, Hashable {
     /// What she's handing over: the film, a social cut, the stills, each with a due day and whether it's gone.
     /// Optional so older saved projects still load; nil means none added yet (see `deliverableList`).
     var deliverables: [Deliverable]?
+    /// A connection she's building rather than a job to quote: it has no price and isn't counted in quoted totals.
+    /// Optional so older saved projects still load.
+    var relationship: Bool?
+
+    var isRelationship: Bool { relationship == true }
 
     init(name: String, client: String = "", shootDate: Date? = nil, location: String = "",
          folderPath: String? = nil, stage: ProjectStage = .lead) {

@@ -291,8 +291,8 @@ struct ClientCard: View {
     /// "$3,100 of $6,200 paid", "$4,500 quoted", "$2,750 owed".
     private func moneyLine(_ p: Project) -> String? {
         if p.stage == .lead {
-            guard let q = deals.quote(for: p), deals.value(of: q) != nil else { return nil }
-            return deals.valueText(of: q) + " quoted"
+            guard let text = deals.quotedText(for: p) else { return p.isRelationship ? "Relationship" : nil }
+            return text + " quoted"
         }
         let books = ProjectBooks.make(p, money: money, deals: deals)
         guard let price = books.price, price > 0 else { return books.received > 0 ? Money.short(books.received) + " in" : nil }

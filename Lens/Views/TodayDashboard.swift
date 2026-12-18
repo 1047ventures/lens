@@ -63,7 +63,7 @@ struct TodayNumbers {
         owedCount = unpaid.count
         overdueCount = unpaid.filter { $0.due < now }.count
 
-        let open = deals.open.filter { $0.stage != .won }
+        let open = deals.open.filter { $0.stage != .won && !$0.isRelationship }
         openDealsCount = open.count
         openDealsValue = open.compactMap { deals.value(of: $0) }.reduce(0, +)
         won = deals.deals.filter { $0.stage == .won }.count
@@ -84,7 +84,7 @@ struct TodayNumbers {
         funnel = ProjectStage.allCases.filter { $0 != .archived }.map { stage in
             let here = active.filter { $0.stage == stage }
             let value = here.compactMap { p in
-                stage == .lead ? deals.quote(for: p).flatMap { deals.value(of: $0) } ?? ProjectBooks.make(p, money: money, deals: deals).base
+                stage == .lead ? deals.quotedValue(for: p) ?? ProjectBooks.make(p, money: money, deals: deals).base
                                : ProjectBooks.make(p, money: money, deals: deals).base
             }.reduce(0, +)
             return Step(stage: stage, count: here.count, value: value)
@@ -280,9 +280,14 @@ struct DashCard<Content: View>: View {
             }
             content
         }
-        .padding(18)
+        .padding(.horizontal, 22).padding(.top, 22).padding(.bottom, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // Each section's own colour: a soft wash from the top and a thin stripe along it, so the
+        // sections are easy to tell apart at a glance.
+        .background(LinearGradient(colors: [color.opacity(Theme.look.isDark ? 0.16 : 0.11), color.opacity(0)],
+                                   startPoint: .top, endPoint: .center))
         .background(hover && action != nil ? Theme.raised : Theme.panel)
+        .overlay(alignment: .top) { Rectangle().fill(color.opacity(0.85)).frame(height: 3) }
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(hover && action != nil ? color.opacity(0.5) : Theme.line))
         .contentShape(RoundedRectangle(cornerRadius: 14))

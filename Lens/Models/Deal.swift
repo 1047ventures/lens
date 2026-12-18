@@ -364,6 +364,15 @@ struct Deal: Codable, Identifiable, Hashable {
     var emails: [EmailThread]?
     /// Zoom meeting summaries for this deal. Optional so older saved deals still load.
     var meetingNotes: [MeetingNote]?
+    /// She cleared the price: no price shows and the options don't fill one in. Optional so older saved deals still load.
+    var noPrice: Bool?
+    /// Her own price for a deal with no options left. Optional so older saved deals still load.
+    var ownPrice: Double?
+    /// A connection she's building, not a job to quote: no price, gentle check-ins instead of quote follow-ups.
+    /// Optional so older saved deals still load.
+    var relationship: Bool?
+
+    var isRelationship: Bool { relationship == true }
 
     var disc: Discovery {
         get { discovery ?? Discovery() }
@@ -384,7 +393,12 @@ struct Deal: Codable, Identifiable, Hashable {
                                         to: Calendar.current.startOfDay(for: now)).day ?? 0
     }
 
-    var isStale: Bool { stage.isOpen && daysSinceTouch() >= stage.staleAfterDays }
+    /// Days without contact before a relationship is worth a gentle check-in.
+    static let checkInAfterDays = 30
+
+    var isStale: Bool {
+        stage.isOpen && daysSinceTouch() >= (isRelationship ? Self.checkInAfterDays : stage.staleAfterDays)
+    }
 }
 
 extension ScopeOption {

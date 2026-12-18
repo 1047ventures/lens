@@ -443,6 +443,16 @@ struct ColorLabel: View {
 }
 
 extension View {
+    /// A whole section in its own colour: a soft wash from the top and a thin stripe along it, so the
+    /// parts of a page (like Today's) are easy to tell apart at a glance. Works in every look.
+    func sectionTint(_ color: Color, padding: CGFloat = 22) -> some View {
+        self.padding(padding)
+            .background(LinearGradient(colors: [color.opacity(Theme.look.isDark ? 0.14 : 0.09), color.opacity(0.02)],
+                                       startPoint: .top, endPoint: .bottom))
+            .overlay(alignment: .top) { Rectangle().fill(color.opacity(0.85)).frame(height: 3) }
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
     /// A coloured bar down the left edge of a panel or card (Studio only; the other looks keep cards clean).
     func accentBar(_ color: Color, cornerRadius: CGFloat = 14) -> some View {
         overlay(alignment: .leading) {

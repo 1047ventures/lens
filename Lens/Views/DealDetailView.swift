@@ -212,6 +212,7 @@ struct DealDetailView: View {
                     option.id = UUID()
                     option.name = "Option \(Character(UnicodeScalar(65 + min(d.options.count, 25))!))"
                     d.options.append(option)
+                    d.noPrice = nil
                     deals.update(d)
                 }
                 .buttonStyle(SecondaryButtonStyle())
@@ -226,7 +227,7 @@ struct DealDetailView: View {
                         OptionColumn(dealID: deal.id, optionID: option.id,
                                      isSelected: selectedOption(deal)?.id == option.id,
                                      isChosen: deal.chosenOptionID == option.id,
-                                     canRemove: deal.options.count > 1) {
+                                     canRemove: true) {
                             selectedOptionID = option.id
                         }
                     }
@@ -556,9 +557,7 @@ struct OptionColumn: View {
                     }
                     if canRemove {
                         Button {
-                            guard var d = deals.deal(id: dealID) else { return }
-                            d.options.removeAll { $0.id == optionID }
-                            deals.update(d)
+                            deals.removeOption(optionID, from: dealID)
                         } label: { Image(systemName: "xmark").font(Theme.font(size: 10)) }
                         .buttonStyle(.plain)
                         .foregroundStyle(Theme.muted)
@@ -701,6 +700,8 @@ struct OptionColumn: View {
     private func update(_ change: (inout ScopeOption) -> Void) {
         guard var d = deals.deal(id: dealID), let i = d.options.firstIndex(where: { $0.id == optionID }) else { return }
         change(&d.options[i])
+        // She typed a price on the option: a price she cleared earlier comes back as this one.
+        if d.options[i].quote != nil { d.noPrice = nil }
         deals.update(d)
     }
 

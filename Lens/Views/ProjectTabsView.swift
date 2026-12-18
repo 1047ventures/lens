@@ -603,17 +603,9 @@ struct ProjectProposalTab: View {
         .panel(padding: 22)
     }
 
-    /// Emma typed the price on the project: the deal's chosen option (or its first) takes it, and so does the project.
+    /// Emma typed the price on the project, or cleared it: the deal and the project both take it.
     private func setPrice(_ deal: Deal, _ amount: Double?) {
-        guard var d = deals.deal(id: deal.id) else { return }
-        let i = d.options.firstIndex(where: { $0.id == d.chosenOptionID }) ?? d.options.indices.first
-        if let i {
-            d.options[i].quote = amount
-            d.options[i].lineSet = nil
-            d.chosenOptionID = d.options[i].id
-            deals.update(d)
-        }
-        projects.edit(project.id) { $0.price = amount }
+        deals.setPrice(amount, for: project.id, projects: projects)
     }
 
     /// A new quote for this project: a deal tied to it, with one starter option, opened in the proposal builder.
@@ -822,12 +814,15 @@ struct ProjectMoneyTab: View {
         let owed = money.receivables.filter { $0.projectID == project.id && $0.paidOn == nil }.sorted { $0.due < $1.due }
         let moneyIn = txns.filter { $0.amount > 0 && $0.category.group == .income }.reduce(0) { $0 + $1.amount }
         let moneyOut = -txns.filter { $0.amount < 0 }.reduce(0) { $0 + $1.amount }
-        let price = project.price ?? deals.deals.first(where: { $0.projectID == project.id }).flatMap { deals.value(of: $0) }
+        let price = ProjectBooks.make(project, money: money, deals: deals).price
 
         return VStack(alignment: .leading, spacing: 18) {
             SectionLabel("Money")
             HStack(alignment: .top, spacing: 32) {
-                if let price { figure("Price", Money.string(price)) }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Price").font(Theme.font(size: 11, weight: .semibold)).foregroundStyle(Theme.muted)
+                    ProjectPriceEditor(project: project, size: 24)
+                }
                 figure("Paid to you", Money.string(moneyIn))
                 figure("Spent", Money.string(moneyOut))
                 figure("Still owed", Money.string(stillOwed(price: price, moneyIn: moneyIn, open: owed)))
@@ -875,5 +870,56 @@ struct ProjectMoneyTab: View {
             Text(label).font(Theme.font(size: 11, weight: .semibold)).foregroundStyle(Theme.muted)
             HeadlineNumber(text: value, size: 24)
         }
+    }
+}
+
+// MARK: - Price
+
+/// The project's price, which she can change or clear. A cleared price stays empty: the proposal option
+/// doesn't fill it back in. A relationship has no price to set.
+struct ProjectPriceEditor: View {
+    let project: Project
+    var size: CGFloat = 24
+    @EnvironmentObject private var deals: DealStore
+    @EnvironmentObject private var projects: ProjectStore
+    @EnvironmentObject private var money: MoneyStore
+    @State private var editing = false
+    @State private var text = ""
+
+    private var price: Double? { ProjectBooks.make(project, money: money, deals: deals).price }
+
+    var body: some View {
+        if project.isRelationship {
+            Text("Relationship, no price").font(Theme.font(size: 14)).foregroundStyle(Theme.text3)
+        } else if editing {
+            HStack(spacing: 8) {
+                TextField("Amount", text: $text)
+                    .textFieldStyle(.roundedBorder).frame(width: 110)
+                    .onSubmit(save)
+                Button("Save", action: save).buttonStyle(PrimaryButtonStyle())
+                Button("Clear price") { text = ""; save() }.buttonStyle(SecondaryButtonStyle())
+                Button("Cancel") { editing = false }.buttonStyle(.plain).foregroundStyle(Theme.muted)
+            }
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                if let price {
+                    HeadlineNumber(text: Money.string(price), size: size)
+                } else {
+                    Text("No price").font(Theme.font(size: 15)).foregroundStyle(Theme.text3)
+                }
+                Button(price == nil ? "Set price" : "Change") {
+                    text = price.map { String(Int($0.rounded())) } ?? ""
+                    editing = true
+                }
+                .buttonStyle(.plain).font(Theme.font(size: 12, weight: .semibold)).foregroundStyle(Palette.blue)
+                .help(price == nil ? "Add what you're charging" : "Change or clear the price")
+            }
+        }
+    }
+
+    private func save() {
+        let amount = MoneyStore.parseAmount(text).flatMap { $0 > 0 ? $0 : nil }
+        deals.setPrice(amount, for: project.id, projects: projects)
+        editing = false
     }
 }
