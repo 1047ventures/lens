@@ -46,6 +46,7 @@ Never put client names, people or prices here: this repo is public.
 - [Skelly] Library changes are ready: The shoot grouping goes first, then every-drive-in-one-picture, which is built on it. (#98, #102) @library
 - [Skelly] Check Google sign-in isn't in Testing: While Google lists Lens as "Testing", sign-ins expire every week. @basics
 - [Emma] Try a long dictated message: Talk to Ask Lens for a minute with pauses. If every word stays, this request can be closed. (#96) @asklens
+- [Emma] Connect Clockify: In Log-ins, paste your Clockify API key, then check a project you tracked time on shows it in Hours. Answer any "is this the same project?" questions there. (#111) @money
 - [Emma] Use Email and Outreach for a day: They haven't run on real mail yet. Note anything filed in the wrong place. @inbox
 
 ## Tech debt
@@ -53,6 +54,7 @@ Never put client names, people or prices here: this repo is public.
 - [Releases] A release can stall: Once GitHub had no Mac free to build an update, and it needed a manual re-run. Releases should notice and retry. @basics
 - [Untested] Email and Outreach on real Gmail: Built and checked with sample mail only. @inbox
 - [Follow-up] No link to the NAS page from the Drives list yet: The Drives list was being changed by another piece of work at the time. (#102) @library
+- [Untested] Clockify on a real account: Built from Clockify's published API without a live account to try it on. (#111) @money
 - [Untested] Big libraries: The new Library hasn't been checked with more than 3 drives, or in the Studio look. @library
 
 ## Milestones

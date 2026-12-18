@@ -20,6 +20,7 @@ struct ProjectTimePanel: View {
     let books: ProjectBooks
     @EnvironmentObject private var projects: ProjectStore
     @EnvironmentObject private var logins: ConnectionStore
+    @EnvironmentObject private var clockify: ClockifySync
     @State private var kind: TimeKind?
     @State private var editing: TimeEntryDraft?
     @State private var showAll = false
@@ -32,6 +33,7 @@ struct ProjectTimePanel: View {
             ColorLabel("Time", Palette.gold)
             timerRow
             totals
+            clockifyQuestions
             suggestionsList
             entriesList
         }
@@ -118,12 +120,18 @@ struct ProjectTimePanel: View {
 
     private var suggestions: [TimeSuggestion] {
         let used = Set(project.times.compactMap(\.source) + (project.skippedTimeSources ?? []))
+        // Time already in from Clockify isn't suggested again from a call or the calendar.
+        let tracked = project.times.filter(\.isClockify)
+        func alreadyTracked(_ start: Date, _ hours: Double) -> Bool {
+            TimeEntry(date: start, hours: hours, kind: .edit).mostlyInside(tracked)
+        }
         var out: [TimeSuggestion] = []
         var eventsUsed = Set<String>()
         for note in project.meetingNotes ?? [] where !used.contains("zoom:\(note.id)") {
             // The summary email arrives after the call, so look for the calendar event just before it.
             let event = events.first { $0.start <= note.date && note.date.timeIntervalSince($0.end) < 3 * 3600 && $0.matchesZoom(note) }
             if let event { eventsUsed.insert(event.id) }
+            if let event, alreadyTracked(event.start, event.end.timeIntervalSince(event.start) / 3600) { continue }
             out.append(TimeSuggestion(id: "zoom:\(note.id)", title: note.title, date: event?.start ?? note.date,
                                       hours: event.map { $0.end.timeIntervalSince($0.start) / 3600 } ?? 1,
                                       kind: .calls, from: "Zoom call"))
@@ -131,7 +139,7 @@ struct ProjectTimePanel: View {
         for event in events where !eventsUsed.contains(event.id) && !used.contains("calendar:\(event.id)") {
             guard !event.allDay, event.end <= Date(), project.matches(event.title) else { continue }
             let hours = event.end.timeIntervalSince(event.start) / 3600
-            guard hours >= 0.15, hours <= 14 else { continue }
+            guard hours >= 0.15, hours <= 14, !alreadyTracked(event.start, hours) else { continue }
             out.append(TimeSuggestion(id: "calendar:\(event.id)", title: event.title, date: event.start,
                                       hours: hours, kind: event.guessKind(shootDate: project.shootDate), from: "Calendar"))
         }
@@ -167,6 +175,37 @@ struct ProjectTimePanel: View {
         }
     }
 
+    // MARK: Clockify
+
+    /// Clockify time Lens isn't sure belongs here: asked once, and the answer is remembered.
+    @ViewBuilder private var clockifyQuestions: some View {
+        let list = clockify.questions.filter { $0.projectID == project.id }
+        if !list.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(list) { q in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(q.isProject ? "Is the Clockify project \u{201C}\(q.name)\u{201D} the same as this project?"
+                                             : "Is the Clockify time \u{201C}\(q.name)\u{201D} for this project?")
+                                .font(Theme.font(size: 13)).foregroundStyle(Theme.text2)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("\(Hours.short(q.hours)) tracked in Clockify")
+                                .font(Theme.font(size: 11)).foregroundStyle(Theme.muted)
+                        }
+                        Spacer()
+                        Button("Yes") { Task { await clockify.answer(q, same: true) } }
+                            .buttonStyle(SecondaryButtonStyle())
+                        Button("No") { Task { await clockify.answer(q, same: false) } }
+                            .buttonStyle(.plain).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                    }
+                }
+            }
+            .padding(12)
+            .background(Theme.raised.opacity(0.5))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
     // MARK: Entries
 
     @ViewBuilder private var entriesList: some View {
@@ -182,6 +221,10 @@ struct ProjectTimePanel: View {
                             .frame(width: 70, alignment: .leading)
                         Text(entry.note ?? "").font(Theme.font(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
                         Spacer()
+                        if entry.isClockify {
+                            Text("from Clockify").font(Theme.font(size: 11)).foregroundStyle(Theme.muted)
+                                .help("Comes in from Clockify. Change it there and Lens follows within the hour.")
+                        }
                         Text(Hours.short(entry.hours)).font(Theme.font(size: 13)).monospacedDigit().foregroundStyle(Theme.text2)
                         Button {
                             projects.deleteTime(entry.id, from: project.id)

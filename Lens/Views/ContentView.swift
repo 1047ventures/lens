@@ -217,6 +217,7 @@ struct ContentView: View {
     @StateObject private var quotes = QuoteStore()
     @StateObject private var history = EmailHistory()
     @StateObject private var freshbooks = FreshBooksSync()
+    @StateObject private var clockify = ClockifySync()
     @State private var whatsNew: [WhatsNew.Item] = []
     /// The morning cards, while they're showing.
     @State private var morning: [TodayItem]?
@@ -378,6 +379,7 @@ struct ContentView: View {
         .environmentObject(quotes)
         .environmentObject(history)
         .environmentObject(freshbooks)
+        .environmentObject(clockify)
         // Look at the remembered drive as soon as the app opens, so Today is current right away.
         .task {
             // People: everyone on a deal or project, kept up to date as those change.
@@ -416,6 +418,8 @@ struct ContentView: View {
             history.attachWork(deals: deals, projects: projects, zoom: zoom)
             // FreshBooks invoices and estimates, hourly once connected.
             freshbooks.attach(money: money, quotes: quotes, projects: projects)
+            // Clockify time, into each project's Hours, hourly once connected.
+            clockify.attach(projects: projects)
             // The Helper: every message to clients and leads (replies, follow-ups, check-ins, thank-yous,
             // past clients, pitches), written hourly. Zelle payments, in Money, checked hourly too.
             BackOffice.shared.attach(gmail: gmail, deals: deals, projects: projects, people: people, logins: logins, history: history)
@@ -448,6 +452,7 @@ struct ContentView: View {
             Task {
                 await Updater.shared.checkSoon()
                 await freshbooks.syncSoon()
+                await clockify.syncSoon()
                 await ZelleBook.shared.checkSoon()
             }
         }

@@ -1687,7 +1687,13 @@ final class LensAI: ObservableObject {
         var time: [String: Any] = ["total_hours": (p.totalHours * 10).rounded() / 10,
                                    "this_week_hours": (p.hoursThisWeek * 10).rounded() / 10,
                                    "by_type": Dictionary(uniqueKeysWithValues: p.hoursByKind.map { ($0.kind.label, ($0.hours * 10).rounded() / 10) }),
-                                   "entries": p.times.prefix(40).map { "\(day($0.date)) \($0.kind.label) \(format($0.hours)) h\($0.note.map { ": \($0)" } ?? "")" }]
+                                   "entries": p.times.prefix(40).map { "\(day($0.date)) \($0.kind.label) \(format($0.hours)) h\($0.note.map { ": \($0)" } ?? "")\($0.isClockify ? " (from Clockify)" : "")" }]
+        let fromClockify = p.times.filter(\.isClockify)
+        if !fromClockify.isEmpty {
+            time["from_clockify_hours"] = (fromClockify.reduce(0) { $0 + $1.hours } * 10).rounded() / 10
+            time["from_clockify_by_type"] = Dictionary(grouping: fromClockify, by: \.kind.label)
+                .mapValues { ($0.reduce(0) { $0 + $1.hours } * 10).rounded() / 10 }
+        }
         if let started = p.timerStartedAt { time["timer_running_since"] = started.formatted(date: .abbreviated, time: .shortened) }
         guard let money, let deals else { return ["time": time] }
         let b = ProjectBooks.make(p, money: money, deals: deals)
@@ -1847,7 +1853,9 @@ final class LensAI: ObservableObject {
     - She can attach photos, PDFs and files, or paste a link. Read them directly (use web_fetch for links). \
     Photos of gear, receipts, contracts, shot lists, client briefs: work from what's actually in them.
     - Hours and spending on a project ("how many hours on the river documentary?", "what have I spent on it?"): \
-    find it with list_projects, then get_project and answer from its time and money.
+    find it with list_projects, then get_project and answer from its time and money. Time she tracks in Clockify \
+    comes into each project's hours on its own (marked from Clockify, already in the totals and by type); say so when \
+    it's part of the answer. Clockify connects in Log-ins with her Clockify API key: never ask for the key in chat.
     - You can see her screen. Each message comes with a picture of the Lens window as she sees it right now \
     (the screen she's on, its buttons and what's listed), plus a <screen> tag naming what she is looking at and \
     which log-ins are connected. "This deal" or "this page" means what's on screen. Never ask her for a \

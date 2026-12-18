@@ -469,7 +469,7 @@ final class LoopbackReceiver: @unchecked Sendable {
 // MARK: - Log-ins
 
 enum LoginID: String, CaseIterable, Identifiable, Codable {
-    case google, calendar, drive, zoom, website, social, directories, bank, paypal, venmo, claude, github, homeServer, freshbooks
+    case google, calendar, drive, zoom, website, social, directories, bank, paypal, venmo, claude, github, homeServer, freshbooks, clockify
     var id: String { rawValue }
 }
 
@@ -984,6 +984,11 @@ final class ConnectionStore: ObservableObject {
                 && !(Keychain.get("freshbooks.refreshToken") ?? "").isEmpty
             if connected { return .connected(UserDefaults.standard.string(forKey: "freshbooks.business") ?? "Invoices and estimates") }
             return .todo("One-time setup, then invoices come in")
+        case .clockify:
+            let connected = UserDefaults.standard.string(forKey: "clockify.userID") != nil
+                && !(Keychain.get("clockify.apiKey") ?? "").isEmpty
+            if connected { return .connected("Your tracked time, in each project's Hours") }
+            return .todo("Paste your API key, then your hours come in")
         case .bank, .paypal, .venmo:
             if let last = lastImport(id) { return .connected("Updated \(last.formatted(.dateTime.month().day()))") }
             if isConfirmed(id.rawValue) { return .connected("Monthly statements") }

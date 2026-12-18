@@ -258,8 +258,58 @@ final class ProjectStore: ObservableObject {
 
     func deleteTime(_ entryID: UUID, from projectID: UUID) {
         guard var p = project(id: projectID) else { return }
+        // Time from Clockify she deletes here stays off, instead of coming back on the next check.
+        if let source = (p.timeEntries ?? []).first(where: { $0.id == entryID })?.source, source.hasPrefix("clockify:") {
+            p.skippedTimeSources = (p.skippedTimeSources ?? []) + [source]
+        }
         p.timeEntries = (p.timeEntries ?? []).filter { $0.id != entryID }
         update(p)
+    }
+
+    /// Brings Clockify time in: adds new entries, updates ones changed in Clockify, and takes off ones deleted or
+    /// moved there. `seen` is every Clockify entry just read; older entries from before `since` that weren't read
+    /// are left alone. Time Lens already counts (timer, calls, calendar) wins over Clockify time at the same hour.
+    /// Returns how many Clockify entries are on how many projects.
+    @discardableResult
+    func applyClockify(_ wanted: [UUID: [TimeEntry]], seen: Set<String>, since: Date) -> (entries: Int, projects: Int) {
+        var changed = false
+        var entries = 0, onProjects = 0
+        for i in projects.indices {
+            var p = projects[i]
+            let list = p.timeEntries ?? []
+            let skipped = Set(p.skippedTimeSources ?? [])
+            let own = list.filter { !$0.isClockify }
+            let fresh = (wanted[p.id] ?? []).filter { !skipped.contains($0.source ?? "") && !$0.mostlyInside(own) }
+            let freshBySource = Dictionary(fresh.map { ($0.source ?? "", $0) }, uniquingKeysWith: { a, _ in a })
+            var next: [TimeEntry] = []
+            var had = Set<String>()
+            for e in list {
+                guard e.isClockify, let s = e.source else { next.append(e); continue }
+                if let f = freshBySource[s] {
+                    // Clockify is the record for when and how long; the type is hers to change.
+                    var e = e
+                    e.date = f.date
+                    e.hours = f.hours
+                    e.note = f.note
+                    next.append(e)
+                    had.insert(s)
+                } else if !seen.contains(s) && e.date < since && !skipped.contains(s) {
+                    next.append(e)   // older than this read: keep as it was
+                }
+            }
+            next += fresh.filter { !had.contains($0.source ?? "") }
+            next.sort { $0.date > $1.date }
+            let count = next.filter(\.isClockify).count
+            entries += count
+            if count > 0 { onProjects += 1 }
+            if next != list {
+                p.timeEntries = next
+                projects[i] = p
+                changed = true
+            }
+        }
+        if changed { save() }
+        return (entries, onProjects)
     }
 
     /// Stops suggesting a Zoom call or calendar event as time.
