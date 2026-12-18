@@ -4,6 +4,7 @@ import AppKit
 /// The tabs on a project page, with their names as the user sees them.
 enum ProjectTab: String, CaseIterable, Identifiable {
     case timeline = "Timeline"
+    case dates = "Dates"
     case people = "People"
     case notes = "Meeting notes"
     case emails = "Emails"

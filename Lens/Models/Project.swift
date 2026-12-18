@@ -402,6 +402,10 @@ struct KeyDate: Codable, Hashable, Identifiable {
     var hours: Double?
     /// Where a suggested date came from ("email"); nil for one she added.
     var source: String?
+    /// Where it happens (a studio address), shown on the Dates tab and put on the calendar event.
+    var location: String?
+    /// The event Lens put on her calendar for this date, so editing or removing the date changes it too.
+    var calendarEventID: String?
 
     init(kind: KeyDate.Kind, date: Date, hasTime: Bool? = nil, label: String? = nil, note: String? = nil) {
         self.kind = kind
@@ -439,6 +443,43 @@ struct KeyDate: Codable, Hashable, Identifiable {
     }
 
     var isAhead: Bool { date >= Calendar.current.startOfDay(for: Date()) }
+
+    /// The calendar event's name: "Shoot: Spring film", "Delivery: Spring film", or her own label for Other.
+    func calendarTitle(project: String) -> String {
+        let word: String
+        switch kind {
+        case .discovery: word = "Call"
+        case .shoot: word = "Shoot"
+        case .delivery: word = "Delivery"
+        case .review: word = "Client review"
+        case .revision: word = "Revisions"
+        case .event: word = "Event"
+        case .payment: word = "Payment due"
+        case .other:
+            let own = (label ?? "").trimmingCharacters(in: .whitespaces)
+            word = own.isEmpty ? "Date" : own
+        }
+        return project.isEmpty ? word : "\(word): \(project)"
+    }
+
+    /// When the calendar event starts and ends. No time: all day. A shoot with a time runs its length
+    /// (a full day 8 hours, half 4); anything else with a time is an hour.
+    var calendarSpan: (start: Date, end: Date, allDay: Bool) {
+        let cal = Calendar.current
+        guard hasTime == true else {
+            let day = cal.startOfDay(for: date)
+            return (day, cal.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86400), true)
+        }
+        var hoursLong = 1.0
+        if kind == .shoot {
+            switch length ?? .full {
+            case .full: hoursLong = 8
+            case .half: hoursLong = 4
+            case .hours: hoursLong = max(0.5, hours ?? 4)
+            }
+        }
+        return (date, date.addingTimeInterval(hoursLong * 3600), false)
+    }
 
     /// The type and the day, for telling whether a suggestion is already in or was turned down.
     var dayKey: String {

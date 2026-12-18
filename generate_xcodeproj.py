@@ -132,6 +132,7 @@ FILES = [
     (f"{APP_NAME}/Views/MeetingNotesView.swift",          f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/FilingViews.swift",               f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/ProjectTabsView.swift",           f"{APP_NAME}/Views"),
+    (f"{APP_NAME}/Views/ProjectDatesTab.swift",           f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/ProjectStageView.swift",          f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Services/Connections.swift",            f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Models/Deal.swift",                     f"{APP_NAME}/Models"),
