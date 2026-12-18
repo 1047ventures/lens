@@ -1078,6 +1078,18 @@ final class LensAI: ObservableObject {
                 d["people"] = people.map { "\($0.name) (\($0.role.isEmpty ? "no role set" : $0.role)) \($0.email)" }
             }
             if let keywords = p.keywords, !keywords.isEmpty { d["keywords"] = keywords }
+            // Her own notes on the project (the Notes tab), newest first.
+            if let mine = p.notes, !mine.isEmpty {
+                d["her_notes"] = mine.sorted { $0.date > $1.date }.prefix(40)
+                    .map { "\($0.date.formatted(date: .abbreviated, time: .omitted)): \($0.text)" }
+            }
+            // What she learned on past projects with the same client or the same kind of work.
+            let lessons = PastLessons.lessons(for: p, extra: deals.quote(for: p)?.title ?? "", in: projects.projects)
+            if !lessons.isEmpty {
+                d["lessons_from_similar_past_projects"] = lessons.map { l -> String in
+                    "\(l.project.name) (\(l.project.client.isEmpty ? "her own" : l.project.client), \(l.why.lowercased())): \(l.text)"
+                }
+            }
             // Every call on the project, so questions across all of it ("what did the directors ask for?") can be answered.
             if let notes = p.meetingNotes, !notes.isEmpty { d["meeting_notes"] = meetingNotes(notes, limit: 40, length: 3000) }
             if let emails = p.emails, !emails.isEmpty {
@@ -1288,6 +1300,17 @@ final class LensAI: ObservableObject {
             projects.update(p)
             receipt(id, summary) { [weak projects] in projects?.update(before) }
             return ("Updated.", false)
+
+        case "add_project_note":
+            guard let p = projects.projects.first(where: { $0.id.uuidString == str("project_id") }) else { return ("No project with that id.", true) }
+            let text = str("text").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return ("Empty note.", true) }
+            let summary = "Add a note to \(p.name): \(PastLessons.short(text, max: 120))"
+            guard await confirm(id: id, tool: name, summary: summary) else { return ("The user skipped this.", false) }
+            projects.addNote(text, to: p.id)
+            let added = projects.project(id: p.id)?.notes?.last?.id
+            receipt(id, summary) { [weak projects] in if let added { projects?.deleteNote(added, on: p.id) } }
+            return ("Added to the project's Notes.", false)
 
         case "create_inquiry":
             let summary = "Add a new inquiry: \(str("title")) for \(str("client"))"
@@ -1800,7 +1823,9 @@ final class LensAI: ObservableObject {
     - Keep replies short and plain: a sentence or two, or a short list. No jargon. Money in dollars.
     - Her work is organised by client: every project with the same client name belongs to that client. When she \
     asks about a client or prices new work for one, look at all their projects, past and coming. A project's \
-    her_notes_on_how_it_went are her own lessons (what she quoted, what it really took): bring up any that fit.
+    her_notes_on_how_it_went and her_notes are her own lessons (what she quoted, what it really took): bring up any \
+    that fit. When she quotes or plans new work, get_project's lessons_from_similar_past_projects are what she learned \
+    on the same client or the same kind of work: mention the one or two that matter, in a sentence.
     - When the user corrects you, states a preference, or explains how they like to work, offer to remember it with \
     the remember tool, phrased as a short rule.
     - Rules you remember about which emails and messages matter (who is a client, which senders to skip) are also \
@@ -1948,6 +1973,8 @@ final class LensAI: ObservableObject {
               "date_time": ["type": "string", "description": "Like 14:30, when the time matters"], "date_label": ["type": "string"], "date_note": ["type": "string"],
               "person_name": ["type": "string"], "person_email": ["type": "string"],
               "person_role": ["type": "string", "description": "Client, Director, Producer, Interviewee, Crew, Editor, Planning"]], ["project_id"]),
+        tool("add_project_note", "Add one of her own notes to a project's Notes tab (\"add a note to this project: ...\"). Use her words, lightly tidied. For a line in the project's history use update_project's note instead.",
+             ["project_id": ["type": "string"], "text": ["type": "string", "description": "The note, in her words"]], ["project_id", "text"]),
         tool("create_inquiry", "Add a new inquiry as a project at Quoting (for example from a pasted DM or email).",
              ["client": ["type": "string"], "title": ["type": "string", "description": "What the job is"],
               "source": ["type": "string", "description": "Email, Website form, Instagram, Referral, Phone, The Knot…"],
@@ -2138,8 +2165,17 @@ extension LensAI {
         var facts: [String: Any] = ["this_job": dealDetail(deal), "her_past_quotes": past, "her_rates": rateValues(deals.rates)]
         // Her own notes on how past projects went (what she quoted, what it really took). Same client first.
         let sameClient = ClientBook.key(deal.client)
-        let reflected = (projects?.projects ?? []).filter { !($0.reflection ?? "").isEmpty && $0.id != deal.projectID }
+        // The ones that fit best (same client, same kind of work) first.
+        let all = projects?.projects ?? []
+        let probe = all.first { $0.id == deal.projectID } ?? Project(name: deal.title, client: deal.client)
+        let fits = PastLessons.lessons(for: probe, extra: deal.title, in: all, limit: 20)
+        let fitIDs = Set(fits.map(\.project.id))
+        let reflected = all.filter { p in
+            p.id != deal.projectID && (!(p.reflection ?? "").isEmpty || (fitIDs.contains(p.id) && !(p.notes ?? []).isEmpty))
+        }
             .sorted { a, b in
+                let aFit = fitIDs.contains(a.id), bFit = fitIDs.contains(b.id)
+                if aFit != bFit { return aFit }
                 let aSame = ClientBook.key(a.client) == sameClient, bSame = ClientBook.key(b.client) == sameClient
                 if aSame != bSame { return aSame }
                 return ClientBook.when(a) > ClientBook.when(b)
@@ -2147,7 +2183,11 @@ extension LensAI {
         if !reflected.isEmpty {
             facts["her_notes_on_past_projects"] = reflected.prefix(20).map { p -> [String: Any] in
                 var row: [String: Any] = ["client": p.client, "project": p.name, "notes": p.reflection ?? "",
-                                          "same_client_as_this_job": !sameClient.isEmpty && ClientBook.key(p.client) == sameClient]
+                                          "same_client_as_this_job": !sameClient.isEmpty && ClientBook.key(p.client) == sameClient,
+                                          "similar_work_to_this_job": fits.contains { $0.project.id == p.id && !$0.shared.isEmpty }]
+                if let mine = p.notes, !mine.isEmpty {
+                    row["her_project_notes"] = mine.sorted { $0.date > $1.date }.prefix(10).map(\.text)
+                }
                 if let money { let b = ProjectBooks.make(p, money: money, deals: deals); if let price = b.base { row["price"] = price } }
                 if p.totalHours >= 0.5 { row["hours_logged"] = (p.totalHours * 10).rounded() / 10 }
                 return row
@@ -2324,7 +2364,8 @@ extension LensAI {
 
     You may also get her own notes on how past projects went (her_notes_on_past_projects): what she quoted, \
     what it really took, what she wished she had charged. Treat them as lessons. When one fits this job (the \
-    same client, or the same kind of work), remind her of it in a sentence and let it shape your numbers.
+    same client, or the same kind of work: same_client_as_this_job or similar_work_to_this_job), remind her of it \
+    in a sentence ("Last time the edit took twice the hours you quoted") and let it shape your numbers.
 
     She may attach photos, screenshots or files (a brief, a mood board, another studio's price list): read \
     them. When she sends a link, open it with web_fetch and use what's there.

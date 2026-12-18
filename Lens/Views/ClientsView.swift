@@ -602,40 +602,41 @@ struct BackLink: View {
 
 // MARK: - Sheets
 
-/// Her notes on how a project went, for herself and for pricing the next one.
+/// Her notes on how a project went, for herself and for pricing the next one. Typed or dictated.
+/// With `asking`, it's Lens asking once, as the project wraps up, and she can skip it.
 struct ReflectionSheet: View {
     let project: Project
+    var asking = false
     @EnvironmentObject private var projects: ProjectStore
     @Environment(\.dismiss) private var dismiss
+    @StateObject private var voice = VoiceInput()
     @State private var text = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("How did \(project.name) go?").font(Theme.display(size: 22)).foregroundStyle(Theme.text)
-            Text("What you quoted, what it really took, where the time went, and what you'd charge or do differently next time. Ask Lens remembers this when you price new work.")
+            Text("How did \(project.name) go?")
+                .font(Theme.display(size: 22)).foregroundStyle(Theme.text)
+            Text(asking ? "What would you do differently? What did it really take, and what did the client care about? Lens brings this back when you quote similar work."
+                        : "What you quoted, what it really took, where the time went, and what you'd charge or do differently next time. Lens brings this back when you quote similar work.")
                 .font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            TextEditor(text: $text)
-                .font(Theme.font(size: 14))
-                .frame(minHeight: 180)
-                .padding(6)
-                .background(Theme.raised.opacity(0.5))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+            DictationEditor(text: $text, voice: voice, placeholder: "Type here, or tap the mic and talk.", minHeight: 180)
             HStack {
+                if asking {
+                    Text("You can add it later in the Notes tab.").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                }
                 Spacer()
-                Button("Cancel") { dismiss() }.buttonStyle(SecondaryButtonStyle())
+                Button(asking ? "Skip" : "Cancel") { voice.cancel(); dismiss() }.buttonStyle(SecondaryButtonStyle())
                 Button("Save") {
-                    guard var p = projects.project(id: project.id) else { dismiss(); return }
-                    let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    p.reflection = t.isEmpty ? nil : t
-                    projects.update(p)
+                    voice.cancel()
+                    projects.setReflection(text, on: project.id)
                     dismiss()
                 }
                 .buttonStyle(PrimaryButtonStyle())
             }
         }
         .padding(24)
-        .frame(width: 520)
+        .frame(width: 560)
         .onAppear { text = projects.project(id: project.id)?.reflection ?? project.reflection ?? "" }
     }
 }

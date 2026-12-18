@@ -22,6 +22,10 @@ struct ProjectDetailView: View {
     @State private var showLost = false
     @State private var showFollowUp = false
     @State private var reflecting = false
+    /// Lens asking once, as the project wraps up: "How did it go?"
+    @State private var askingHowItWent = false
+    /// The simple page shows the timeline, or her notes.
+    @State private var simpleNotes = false
     /// The step she clicked on the simple page's stage card, to peek at what happened in it.
     @State private var simplePeek: ProjectStage?
     /// The page's width, so the stage, money and deliverables cards sit side by side when there's room.
@@ -44,6 +48,7 @@ struct ProjectDetailView: View {
                         topBar
                         header
                         topRow
+                        PastLessonsCard(project: project)
                         if appearance.simple { simpleBelow } else { everythingBelow }
                     }
                     .padding(.horizontal, 44)
@@ -57,6 +62,7 @@ struct ProjectDetailView: View {
         .sheet(isPresented: $showLost) { if let quote { LostSheet(dealID: quote.id) } }
         .sheet(isPresented: $showFollowUp) { if let quote { FollowUpSheet(dealID: quote.id) } }
         .sheet(isPresented: $reflecting) { ReflectionSheet(project: project) }
+        .sheet(isPresented: $askingHowItWent) { ReflectionSheet(project: project, asking: true) }
         .sheet(isPresented: $editing) { ProjectEditor(initial: project) { projects.update($0) } }
         .sheet(isPresented: $addingPerson) {
             VStack(alignment: .leading, spacing: 16) {
@@ -69,17 +75,38 @@ struct ProjectDetailView: View {
         }
         // Back where she left this project, even after visiting another section; a project she
         // hasn't opened yet starts on its timeline.
-        .onAppear { place = navigator.projectTabs[project.id] ?? .tab(.timeline) }
+        .onAppear {
+            place = navigator.projectTabs[project.id] ?? .tab(.timeline)
+            askHowItWentIfJustFinished()
+        }
         .onChange(of: project.id) { _, id in
             simplePeek = nil
+            simpleNotes = false
             place = navigator.projectTabs[id] ?? .tab(.timeline)
+            askHowItWentIfJustFinished()
         }
         .onChange(of: place) { _, now in navigator.projectTabs[project.id] = now }
         // When she moves the project on, follow it if she was looking at the step it left.
         .onChange(of: project.stage) { old, new in
             if place == .stage(old) { place = .stage(new) }
             if simplePeek == new { simplePeek = nil }
+            if new.order > old.order { askHowItWentIfJustFinished() }
         }
+    }
+
+    /// When a project has just reached Wrapping up or Past projects, Lens asks once how it went.
+    /// Not for one that didn't go through, one she already wrote about, or one that got there a while ago.
+    private func askHowItWentIfJustFinished() {
+        guard let p = projects.project(id: project.id), p.stage == .paid || p.stage == .archived,
+              p.howItWentAsked != true, (p.reflection ?? "").isEmpty,
+              p.didntHappen != true, !deals.didntBook(p) else { return }
+        let arrived = p.events.last { $0.text.contains(ProjectStage.paid.label) || $0.text.contains(ProjectStage.archived.label) }?.date
+        guard let arrived, Date().timeIntervalSince(arrived) < 14 * 86_400 else { return }
+        var asked = p
+        asked.howItWentAsked = true
+        projects.update(asked)
+        // Let the move finish on screen first.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { askingHowItWent = true }
     }
 
     // MARK: - Top: back, Ask Lens, Edit
@@ -326,18 +353,29 @@ struct ProjectDetailView: View {
         }
         HStack(alignment: .top, spacing: 20) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Timeline").font(Theme.display(size: 22)).foregroundStyle(Theme.text)
-                ProjectTimeline(project: project)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .leading, spacing: 20) {
-                ProjectPeopleCard(project: project) { addingPerson = true }
-                if project.stage.order >= ProjectStage.delivered.order || !(project.reflection ?? "").isEmpty {
-                    reflectionBox.panel(padding: 20)
+                HStack(spacing: 4) {
+                    tabButton("Timeline", on: !simpleNotes) { simpleNotes = false }
+                    tabButton(noteCount > 0 ? "Notes · \(noteCount)" : "Notes", on: simpleNotes) { simpleNotes = true }
+                }
+                .padding(4)
+                .background(Theme.panel)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.line))
+                .fixedSize()
+                if simpleNotes {
+                    ProjectJournalTab(project: project, onHowItWent: { reflecting = true })
+                } else {
+                    ProjectTimeline(project: project)
                 }
             }
-            .frame(width: 320)
-            .padding(.top, 42)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !simpleNotes {
+                VStack(alignment: .leading, spacing: 20) {
+                    ProjectPeopleCard(project: project) { addingPerson = true }
+                }
+                .frame(width: 320)
+                .padding(.top, 58)
+            }
         }
         HStack(spacing: 0) {
             Text("Meeting notes, files, hours and every detail are in ")
@@ -363,12 +401,12 @@ struct ProjectDetailView: View {
                     ProjectPeopleCard(project: project) { place = .tab(.people) }
                     footagePanel
                     AutoFiledPanel(project: project)
-                    reflectionBox.panel(padding: 20)
                 }
                 .frame(width: 340)
             }
         case .tab(.people):
             ProjectPeopleTab(project: project)
+        case .tab(.journal): ProjectJournalTab(project: project, onHowItWent: { reflecting = true })
         case .tab(.notes): ProjectNotesTab(project: project)
         case .tab(.emails): ProjectEmailsTab(project: project)
         case .tab(.proposal): ProjectProposalTab(project: project)
@@ -388,6 +426,7 @@ struct ProjectDetailView: View {
     private func count(_ t: ProjectTab) -> Int? {
         switch t {
         case .people: return project.people?.count ?? 0
+        case .journal: return noteCount
         case .notes: return project.meetingNotes?.count ?? 0
         case .emails: return project.emails?.count ?? 0
         case .proposal:
@@ -444,21 +483,7 @@ struct ProjectDetailView: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// Her notes on how it went, kept for pricing the next one.
-    private var reflectionBox: some View {
-        let note = (project.reflection ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return VStack(alignment: .leading, spacing: 10) {
-            SectionLabel("How it went")
-            Text(note.isEmpty ? "Your own notes: what you quoted, what it really took, and what you'd do differently. Ask Lens reads them when you price new work."
-                              : note)
-                .font(Theme.font(size: 14))
-                .foregroundStyle(note.isEmpty ? Theme.muted : Theme.text2)
-                .fixedSize(horizontal: false, vertical: true)
-            Button(note.isEmpty ? "+ Add notes" : "Change notes") { reflecting = true }
-                .buttonStyle(.plain)
-                .font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.teal)
-        }
-    }
+    private var noteCount: Int { project.notes?.count ?? 0 }
 
     // MARK: - Footage
 

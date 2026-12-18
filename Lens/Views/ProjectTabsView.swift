@@ -5,6 +5,8 @@ import AppKit
 enum ProjectTab: String, CaseIterable, Identifiable {
     case timeline = "Timeline"
     case people = "People"
+    /// Her own notes, typed or dictated, and how it went.
+    case journal = "Notes"
     case notes = "Meeting notes"
     case emails = "Emails"
     case proposal = "Proposal and files"

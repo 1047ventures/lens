@@ -51,6 +51,38 @@ final class ProjectStore: ObservableObject {
         update(updated)
     }
 
+    // MARK: Her notes
+
+    func addNote(_ text: String, to id: UUID) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, var p = project(id: id) else { return }
+        p.notes = (p.notes ?? []) + [ProjectNote(text: t)]
+        update(p)
+    }
+
+    func changeNote(_ noteID: UUID, to text: String, on id: UUID) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, var p = project(id: id), let i = p.notes?.firstIndex(where: { $0.id == noteID }) else { return }
+        guard p.notes?[i].text != t else { return }
+        p.notes?[i].text = t
+        p.notes?[i].edited = Date()
+        update(p)
+    }
+
+    func deleteNote(_ noteID: UUID, on id: UUID) {
+        guard var p = project(id: id) else { return }
+        p.notes = (p.notes ?? []).filter { $0.id != noteID }
+        update(p)
+    }
+
+    func setReflection(_ text: String, on id: UUID) {
+        guard var p = project(id: id) else { return }
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        p.reflection = t.isEmpty ? nil : t
+        p.howItWentAsked = true
+        update(p)
+    }
+
     func addEvent(_ text: String, to project: Project) {
         guard var updated = self.project(id: project.id) else { return }
         updated.events.append(ProjectEvent(text: text))

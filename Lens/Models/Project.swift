@@ -209,6 +209,15 @@ struct AutoFiled: Codable, Hashable, Identifiable {
     var date = Date()
 }
 
+/// One of her own notes on a project, typed or dictated: what happened, what it really took, what to remember.
+struct ProjectNote: Codable, Hashable, Identifiable {
+    var id = UUID()
+    var date = Date()
+    var text: String
+    /// When she last changed it, if she has.
+    var edited: Date?
+}
+
 /// A gig. Footage, history and (later) money and gear all hang off this.
 struct Project: Codable, Identifiable, Hashable {
     let id: UUID
@@ -281,6 +290,11 @@ struct Project: Codable, Identifiable, Hashable {
     /// Her own notes on how the project went: what she quoted, what it really took, what she'd do differently.
     /// Ask Lens reads these when she prices new work. Optional so older saved projects still load.
     var reflection: String?
+    /// Her own dated notes on the project, typed or dictated (the Notes tab). Optional so older saved projects still load.
+    var notes: [ProjectNote]?
+    /// True once Lens has asked "How did it go?" (when the project reached Wrapping up or Past projects), so it
+    /// only asks once. Optional so older saved projects still load.
+    var howItWentAsked: Bool?
     /// What she's handing over: the film, a social cut, the stills, each with a due day and whether it's gone.
     /// Optional so older saved projects still load; nil means none added yet (see `deliverableList`).
     var deliverables: [Deliverable]?
