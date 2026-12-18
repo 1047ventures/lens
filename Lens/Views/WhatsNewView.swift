@@ -17,6 +17,8 @@ enum WhatsNew {
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
         ("2.0.35", [
+            Item(icon: "video", title: "Zoom stays connected",
+                 detail: "After you connect Zoom, Lens now reads your past meeting summaries instead of saying your sign-in has run out. If Zoom does refuse something, the Zoom card says what Zoom said (a missing permission, a code that didn't work) and Get help sends those exact words. Connected and \"run out\" never show together: if the sign-in really is gone, the card shows Connect Zoom again."),
             Item(icon: "dollarsign.circle", title: "Each project's money adds up",
                  detail: "On a project, Invoiced and Paid now count only that project's invoices and payments, not everything for the client. Click Fix on the Money card to link or unlink an invoice, mark it paid or not paid, add a payment, remove one that's wrong or there twice, or move it to another project. Each fix has Undo and shows in the timeline. Moving a project to Wrapping up or Past projects never marks it paid: what's still owed keeps showing, in coral once it's late."),
         ]),
