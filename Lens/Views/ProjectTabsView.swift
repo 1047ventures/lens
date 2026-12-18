@@ -3,7 +3,7 @@ import AppKit
 
 /// The tabs on a project page, with their names as the user sees them.
 enum ProjectTab: String, CaseIterable, Identifiable {
-    case overview = "Overview"
+    case timeline = "Timeline"
     case people = "People"
     case notes = "Meeting notes"
     case emails = "Emails"
@@ -47,7 +47,9 @@ extension ProjectStore {
             case .budget:
                 if let a = d.amount, a > 0 { p.price = a }
             case .deliverable:
-                p.events.append(ProjectEvent(text: "Deliverable: \(d.value)"))
+                var list = p.deliverableList
+                if !list.contains(where: { $0.name.lowercased() == d.value.lowercased() }) { list.append(Deliverable(name: d.value)) }
+                p.deliverables = list
             }
             p.events.append(ProjectEvent(text: "Added from an email: \(d.text)"))
             settle(d, in: &p)

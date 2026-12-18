@@ -398,7 +398,7 @@ struct PersonDetailView: View {
                         .background(color.opacity(0.16)).foregroundStyle(color)
                         .clipShape(Capsule())
                 }
-                PersonStepSegments(stage: p.stage, color: color, finished: p.stage == .archived && !lost)
+                StepBar(stage: p.stage, fill: color, height: 6)
                 HStack(alignment: .firstTextBaseline) {
                     Text(next).font(Theme.font(size: 13)).foregroundStyle(Theme.text2).lineLimit(1)
                     Spacer(minLength: 6)
@@ -439,7 +439,7 @@ struct PersonDetailView: View {
                         .background(Palette.slate.opacity(0.16)).foregroundStyle(Palette.slate)
                         .clipShape(Capsule())
                 }
-                PersonStepSegments(stage: .lead, color: Palette.slate, finished: false)
+                StepBar(stage: .lead, fill: Palette.slate, height: 6)
                 HStack {
                     Text("Last touched \(d.lastTouch.formatted(.dateTime.month(.abbreviated).day()))")
                         .font(Theme.font(size: 13)).foregroundStyle(Theme.text2)
@@ -1008,24 +1008,6 @@ private struct PersonMonthBar: View {
     @ViewBuilder private func piece(_ n: Int, _ color: Color, _ unit: CGFloat) -> some View {
         if n > 0 {
             RoundedRectangle(cornerRadius: 4).fill(color).frame(height: max(4, CGFloat(n) * unit - 3))
-        }
-    }
-}
-
-/// The eight steps of a project as short segments, filled up to where it is.
-private struct PersonStepSegments: View {
-    let stage: ProjectStage
-    let color: Color
-    let finished: Bool
-
-    var body: some View {
-        let steps = ProjectStage.allCases.filter { $0 != .archived }
-        HStack(spacing: 4) {
-            ForEach(steps) { s in
-                Capsule()
-                    .fill(finished || s.order <= stage.order ? color : Theme.track)
-                    .frame(height: 6)
-            }
         }
     }
 }

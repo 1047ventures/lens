@@ -1,19 +1,19 @@
 import SwiftUI
 import AppKit
 
-/// One project's hub: where it is in the lifecycle, and everything for it in one place, in tabs:
-/// Overview, People, Meeting notes, Emails, Proposal and files, Hours, Money.
+/// One project's page. At the top: where it is (the stage card, with the one button that moves it on),
+/// the money and what she's handing over. Underneath: everything that happened, as a timeline.
+/// Everything adds tabs for people, calls, emails, files, hours and money, and each step's own page.
 struct ProjectDetailView: View {
     let project: Project
     @EnvironmentObject private var projects: ProjectStore
     @EnvironmentObject private var deals: DealStore
     @EnvironmentObject private var zoom: ZoomNotes
-    @State private var place: ProjectPlace = .tab(.overview)
+    @State private var place: ProjectPlace = .tab(.timeline)
     @EnvironmentObject private var viewModel: ScanViewModel
     @EnvironmentObject private var navigator: Navigator
     @EnvironmentObject private var money: MoneyStore
     @State private var editing = false
-    @State private var confirmDelete = false
     @State private var moving = false
     @EnvironmentObject private var appearance: Appearance
     @State private var addingPerson = false
@@ -22,8 +22,10 @@ struct ProjectDetailView: View {
     @State private var showLost = false
     @State private var showFollowUp = false
     @State private var reflecting = false
-    /// The step chip she clicked on the simple page, to peek at what happened in it.
+    /// The step she clicked on the simple page's stage card, to peek at what happened in it.
     @State private var simplePeek: ProjectStage?
+    /// The page's width, so the stage, money and deliverables cards sit side by side when there's room.
+    @State private var pageWidth: CGFloat = 1300
     /// The quote behind this project, when it has one (every inquiry does).
     private var quote: Deal? { deals.quote(for: project) }
 
@@ -36,219 +38,76 @@ struct ProjectDetailView: View {
         Group {
             if let quote, navigator.builderDealID == quote.id {
                 ProposalBuilderView(dealID: quote.id)
-            } else if appearance.simple { simpleBody } else { everythingBody }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        topBar
+                        header
+                        topRow
+                        if appearance.simple { simpleBelow } else { everythingBelow }
+                    }
+                    .padding(.horizontal, 44)
+                    .padding(.vertical, 30)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .readWidth($pageWidth)
+                }
+            }
         }
         .sheet(isPresented: $showWon) { if let quote { WonSheet(dealID: quote.id) } }
         .sheet(isPresented: $showLost) { if let quote { LostSheet(dealID: quote.id) } }
         .sheet(isPresented: $showFollowUp) { if let quote { FollowUpSheet(dealID: quote.id) } }
         .sheet(isPresented: $reflecting) { ReflectionSheet(project: project) }
+        .sheet(isPresented: $editing) { ProjectEditor(initial: project) { projects.update($0) } }
+        .sheet(isPresented: $addingPerson) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Who's on it").font(Theme.display(size: 22)).foregroundStyle(Theme.text)
+                ScrollView { ProjectPeopleTab(project: project) }
+                HStack { Spacer(); Button("Done") { addingPerson = false }.buttonStyle(PrimaryButtonStyle()) }
+            }
+            .padding(24)
+            .frame(width: 640, height: 520)
+        }
         // Back where she left this project, even after visiting another section; a project she
-        // hasn't opened yet starts on the step it's at.
-        .onAppear { place = navigator.projectTabs[project.id] ?? .stage(project.stage) }
+        // hasn't opened yet starts on its timeline.
+        .onAppear { place = navigator.projectTabs[project.id] ?? .tab(.timeline) }
         .onChange(of: project.id) { _, id in
             simplePeek = nil
-            place = navigator.projectTabs[id] ?? .stage(projects.project(id: id)?.stage ?? .lead)
+            place = navigator.projectTabs[id] ?? .tab(.timeline)
         }
         .onChange(of: place) { _, now in navigator.projectTabs[project.id] = now }
         // When she moves the project on, follow it if she was looking at the step it left.
-        .onChange(of: project.stage) { old, new in if place == .stage(old) { place = .stage(new) } }
-    }
-
-    /// Overview's boxes in their usual order; she can rearrange, resize or hide them.
-    private var overviewBoxes: [PageBox] {
-        [
-            PageBox("footage", "Footage", color: Theme.teal) { footagePanel },
-            PageBox("story", "The story so far", color: Theme.teal, half: true) { story },
-            PageBox("details", "Details", color: Theme.teal, half: true) { details },
-            PageBox("glance", "In this project", color: Theme.teal, half: true) { atAGlance },
-            PageBox("autoFiled", "Filed by Lens", color: Theme.amber, half: true) { AutoFiledPanel(project: project) },
-            PageBox("reflection", "How it went", color: Palette.blue, half: true,
-                    about: "Your notes on how the project went, for pricing the next one") { reflectionBox },
-        ]
-    }
-
-    /// The simple page's boxes in their usual order; the name and dates stay at the top.
-    private var simpleBoxes: [PageBox] {
-        var boxes: [PageBox] = [
-            PageBox("stage", "Where it's at", color: Theme.teal) { simpleStageLine },
-            PageBox("next", "Next up", color: Theme.coral, half: true) { simpleNextUp },
-            PageBox("people", "Who's on it", color: Palette.orchid, half: true) { simplePeople },
-        ]
-        let hasMoney = !moneySentences.isEmpty, hasEmails = !(project.emails ?? []).isEmpty
-        if hasMoney { boxes.append(PageBox("money", "Money", color: Palette.lime, half: hasEmails) { simpleMoney }) }
-        if hasEmails {
-            boxes.append(PageBox("emails", "Latest emails", color: Palette.blue, half: hasMoney) { simpleEmails })
+        .onChange(of: project.stage) { old, new in
+            if place == .stage(old) { place = .stage(new) }
+            if simplePeek == new { simplePeek = nil }
         }
-        if project.stage.order >= ProjectStage.delivered.order || !(project.reflection ?? "").isEmpty {
-            boxes.append(PageBox("reflection", "How it went", color: Palette.blue) { reflectionBox })
-        }
-        boxes.append(PageBox("more", "Where to find the rest", color: Theme.muted) { simpleFooter })
-        return boxes
     }
 
-    private var everythingBody: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                HStack(spacing: 18) {
-                    BackLink(fallback: "All projects") { navigator.projectID = nil; navigator.clientKey = nil }
-                    clientLink
-                }
+    // MARK: - Top: back, Ask Lens, Edit
 
-                header
-                stageTrack
-                tabBar
-                switch place {
-                case .stage(let step):
-                    ProjectStageView(project: project, stage: step, books: books, footage: footagePanel) { place = .tab($0) }
-                case .tab(.overview):
-                    ArrangeablePage("project", columns: true, spacing: 28, boxes: overviewBoxes)
-                case .tab(.people):
-                    ProjectPeopleTab(project: project)
-                case .tab(.notes): ProjectNotesTab(project: project)
-                case .tab(.emails): ProjectEmailsTab(project: project)
-                case .tab(.proposal): ProjectProposalTab(project: project)
-                case .tab(.hours):
-                    VStack(alignment: .leading, spacing: 28) {
-                        ProjectTimePanel(project: project, books: books)
-                        ProjectHoursTab(project: project)
-                    }
-                case .tab(.money):
-                    VStack(alignment: .leading, spacing: 28) {
-                        ProjectMoneyPanel(project: project, books: books)
-                        ProjectMoneyTab(project: project)
-                    }
-                }
+    private var topBar: some View {
+        HStack(spacing: 18) {
+            BackLink(fallback: "All projects") { navigator.projectID = nil; navigator.clientKey = nil }
+            clientLink
+            Spacer(minLength: 12)
+            Button {
+                navigator.askDraft = "How's \(project.name) going? What should I do next?"
+                navigator.askOpen = true
+            } label: {
+                Label("Ask Lens about this", systemImage: "sparkles")
             }
-            .padding(.horizontal, 48)
-            .padding(.vertical, 32)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .sheet(isPresented: $editing) {
-            ProjectEditor(initial: project) { projects.update($0) }
-        }
-        .confirmationDialog("Delete \(project.name)?", isPresented: $confirmDelete) {
-            Button("Delete project", role: .destructive) {
-                navigator.projectID = nil
-                if let quote, quote.stage != .won { deals.delete(quote) }
-                projects.delete(project)
+            .buttonStyle(SecondaryButtonStyle())
+            .help("Ask Lens anything about this project: how it's going, what's next, what the client said")
+            Menu {
+                Button("Edit details…") { editing = true }
+                Button(project.reflection?.isEmpty == false ? "Change how it went…" : "Notes on how it went…") { reflecting = true }
+                Divider()
+                ProjectMoveItems(project: project)
+            } label: {
+                Text("Edit").font(Theme.font(size: 13, weight: .bold))
             }
-        } message: {
-            Text("This removes the project from Lens. Its footage folder stays where it is.")
-        }
-    }
-
-    // MARK: - Tabs
-
-    private func count(_ t: ProjectTab) -> Int? {
-        switch t {
-        case .people: return project.people?.count ?? 0
-        case .notes: return project.meetingNotes?.count ?? 0
-        case .emails: return project.emails?.count ?? 0
-        case .proposal:
-            return (project.documents?.count ?? 0) + (deals.deals.contains { $0.projectID == project.id } ? 1 : 0)
-        case .overview, .hours, .money: return nil
-        }
-    }
-
-    private var tabBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(ProjectTab.allCases) { t in
-                    let label = count(t).map { "\(t.rawValue) · \($0)" } ?? t.rawValue
-                    let waiting = t == .notes ? zoom.waiting(for: project.id).count : 0
-                    let on = place == .tab(t)
-                    Button {
-                        place = .tab(t)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(label)
-                            if waiting > 0 {
-                                Text("\(waiting) new")
-                                    .font(Theme.font(size: 11, weight: .bold))
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(Palette.violet.opacity(0.25))
-                                    .foregroundStyle(Palette.violet)
-                                    .clipShape(Capsule())
-                            }
-                        }
-                        .font(Theme.font(size: 13, weight: on ? .semibold : .medium))
-                        .foregroundStyle(on ? Theme.text : Theme.muted)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(on ? Theme.raised : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(on ? .isSelected : [])
-                }
-            }
-        }
-        .padding(4)
-        .background(Theme.panel)
-        .clipShape(RoundedRectangle(cornerRadius: 11))
-        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Theme.line))
-    }
-
-    /// A short list on Overview of what's in the other tabs, each one tap away.
-    private var atAGlance: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionLabel("In this project")
-            ForEach([ProjectTab.people, .notes, .emails, .proposal]) { t in
-                Button { place = .tab(t) } label: {
-                    HStack {
-                        Text(t.rawValue).foregroundStyle(Theme.text2)
-                        Spacer()
-                        Text("\(count(t) ?? 0)").foregroundStyle(Theme.muted)
-                        Image(systemName: "chevron.right").font(Theme.font(size: 10, weight: .semibold)).foregroundStyle(Theme.muted)
-                    }
-                    .font(Theme.font(size: 13))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .panel(padding: 20)
-    }
-
-    // MARK: - Header and lifecycle
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(project.name)
-                    .font(Theme.font(size: 30, weight: .bold))
-                    .foregroundStyle(Theme.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button { editing = true } label: {
-                    Image(systemName: "pencil").font(Theme.font(size: 15)).foregroundStyle(Theme.muted)
-                }
-                .buttonStyle(.plain)
-                .help("Change the name, client, place or price")
-                Button {
-                    navigator.askDraft = "How's \(project.name) going? What should I do next?"
-                    navigator.askOpen = true
-                } label: {
-                    Label("Talk to Claude about this project", systemImage: "sparkles")
-                        .font(Theme.font(size: 13, weight: .semibold))
-                }
-                .buttonStyle(SecondaryButtonStyle())
-                .help("Ask Claude anything about this project: how it's going, what's next, what the client said")
-                Spacer(minLength: 20)
-                if let price = headerPrice { HeadlineNumber(text: price, size: 26) }
-            }
-            let meta = [project.client,
-                        project.nextKeyDate.map { "Next: \($0.title), \($0.when)" } ?? "",
-                        project.location,
-                        project.stage == .lead && !(quote?.source ?? "").isEmpty ? "came in by \(quote!.source.lowercased())" : ""]
-                .filter { !$0.isEmpty }
-            if !meta.isEmpty {
-                Text(meta.joined(separator: " · "))
-                    .font(Theme.font(size: 14))
-                    .foregroundStyle(Theme.text3)
-            }
-            ProjectSummaryView(project: project, size: 16)
-                .padding(.top, 4)
+            .menuStyle(.button)
+            .fixedSize()
+            .help("Change the name, client, place or price, move it to another step, or delete it")
         }
     }
 
@@ -268,6 +127,323 @@ struct ProjectDetailView: View {
         }
     }
 
+    // MARK: - Header
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 20) {
+                VStack(alignment: .leading, spacing: 4) {
+                    let meta = [project.client.isEmpty ? "Your own project" : project.client,
+                                project.location,
+                                project.stage == .lead && !(quote?.source ?? "").isEmpty && quote?.source != "Added by hand" ? "came in by \(quote!.source.lowercased())" : ""]
+                        .filter { !$0.isEmpty }
+                    Text(meta.joined(separator: " · "))
+                        .font(Theme.font(size: 14, weight: .semibold)).foregroundStyle(Theme.muted)
+                    Text(project.name)
+                        .font(Theme.display(size: 40)).foregroundStyle(Theme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+                let crew = (project.people ?? []).prefix(4)
+                if !crew.isEmpty {
+                    HStack(spacing: -8) {
+                        ForEach(Array(crew)) { InitialsBadge(name: $0.name, size: 36, tint: $0.role == "Client" ? Palette.blue : Theme.teal, ring: Theme.ground) }
+                    }
+                }
+                if let price = headerPrice { HeadlineNumber(text: price, size: 36) }
+            }
+            ProjectSummaryView(project: project, size: 16)
+                .padding(.top, 2)
+        }
+    }
+
+    /// The price: what's being quoted while it's at Quoting, what it's booked at after.
+    private var headerPrice: String? {
+        if project.stage == .lead, let quote {
+            let text = deals.valueText(of: quote)
+            return text == "No price yet" || text.isEmpty ? nil : text
+        }
+        return books.price.map { Money.short($0) }
+    }
+
+    // MARK: - Stage, money, deliverables
+
+    @ViewBuilder private var topRow: some View {
+        if pageWidth >= 1150 {
+            HStack(alignment: .top, spacing: 16) {
+                stageCard.frame(minWidth: 420, maxWidth: .infinity)
+                ProjectMoneyCard(project: project, books: books, openMore: appearance.simple ? nil : { place = .tab(.money) })
+                    .frame(minWidth: 260, maxWidth: 320)
+                ProjectDeliverablesCard(project: project).frame(minWidth: 300, maxWidth: 400)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            VStack(alignment: .leading, spacing: 16) {
+                stageCard
+                HStack(alignment: .top, spacing: 16) {
+                    ProjectMoneyCard(project: project, books: books, openMore: appearance.simple ? nil : { place = .tab(.money) })
+                    ProjectDeliverablesCard(project: project)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var stageCard: some View {
+        let lostOne = deals.didntBook(project) || project.didntHappen == true
+        let since = StageWindows(project).windows[project.stage]?.start
+        let selected: ProjectStage? = appearance.simple ? simplePeek : { if case .stage(let s) = place { return s } else { return nil } }()
+        return StageCard(
+            stage: project.stage,
+            title: project.stage == .archived ? (lostOne ? "Didn't go through" : "Past project") : nil,
+            since: since.flatMap { $0 == .distantPast ? nil : "since " + $0.formatted(.dateTime.month(.abbreviated).day()) },
+            next: stageNext,
+            selected: selected,
+            onBack: backStep,
+            onForward: forwardStep,
+            onStep: { step in
+                if appearance.simple {
+                    simplePeek = simplePeek == step || step == project.stage ? nil : step
+                } else {
+                    place = .stage(step)
+                }
+            }
+        ) {
+            primaryAction
+            moreMenu
+        }
+    }
+
+    /// What's next, in a sentence: what's late first, then the step's next move and the next date.
+    private var stageNext: String {
+        if let a = WallAttention.check(project, deals: deals, money: money), a.urgent { return a.sentence }
+        var line = SimpleProject.nextLine(project)
+        if project.stage == .lead, let quote, quote.stage.isOpen { line = DealCard.nextMove(quote) + "." }
+        if project.stage == .delivered,
+           let due = money.receivables.filter({ $0.projectID == project.id && $0.paidOn == nil }).map(\.due).min() {
+            line = "Delivered. The final payment is due \(SimpleProject.when(due))."
+        }
+        if let k = project.nextKeyDate, k.kind != .shoot, project.stage != .lead {
+            line += " Next: \(k.title.lowercased()), \(k.when)."
+        }
+        return line
+    }
+
+    private var backStep: (() -> Void)? {
+        guard project.stage != .lead, let previous = project.stage.previous else { return nil }
+        if project.stage == .archived, let quote, quote.stage == .lost { return nil }
+        return { ProjectMoves.move(project, to: previous, projects: projects, deals: deals) }
+    }
+
+    private var forwardStep: (() -> Void)? {
+        guard let next = project.stage.next else { return nil }
+        if project.stage == .lead, let quote, quote.stage.isOpen { return { showWon = true } }
+        return { ProjectMoves.move(project, to: next, projects: projects, deals: deals) }
+    }
+
+    /// The one button that moves the project on.
+    @ViewBuilder private var primaryAction: some View {
+        switch project.stage {
+        case .lead:
+            if let quote, quote.stage.isOpen {
+                if quote.stage == .inquiry {
+                    if quotes.uploadedProposal(dealID: quote.id, projectID: project.id) != nil {
+                        Button("Open your proposal") { quotes.openProposal(for: quote, deals: deals, projects: projects) }
+                            .buttonStyle(OnDarkButtonStyle())
+                    } else {
+                        Button("Build the proposal") { navigator.builderDealID = quote.id }.buttonStyle(OnDarkButtonStyle())
+                    }
+                } else {
+                    Button("Mark as booked") { showWon = true }.buttonStyle(OnDarkButtonStyle())
+                }
+            } else {
+                Button("Mark as booked") { projects.setStage(.booked, for: project) }.buttonStyle(OnDarkButtonStyle())
+            }
+        case .paid:
+            if project.folderPath != nil, !project.isOnServer {
+                Button(moving ? "Moving…" : "Move footage to the server") { moveToServer() }
+                    .buttonStyle(OnDarkButtonStyle()).disabled(moving)
+            } else {
+                Button("Move to past projects") { projects.setStage(.archived, for: project) }.buttonStyle(OnDarkButtonStyle())
+            }
+        case .archived:
+            if let quote, quote.stage == .lost {
+                Button("Reopen") { deals.reopen(quote, projects: projects) }.buttonStyle(OnDarkButtonStyle())
+                    .help("They came back: put it back at Quoting")
+            }
+        case .revisions:
+            Button("Changes sent, mark as paid") { projects.setStage(.paid, for: project) }.buttonStyle(OnDarkButtonStyle())
+        case .shoot:
+            Button("The shoot is done") { projects.setStage(.edit, for: project) }.buttonStyle(OnDarkButtonStyle())
+                .help("On to editing")
+        default:
+            if let next = project.stage.next {
+                Button(next.moveLabel) { projects.setStage(next, for: project) }.buttonStyle(OnDarkButtonStyle())
+            }
+        }
+    }
+
+    /// Everything else she can do from here: the quote's other moves, changes, and any step.
+    private var moreMenu: some View {
+        Menu {
+            if project.stage == .lead, let quote, quote.stage.isOpen {
+                if quote.stage == .inquiry {
+                    Button("Quote sent") { deals.setStage(.proposalOut, for: quote, note: "Quote sent") }
+                    Button("Mark as booked…") { showWon = true }
+                } else {
+                    Button("See the proposal") { navigator.builderDealID = quote.id }
+                }
+                Button("Log a follow-up…") { showFollowUp = true }
+                Button("Didn't book…") { showLost = true }
+                Divider()
+            }
+            if project.stage == .delivered {
+                Button("They want changes") { projects.setStage(.revisions, for: project) }
+            }
+            if project.stage == .edit, project.folderURL == nil {
+                Button("Choose the footage folder…") { chooseFolder() }
+            }
+            ProjectMoveItems(project: project, includeDelete: false)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Theme.current.sideText)
+                .frame(width: 38, height: 38)
+                .background(Circle().fill(Theme.current.sideText.opacity(0.12)))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("More: other moves for this project")
+    }
+
+    // MARK: - Simple: the timeline and who's on it
+
+    @ViewBuilder private var simpleBelow: some View {
+        if let step = simplePeek, step != project.stage {
+            ProjectStageView(project: project, stage: step, books: books, footage: EmptyView(), briefOnly: true) { _ in }
+        }
+        HStack(alignment: .top, spacing: 20) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Timeline").font(Theme.display(size: 22)).foregroundStyle(Theme.text)
+                ProjectTimeline(project: project)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 20) {
+                ProjectPeopleCard(project: project) { addingPerson = true }
+                if project.stage.order >= ProjectStage.delivered.order || !(project.reflection ?? "").isEmpty {
+                    reflectionBox.panel(padding: 20)
+                }
+            }
+            .frame(width: 320)
+            .padding(.top, 42)
+        }
+        HStack(spacing: 0) {
+            Text("Meeting notes, files, hours and every detail are in ")
+            Button("Everything") { Appearance.shared.detail = .everything }
+                .buttonStyle(.link)
+            Text(".")
+        }
+        .font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
+    }
+
+    // MARK: - Everything: tabs
+
+    @ViewBuilder private var everythingBelow: some View {
+        tabBar
+        switch place {
+        case .stage(let step):
+            ProjectStageView(project: project, stage: step, books: books, footage: footagePanel) { place = .tab($0) }
+        case .tab(.timeline):
+            HStack(alignment: .top, spacing: 20) {
+                ProjectTimeline(project: project) { place = .tab($0) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 20) {
+                    ProjectPeopleCard(project: project) { place = .tab(.people) }
+                    footagePanel
+                    AutoFiledPanel(project: project)
+                    reflectionBox.panel(padding: 20)
+                }
+                .frame(width: 340)
+            }
+        case .tab(.people):
+            ProjectPeopleTab(project: project)
+        case .tab(.notes): ProjectNotesTab(project: project)
+        case .tab(.emails): ProjectEmailsTab(project: project)
+        case .tab(.proposal): ProjectProposalTab(project: project)
+        case .tab(.hours):
+            VStack(alignment: .leading, spacing: 28) {
+                ProjectTimePanel(project: project, books: books)
+                ProjectHoursTab(project: project)
+            }
+        case .tab(.money):
+            VStack(alignment: .leading, spacing: 28) {
+                ProjectMoneyPanel(project: project, books: books)
+                ProjectMoneyTab(project: project)
+            }
+        }
+    }
+
+    private func count(_ t: ProjectTab) -> Int? {
+        switch t {
+        case .people: return project.people?.count ?? 0
+        case .notes: return project.meetingNotes?.count ?? 0
+        case .emails: return project.emails?.count ?? 0
+        case .proposal:
+            return (project.documents?.count ?? 0) + (deals.deals.contains { $0.projectID == project.id } ? 1 : 0)
+        case .timeline, .hours, .money: return nil
+        }
+    }
+
+    /// The step's own page first (the step it's at, or the one she clicked on the stage card), then the tabs.
+    private var tabBar: some View {
+        let shownStep: ProjectStage = { if case .stage(let s) = place { return s } else { return project.stage } }()
+        let onStep: Bool = { if case .stage = place { return true } else { return false } }()
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                tabButton(ProjectTab.timeline.rawValue, on: place == .tab(.timeline)) { place = .tab(.timeline) }
+                tabButton(shownStep == project.stage ? "This step: \(shownStep.label)" : "Step: \(shownStep.label)", on: onStep) {
+                    place = .stage(project.stage)
+                }
+                ForEach(ProjectTab.allCases.filter { $0 != .timeline }) { t in
+                    let label = count(t).map { "\(t.rawValue) · \($0)" } ?? t.rawValue
+                    let waiting = t == .notes ? zoom.waiting(for: project.id).count : 0
+                    tabButton(label, badge: waiting > 0 ? "\(waiting) new" : nil, on: place == .tab(t)) { place = .tab(t) }
+                }
+            }
+        }
+        .padding(4)
+        .background(Theme.panel)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.line))
+    }
+
+    private func tabButton(_ label: String, badge: String? = nil, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(label)
+                if let badge {
+                    Text(badge)
+                        .font(Theme.font(size: 11, weight: .bold))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Palette.violet.opacity(0.25))
+                        .foregroundStyle(on ? Theme.current.sideText : Palette.violet)
+                        .clipShape(Capsule())
+                }
+            }
+            .font(Theme.font(size: 13, weight: on ? .bold : .medium))
+            .foregroundStyle(on ? Theme.current.sideText : Theme.text3)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(on ? Theme.current.sidebar : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
     /// Her notes on how it went, kept for pricing the next one.
     private var reflectionBox: some View {
         let note = (project.reflection ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -282,87 +458,6 @@ struct ProjectDetailView: View {
                 .buttonStyle(.plain)
                 .font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.teal)
         }
-    }
-
-    /// The price: what's being quoted while it's at Quoting, what it's booked at after.
-    private var headerPrice: String? {
-        if project.stage == .lead, let quote {
-            let text = deals.valueText(of: quote)
-            return text == "No price yet" || text.isEmpty ? nil : text
-        }
-        return books.price.map { Money.short($0) }
-    }
-
-    private var stageTrack: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            // Each step opens what happened in it (or what's coming); the bar is the way around a project.
-            HStack(alignment: .top, spacing: 4) {
-                ForEach(ProjectStage.allCases) { step in
-                    StageStep(step: step, current: project.stage, selected: place == .stage(step),
-                              name: step == .archived && (deals.didntBook(project) || project.didntHappen == true) ? "Didn't go through" : step.label) {
-                        place = .stage(step)
-                    }
-                }
-            }
-
-            HStack(spacing: 10) {
-                if project.stage == .lead, let quote, quote.stage.isOpen {
-                    quotingActions(quote)
-                } else if let quote, quote.stage == .lost, project.stage == .archived {
-                    Button("Reopen") { deals.reopen(quote, projects: projects) }.buttonStyle(PrimaryButtonStyle())
-                        .help("They came back: put it back at Quoting")
-                } else if project.stage == .paid, project.folderPath != nil, !project.isOnServer {
-                    Button(moving ? "Moving…" : "Move footage to the server") { moveToServer() }
-                        .buttonStyle(PrimaryButtonStyle())
-                        .disabled(moving)
-                } else if let next = project.stage.next, next != .archived {
-                    Button(next.moveLabel) {
-                        projects.setStage(next, for: project)
-                    }
-                    .buttonStyle(PrimaryButtonStyle())
-                }
-                if project.stage != .lead, let previous = project.stage.previous,
-                   project.stage != .archived {
-                    Button("Back to \(previous.label.lowercased())") {
-                        projects.setStage(previous, for: project, note: "Moved back to \(previous.label)")
-                        // Back to quoting means the quote is open again.
-                        if previous == .lead, let quote, quote.stage == .won { deals.setStage(.talking, for: quote, note: "Back to quoting") }
-                    }
-                    .buttonStyle(SecondaryButtonStyle())
-                }
-                Spacer()
-                ProjectMoveButton(project: project)
-            }
-        }
-    }
-
-    /// The buttons while it's at Quoting: the same spot every step's buttons sit in.
-    @ViewBuilder private func quotingActions(_ quote: Deal) -> some View {
-        let uploaded = quotes.uploadedProposal(dealID: quote.id, projectID: project.id) != nil
-        if quote.stage == .inquiry {
-            if uploaded {
-                Button("Open your proposal") { quotes.openProposal(for: quote, deals: deals, projects: projects) }
-                    .buttonStyle(PrimaryButtonStyle())
-            } else {
-                Button("Build proposal · \(BuilderStep.progress(quote))/\(BuilderStep.allCases.count)") { navigator.builderDealID = quote.id }
-                    .buttonStyle(PrimaryButtonStyle())
-            }
-            Button("Quote sent") { deals.setStage(.proposalOut, for: quote, note: "Quote sent") }
-                .buttonStyle(SecondaryButtonStyle())
-            Button("Mark as booked…") { showWon = true }.buttonStyle(SecondaryButtonStyle())
-                .help("They said yes: on to Planning")
-        } else {
-            Button("Mark as booked…") { showWon = true }.buttonStyle(PrimaryButtonStyle())
-                .help("They said yes: on to Planning")
-            if uploaded {
-                Button("Open your proposal") { quotes.openProposal(for: quote, deals: deals, projects: projects) }
-                    .buttonStyle(SecondaryButtonStyle())
-            } else {
-                Button("Proposal") { navigator.builderDealID = quote.id }.buttonStyle(SecondaryButtonStyle())
-            }
-        }
-        Button("Log a follow-up") { showFollowUp = true }.buttonStyle(SecondaryButtonStyle())
-        Button("Didn't book…") { showLost = true }.buttonStyle(SecondaryButtonStyle())
     }
 
     // MARK: - Footage
@@ -414,6 +509,7 @@ struct ProjectDetailView: View {
                 Text("No footage folder yet. Pick the folder this project's photos and videos live in.")
                     .font(Theme.font(size: 14))
                     .foregroundStyle(Theme.text3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let path = project.isOnServer ? project.archivedPath : project.folderPath {
                 Text((project.isOnServer ? "On the server: " : "") + path)
@@ -450,61 +546,6 @@ struct ProjectDetailView: View {
         if videos > 0 { parts.append("\(videos) video\(videos == 1 ? "" : "s")") }
         parts.append(ByteFormat.string(bytes))
         return parts.joined(separator: " · ")
-    }
-
-    // MARK: - Story and details
-
-    private var story: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            SectionLabel("The story so far")
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(project.events.enumerated()), id: \.element.id) { index, event in
-                    let isLatest = index == project.events.count - 1
-                    HStack(alignment: .top, spacing: 12) {
-                        Text(event.date.formatted(.dateTime.month(.abbreviated).day()))
-                            .font(Theme.font(size: 12))
-                            .foregroundStyle(Theme.muted)
-                            .frame(width: 52, alignment: .leading)
-                        Circle()
-                            .fill(isLatest ? Theme.text : Theme.tealDim)
-                            .frame(width: 9, height: 9)
-                            .padding(.top, 4)
-                        Text(event.text)
-                            .font(Theme.font(size: 14, weight: isLatest ? .semibold : .regular))
-                            .foregroundStyle(isLatest ? Theme.text : Theme.text2)
-                    }
-                    .padding(.bottom, 14)
-                }
-            }
-        }
-    }
-
-    private var details: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionLabel("Details")
-            detailRow("Client", project.client)
-            detailRow("Shoot", project.nextShootDay?.formatted(date: .abbreviated, time: .omitted) ?? "")
-            detailRow("Location", project.location)
-            detailRow("Keywords", (project.keywords ?? []).joined(separator: ", "))
-            detailRow("Price", books.price.map { Money.string($0) } ?? "")
-            HStack(spacing: 10) {
-                Button("Edit details") { editing = true }
-                    .buttonStyle(SecondaryButtonStyle())
-                Button("Delete") { confirmDelete = true }
-                    .buttonStyle(SecondaryButtonStyle())
-            }
-            .padding(.top, 4)
-        }
-        .panel(padding: 20)
-    }
-
-    private func detailRow(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(label).foregroundStyle(Theme.muted)
-            Spacer()
-            Text(value.isEmpty ? "—" : value).foregroundStyle(Theme.text2)
-        }
-        .font(Theme.font(size: 13))
     }
 
     // MARK: - Actions
@@ -554,330 +595,3 @@ enum ServerFolder {
 }
 
 
-// MARK: - Simple
-
-extension ProjectDetailView {
-    /// The steps on the simple page. Put away folds into Wrapping up.
-    private var chips: [ProjectStage] { [.lead, .booked, .deposit, .shoot, .edit, .delivered, .revisions, .paid] }
-
-    /// The chip that lights up as where the project is now.
-    private var currentChip: ProjectStage { project.stage == .archived ? .paid : project.stage }
-
-    private var stageSentence: String {
-        switch project.stage {
-        case .lead: return "You're quoting"
-        case .booked: return "You're planning"
-        case .deposit: return "The deposit is in"
-        case .shoot: return "You're shooting"
-        case .edit: return "You're editing"
-        case .delivered: return "You're getting paid"
-        case .revisions: return "You're making their changes"
-        case .paid: return "You're wrapping up"
-        case .archived: return deals.didntBook(project) || project.didntHappen == true ? "This one didn't go through" : "One of your past projects"
-        }
-    }
-
-    var simpleBody: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
-                HStack(spacing: 18) {
-                    BackLink(fallback: "All projects") { navigator.projectID = nil; navigator.clientKey = nil }
-                    clientLink
-                }
-
-                simpleHeader
-                ArrangeablePage("project", columns: true, spacing: 26, boxes: simpleBoxes)
-            }
-            .padding(.horizontal, 48)
-            .padding(.vertical, 32)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .sheet(isPresented: $editing) {
-            ProjectEditor(initial: project) { projects.update($0) }
-        }
-        .sheet(isPresented: $addingPerson) {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Who's on it").font(Theme.display(size: 22)).foregroundStyle(Theme.text)
-                ScrollView { ProjectPeopleTab(project: project) }
-                HStack { Spacer(); Button("Done") { addingPerson = false }.buttonStyle(PrimaryButtonStyle()) }
-            }
-            .padding(24)
-            .frame(width: 640, height: 520)
-        }
-    }
-
-    private var simpleHeader: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            let when = [project.nextShootDay?.formatted(.dateTime.month(.wide).day()) ?? "", project.location]
-                .filter { !$0.isEmpty }.joined(separator: ", ")
-            let meta = [project.client, when].filter { !$0.isEmpty }.joined(separator: " · ")
-            if !meta.isEmpty {
-                Text(meta).font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
-            }
-            Text(project.name).font(Theme.display(size: 38)).foregroundStyle(Theme.text)
-            ProjectSummaryView(project: project, size: 17)
-                .padding(.top, 2)
-        }
-    }
-
-    private var simpleStageLine: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(stageSentence).font(Theme.font(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
-                Spacer()
-                ProjectMoveButton(project: project)
-            }
-            HStack(spacing: 8) {
-                ForEach(chips) { step in
-                    let current = step == currentChip
-                    let past = step.order < currentChip.order
-                    let peeking = simplePeek == step && !current
-                    Button {
-                        simplePeek = current || peeking ? nil : step
-                    } label: {
-                        Text(step.label)
-                            .font(Theme.font(size: 13, weight: current || peeking ? .bold : .medium))
-                            .foregroundStyle(current ? Theme.onTeal : past ? Theme.teal : Theme.muted)
-                            .padding(.horizontal, 14).padding(.vertical, 6)
-                            .background(current ? Theme.teal : past ? Theme.teal.opacity(0.14) : Color.clear)
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(peeking ? Theme.teal : current || past ? Color.clear : Theme.line,
-                                                      lineWidth: peeking ? 1.5 : 1))
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .help(current ? "Where it is now" : step.order > currentChip.order ? "See what's coming in \(step.label.lowercased())" : "See \(step.label.lowercased())")
-                    .accessibilityLabel("\(step.label)\(current ? ", where it is now" : "")")
-                }
-            }
-            // The same short summary the full page opens with; the step it's at is already in Next up.
-            if let step = simplePeek, step != currentChip {
-                ProjectStageView(project: project, stage: step, books: books, footage: EmptyView(), briefOnly: true) { _ in }
-            }
-        }
-    }
-
-    private var nextSentence: String {
-        var line = SimpleProject.nextLine(project)
-        if project.stage == .lead, let quote, quote.stage.isOpen { line = DealCard.nextMove(quote) + "." }
-        if project.stage == .delivered,
-           let due = money.receivables.filter({ $0.projectID == project.id && $0.paidOn == nil }).map(\.due).min() {
-            line = "Delivered. The final payment is due \(SimpleProject.when(due))."
-        }
-        return line
-    }
-
-    private var simpleNextUp: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Next up").font(Theme.display(size: 20)).foregroundStyle(Theme.text)
-            Text(nextSentence)
-                .font(Theme.font(size: 16)).foregroundStyle(Theme.text2)
-                .fixedSize(horizontal: false, vertical: true)
-            simpleAction
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .panel(padding: 22)
-        .accentBar(Theme.teal)
-    }
-
-    @ViewBuilder private var simpleAction: some View {
-        let folder = project.folderURL
-        switch project.stage {
-        case .lead:
-            if let quote, quote.stage.isOpen {
-                HStack(spacing: 10) {
-                    if quote.stage == .inquiry {
-                        Button("Build the proposal") { navigator.builderDealID = quote.id }.buttonStyle(PrimaryButtonStyle())
-                        Button("Mark as booked") { showWon = true }.buttonStyle(SecondaryButtonStyle())
-                    } else {
-                        Button("Mark as booked") { showWon = true }.buttonStyle(PrimaryButtonStyle())
-                        Button("See the proposal") { navigator.builderDealID = quote.id }.buttonStyle(SecondaryButtonStyle())
-                    }
-                    Button("Didn't book") { showLost = true }.buttonStyle(SecondaryButtonStyle())
-                }
-            } else {
-                Button("Mark as booked") { projects.setStage(.booked, for: project) }.buttonStyle(PrimaryButtonStyle())
-            }
-        case .booked:
-            HStack(spacing: 10) {
-                Button("Mark deposit paid") { projects.setStage(.deposit, for: project) }.buttonStyle(PrimaryButtonStyle())
-                Button("Start shooting") { projects.setStage(.shoot, for: project) }.buttonStyle(SecondaryButtonStyle())
-            }
-        case .deposit:
-            Button("Start shooting") { projects.setStage(.shoot, for: project) }.buttonStyle(PrimaryButtonStyle())
-        case .shoot:
-            Button("The shoot is done, start editing") { projects.setStage(.edit, for: project) }.buttonStyle(PrimaryButtonStyle())
-        case .edit:
-            if let folder {
-                HStack(spacing: 10) {
-                    Button("Open the footage") { NSWorkspace.shared.open(folder) }.buttonStyle(PrimaryButtonStyle())
-                    Button("Mark as delivered") { projects.setStage(.delivered, for: project) }.buttonStyle(SecondaryButtonStyle())
-                }
-            } else {
-                HStack(spacing: 10) {
-                    Button("Choose the footage folder") { chooseFolder() }.buttonStyle(PrimaryButtonStyle())
-                    Button("Mark as delivered") { projects.setStage(.delivered, for: project) }.buttonStyle(SecondaryButtonStyle())
-                }
-            }
-        case .delivered:
-            HStack(spacing: 10) {
-                Button("Mark as paid") { projects.setStage(.paid, for: project) }.buttonStyle(PrimaryButtonStyle())
-                Button("They want changes") { projects.setStage(.revisions, for: project) }.buttonStyle(SecondaryButtonStyle())
-            }
-        case .revisions:
-            Button("Changes sent, mark as paid") { projects.setStage(.paid, for: project) }.buttonStyle(PrimaryButtonStyle())
-        case .paid:
-            if project.folderPath != nil, !project.isOnServer {
-                Button(moving ? "Moving…" : "Move footage to the server") { moveToServer() }
-                    .buttonStyle(PrimaryButtonStyle()).disabled(moving)
-            }
-        case .archived:
-            if let quote, quote.stage == .lost {
-                Button("Reopen") { deals.reopen(quote, projects: projects) }.buttonStyle(SecondaryButtonStyle())
-            }
-        }
-    }
-
-    private func initials(_ name: String) -> String {
-        let letters = name.split(separator: " ").prefix(2).compactMap { $0.first }
-        return String(letters).uppercased()
-    }
-
-    private var simplePeople: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Who's on it").font(Theme.display(size: 20)).foregroundStyle(Theme.text)
-            let people = project.people ?? []
-            if people.isEmpty {
-                Text("No one added yet.").font(Theme.font(size: 14)).foregroundStyle(Theme.muted)
-            }
-            ForEach(people) { person in
-                HStack(spacing: 12) {
-                    Text(initials(person.name))
-                        .font(Theme.font(size: 13, weight: .bold)).foregroundStyle(Theme.teal)
-                        .frame(width: 38, height: 38)
-                        .background(Theme.teal.opacity(0.14)).clipShape(Circle())
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(person.name).font(Theme.font(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                        if !person.role.isEmpty {
-                            Text(person.role).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
-                        }
-                    }
-                }
-            }
-            Button("+ Add someone") { addingPerson = true }
-                .buttonStyle(.link).font(Theme.font(size: 13, weight: .semibold))
-        }
-    }
-
-    private var moneySentences: [String] {
-        let mine = money.receivables.filter { $0.projectID == project.id }
-        // Only payments count as money in; an invoice is just what was billed.
-        let paid = books.received
-        let total = books.price ?? (mine.isEmpty ? nil : mine.reduce(0) { $0 + $1.amount })
-        let hours = project.totalHours
-        var sentences: [String] = []
-        if let total, total > 0 {
-            if paid > 0 {
-                let who = project.client.trimmingCharacters(in: .whitespaces).isEmpty ? "They've" : "\(project.client) has"
-                var s = "\(who) paid \(Money.string(paid)) of \(Money.string(total))."
-                if paid < total { s += project.stage.order < ProjectStage.delivered.order ? " The rest comes after you deliver." : " The rest is still to come." }
-                sentences.append(s)
-            } else {
-                sentences.append("The price is \(Money.string(total)). Nothing has come in yet.")
-            }
-        }
-        if hours > 0 { sentences.append("You've spent \(Hours.short(hours)) on it so far.") }
-        return sentences
-    }
-
-    @ViewBuilder private var simpleMoney: some View {
-        let sentences = moneySentences
-        if !sentences.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Money").font(Theme.display(size: 20)).foregroundStyle(Theme.text)
-                Text(sentences.joined(separator: " "))
-                    .font(Theme.font(size: 15)).foregroundStyle(Theme.text2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    @ViewBuilder private var simpleEmails: some View {
-        let latest = (project.emails ?? []).sorted { $0.lastDate > $1.lastDate }.prefix(2)
-        if !latest.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(project.client.isEmpty ? "Latest emails" : "Latest from \(project.client)")
-                    .font(Theme.display(size: 20)).foregroundStyle(Theme.text)
-                ForEach(Array(latest)) { mail in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(mail.subject.isEmpty ? "No subject" : mail.subject)
-                                .font(Theme.font(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                            Spacer()
-                            Text(mail.lastDate.formatted(.relative(presentation: .named)))
-                                .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
-                        }
-                        if !mail.snippet.isEmpty {
-                            Text(mail.snippet).font(Theme.font(size: 13)).foregroundStyle(Theme.muted).lineLimit(2)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .panel(padding: 16)
-                }
-            }
-        }
-    }
-
-    private var simpleFooter: some View {
-        HStack(spacing: 0) {
-            Text("Meeting notes, files, hours and every detail are in ")
-            Button("Everything") { Appearance.shared.detail = .everything }
-                .buttonStyle(.link)
-            Text(".")
-            Spacer()
-            Button("Edit details") { editing = true }
-                .buttonStyle(SecondaryButtonStyle())
-                .padding(.trailing, 8)
-            Button("Delete project") {
-                ProjectMoves.confirmDelete(project, projects: projects, deals: deals, navigator: navigator)
-            }
-            .buttonStyle(SecondaryButtonStyle())
-        }
-        .font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
-        .padding(.top, 8)
-    }
-}
-
-/// One step on a project's stage bar: its progress line and name, clickable to open that step.
-private struct StageStep: View {
-    let step: ProjectStage
-    let current: ProjectStage
-    let selected: Bool
-    var name: String
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(step.order < current.order ? Theme.tealDim : step == current ? Theme.text : Theme.track)
-                    .frame(height: 6)
-                Text(name)
-                    .font(Theme.font(size: 12, weight: step == current || selected ? .bold : .medium))
-                    .foregroundStyle(selected ? Theme.text : step.order <= current.order ? Theme.text2 : Theme.muted)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 6).padding(.top, 6).padding(.bottom, 7)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? Theme.raised : hovering ? Theme.raised.opacity(0.5) : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help(step.order > current.order ? "See what's coming in \(name.lowercased())" : "See \(name.lowercased())")
-        .accessibilityLabel("\(name)\(step == current ? ", where this project is now" : "")")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
