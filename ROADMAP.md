@@ -11,6 +11,7 @@ Extras: `[Who or kind]` at the start (Needs you, Tech debt, Areas), a date at th
 Never put client names, people or prices here: this repo is public.
 
 ## Now
+- Deliverables in her own words: Rename or remove any deliverable, and list the work she did that the client doesn't receive (calls, mood board, travel) in its own group, Work I did. (#120) @projects
 - Zoom stays connected: The Zoom card said Connected, then said the sign-in had expired. Lens now shows what Zoom really said, keeps reading summaries when My Notes is refused, and starts fresh on each reconnect. Waiting on a test with a real Zoom app. (#99, #116) @inbox
 - Each project's own money: Invoiced and Paid count only that project's invoices and payments, and Emma can fix them by hand with Undo. A finished project still shows what's owed until it's paid. (#109) @money
 

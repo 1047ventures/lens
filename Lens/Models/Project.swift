@@ -165,6 +165,8 @@ struct ProjectFile: Codable, Hashable, Identifiable {
 }
 
 /// One thing she hands over on a project: "3 minute film", "60 second social cut", "12 stills".
+/// Or, with `work` set, something she did that the client doesn't receive: "Consult call", "Mood board",
+/// "Travel time (2 h)", so she can look back at everything a project took.
 struct Deliverable: Codable, Hashable, Identifiable {
     var id = UUID()
     var name: String
@@ -173,25 +175,31 @@ struct Deliverable: Codable, Hashable, Identifiable {
     var delivered: Date?
     /// She's working on it now.
     var started: Bool?
+    /// True for "Work I did" (behind the scenes, not handed over). Optional so older saved projects still load.
+    var work: Bool?
 
-    init(name: String, due: Date? = nil) {
+    init(name: String, due: Date? = nil, work: Bool = false) {
         self.name = name
         self.due = due
+        self.work = work ? true : nil
     }
+
+    var isWork: Bool { work == true }
 
     var isDone: Bool { delivered != nil }
 
     /// "Delivered", "In progress" or "Not started".
     var status: String { isDone ? "Delivered" : started == true ? "In progress" : "Not started" }
 
-    /// "Due Fri, Dec 18", "Delivered Thu, Dec 10", or nothing.
+    /// "Due Fri, Dec 18", "Delivered Thu, Dec 10", just the day for work she did, or nothing.
     var when: String? {
         let f: (Date) -> String = { $0.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) }
+        if isWork { return due.map(f) }
         if let delivered { return "Delivered " + f(delivered) }
         return due.map { "Due " + f($0) }
     }
 
-    var isLate: Bool { !isDone && (due.map { $0 < Calendar.current.startOfDay(for: Date()) } ?? false) }
+    var isLate: Bool { !isWork && !isDone && (due.map { $0 < Calendar.current.startOfDay(for: Date()) } ?? false) }
 }
 
 /// Something Lens put on a project by itself (a Zoom note, an email, a person), so the user can see it
