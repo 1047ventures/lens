@@ -85,51 +85,205 @@ enum FileFacts {
 
     private static let running = RunningSet()
 
-    /// Reads camera, date taken and GPS for every photo and video on a drive that Lens hasn't read
-    /// yet (or that changed), names the places, and saves it all. `known` holds videos the scan just
-    /// read in full, by full path, so they aren't opened twice. Runs in the background; a drive that
-    /// is already being read is skipped.
-    static func update(drive: CatalogDrive, base: String, known: [String: MediaFile] = [:]) async {
-        guard await running.start(drive.id) else { return }
-        defer { Task { await running.finish(drive.id) } }
+    /// How a read ended.
+    enum Outcome { case done, stopped, alreadyRunning }
 
-        let rows = DriveCatalog.rows(on: drive)
+    /// Reads camera, date taken and GPS for every photo and video on a drive that Lens hasn't read
+    /// yet (or that changed), saves as it goes, then names the places. Read-only: nothing on the
+    /// drive is changed. Asked again while it's running (a newer list was just made), the running
+    /// read goes round once more, so `finished` only fires when everything listed has details.
+    ///
+    /// Photos come from Spotlight in one question for the whole drive. Videos are opened one by one,
+    /// a few at a time (only their notes are read). A camera missing from a clip is taken from one
+    /// Sony notes file for that folder's clips. Photos Spotlight doesn't know are opened one by one.
+    /// `progress` gets (files with details, files in all) as it goes; `finished` fires once the
+    /// details are saved, before place names are looked up (that doesn't touch the drive).
+    @discardableResult
+    static func update(drive: CatalogDrive, base: String,
+                       progress: (@Sendable (Int, Int) async -> Void)? = nil,
+                       finished: (@Sendable (Outcome) async -> Void)? = nil) async -> Outcome {
+        guard await running.start(drive.id) else { return .alreadyRunning }
+        while true {
+            if await readPass(drive: drive, base: base, progress: progress) == .stopped {
+                await running.finish(drive.id)
+                await finished?(.stopped)
+                return .stopped
+            }
+            if await running.takeAgain(drive.id) { continue }
+            await finished?(.done)
+            // Place names come from Apple's map service, not the drive, so this can run unplugged.
+            var facts = load(drive.id)
+            if await namePlaces(&facts) {
+                save(facts, driveID: drive.id)
+                await LibraryIndex.shared.factsChanged()
+            }
+            if await running.finishUnlessAgain(drive.id) { return .done }
+        }
+    }
+
+    /// One pass over the drive's list: everything not read yet gets read and saved.
+    private static func readPass(drive: CatalogDrive, base: String,
+                                 progress: (@Sendable (Int, Int) async -> Void)?) async -> Outcome {
+
+        let rows = DriveCatalog.rows(on: drive).filter { $0.kind != .project }
         var facts = load(drive.id)
         let listed = Set(rows.map(\.path))
+        let before = facts.count
         // Files no longer on the drive drop out.
         facts = facts.filter { listed.contains($0.key) }
+        var fresh = facts.count != before ? 1 : 0
 
-        var fresh = 0
-        for row in rows where row.kind != .project {
-            // Read again when the file changed, or when it was saved before people and scene were read.
-            if let f = facts[row.path], f.stamp == row.modified, f.peopleRead { continue }
-            let full = base.hasSuffix("/") ? base + row.path : base + "/" + row.path
-            var fact: FileFact
-            if let m = known[full] {
-                fact = FileFact(camera: m.cameraModel, taken: m.captureDate, lat: m.gpsLatitude, lon: m.gpsLongitude,
-                                place: m.locationLabel)
-                let extra = await readVideoExtras(URL(fileURLWithPath: full))
-                fact.people = extra.people
-                fact.scene = extra.scene
-            } else if row.kind == .photo {
-                fact = autoreleasepool { readPhoto(URL(fileURLWithPath: full)) }
-            } else {
-                fact = await readVideo(URL(fileURLWithPath: full))
-            }
+        // Read again when the file changed, or when it was saved before people and scene were read.
+        let todo = rows.filter { row in
+            guard let f = facts[row.path] else { return true }
+            return f.stamp != row.modified || !f.peopleRead
+        }
+        let total = rows.count
+        var done = total - todo.count
+        func full(_ path: String) -> String { base.hasSuffix("/") ? base + path : base + "/" + path }
+        let stillThere = { FileManager.default.fileExists(atPath: base) }
+
+        func keep(_ row: CatalogRow, _ fact: FileFact) {
+            var fact = fact
             fact.stamp = row.modified
             fact.peopleRead = true
             facts[row.path] = fact
             fresh += 1
-            // Save as it goes, so a big drive shows its details bit by bit.
-            if fresh % 2000 == 0 {
-                save(facts, driveID: drive.id)
-                await LibraryIndex.shared.factsChanged()
-            }
+            done += 1
         }
-        if fresh > 0 { save(facts, driveID: drive.id) }
-        let named = await namePlaces(&facts)
-        if named { save(facts, driveID: drive.id) }
-        if fresh > 0 || named { await LibraryIndex.shared.factsChanged() }
+        func checkpoint() async {
+            save(facts, driveID: drive.id)
+            await progress?(done, total)
+            await LibraryIndex.shared.factsChanged()
+        }
+        func stop() async -> Outcome {
+            if fresh > 0 { save(facts, driveID: drive.id); await LibraryIndex.shared.factsChanged() }
+            return .stopped
+        }
+        await progress?(done, total)
+
+        // 1. Photos Spotlight already knows, all at once.
+        var openPhotos: [CatalogRow] = []
+        let photoRows = todo.filter { $0.kind == .photo }
+        if !photoRows.isEmpty {
+            let tops = Set(photoRows.map { row -> String in
+                let parts = row.path.split(separator: "/", maxSplits: 1)
+                return parts.count > 1 ? full(String(parts[0])) : base
+            })
+            // A loose photo at the top means the whole drive is asked about.
+            let scopes = tops.contains(base) ? [base] : Array(tops)
+            let spot = SpotlightFacts.photos(base: base, in: scopes)
+            // Indexed photos without a camera (exports, screenshots): one per folder and kind of name
+            // is opened. If that one has no notes either, the rest are taken as having none too.
+            var bare: [String: [(CatalogRow, SpotlightFacts.Found)]] = [:]
+            for row in photoRows {
+                guard let found = spot[row.path] else { openPhotos.append(row); continue }
+                if found.model != nil || found.make != nil {
+                    var fact = FileFact(camera: cameraName(make: found.make, model: found.model), taken: found.taken)
+                    if let lat = found.lat, let lon = found.lon, !(lat == 0 && lon == 0) { fact.lat = lat; fact.lon = lon }
+                    keep(row, fact)
+                } else {
+                    bare[family(row.path), default: []].append((row, found))
+                }
+            }
+            for group in bare.values {
+                guard let first = group.first else { continue }
+                let sample = autoreleasepool { readPhoto(URL(fileURLWithPath: full(first.0.path))) }
+                keep(first.0, sample)
+                if sample.camera != nil || sample.taken != nil {
+                    openPhotos += group.dropFirst().map(\.0)
+                } else {
+                    for (row, found) in group.dropFirst() {
+                        var fact = FileFact()
+                        if let lat = found.lat, let lon = found.lon, !(lat == 0 && lon == 0) { fact.lat = lat; fact.lon = lon }
+                        keep(row, fact)
+                    }
+                }
+            }
+            if fresh > 0 { await checkpoint() }
+        }
+
+        // 2. Videos, a few at a time, saved every couple of hundred.
+        let videoRows = todo.filter { $0.kind == .video }
+        var noCamera: [CatalogRow] = []
+        for chunk in videoRows.chunked(200) {
+            guard stillThere() else { return await stop() }
+            let read = await readEach(Array(chunk), width: 4) { row in
+                await readVideo(URL(fileURLWithPath: full(row.path)), useNote: false)
+            }
+            // A drive pulled out mid-way gives empty answers; don't keep those.
+            guard stillThere() else { return await stop() }
+            for (row, fact) in read {
+                keep(row, fact)
+                if fact.camera == nil { noCamera.append(row) }
+            }
+            await checkpoint()
+        }
+
+        // Clips with no camera in them: the camera from a sibling clip of the same kind, or from one
+        // Sony notes file per folder. A missing date comes from that clip's own notes file.
+        if !noCamera.isEmpty {
+            var cameraFor: [String: String?] = [:]
+            for row in videoRows {
+                if let cam = facts[row.path]?.camera, cameraFor[family(row.path)] == nil { cameraFor[family(row.path)] = cam }
+            }
+            for row in noCamera {
+                let fam = family(row.path)
+                if cameraFor[fam] == nil {
+                    cameraFor[fam] = .some(cameraNote(for: URL(fileURLWithPath: full(row.path))).camera)
+                }
+                if let cam = cameraFor[fam] ?? nil { facts[row.path]?.camera = cam }
+                if facts[row.path]?.taken == nil {
+                    facts[row.path]?.taken = cameraNote(for: URL(fileURLWithPath: full(row.path))).taken
+                }
+            }
+            guard stillThere() else { return await stop() }
+            await checkpoint()
+        }
+
+        // 3. Photos Spotlight doesn't know (a drive it can't search): opened one by one.
+        for chunk in openPhotos.chunked(200) {
+            guard stillThere() else { return await stop() }
+            let read = await readEach(Array(chunk), width: 4) { row in
+                autoreleasepool { readPhoto(URL(fileURLWithPath: full(row.path))) }
+            }
+            guard stillThere() else { return await stop() }
+            for (row, fact) in read { keep(row, fact) }
+            await checkpoint()
+        }
+
+        if fresh > 0 {
+            save(facts, driveID: drive.id)
+            await LibraryIndex.shared.factsChanged()
+        }
+        await progress?(total, total)
+        return .done
+    }
+
+    /// Files of one kind in one folder: "A001/C0012.MP4" and "A001/C0013.MP4" are both "A001/c#.mp4".
+    static func family(_ path: String) -> String {
+        let folder = (path as NSString).deletingLastPathComponent
+        var name = ""
+        var lastDigit = false
+        for ch in (path as NSString).lastPathComponent.lowercased() {
+            if ch.isNumber { if !lastDigit { name.append("#") }; lastDigit = true } else { name.append(ch); lastDigit = false }
+        }
+        return folder + "/" + name
+    }
+
+    /// Runs `work` for each row, `width` at a time, and returns the answers in any order.
+    private static func readEach(_ rows: [CatalogRow], width: Int,
+                                 _ work: @escaping @Sendable (CatalogRow) async -> FileFact) async -> [(CatalogRow, FileFact)] {
+        await withTaskGroup(of: (CatalogRow, FileFact).self) { group in
+            var out: [(CatalogRow, FileFact)] = []
+            var next = rows.makeIterator()
+            for _ in 0..<width { if let row = next.next() { group.addTask { (row, await work(row)) } } }
+            for await answer in group {
+                out.append(answer)
+                if let row = next.next() { group.addTask { (row, await work(row)) } }
+            }
+            return out
+        }
     }
 
     /// Fills in place names for files that have GPS but no place yet. Asks Apple's map service a
@@ -232,7 +386,7 @@ enum FileFacts {
     }
 
     /// Camera, date taken and GPS from a video's own notes, without reading its picture.
-    static func readVideo(_ url: URL) async -> FileFact {
+    static func readVideo(_ url: URL, useNote: Bool = true) async -> FileFact {
         var fact = FileFact()
         let asset = AVURLAsset(url: url)
         if let created = try? await asset.load(.creationDate), let date = try? await created.load(.dateValue) {
@@ -253,7 +407,7 @@ enum FileFacts {
         let extra = await readVideoExtras(url, asset: asset)
         fact.people = extra.people
         fact.scene = extra.scene
-        if fact.camera == nil || fact.taken == nil {
+        if useNote, fact.camera == nil || fact.taken == nil {
             let note = cameraNote(for: url)
             fact.camera = fact.camera ?? note.camera
             fact.taken = fact.taken ?? note.taken
@@ -375,11 +529,30 @@ private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
-/// Keeps two reads of the same drive from running at once.
+private extension Array {
+    func chunked(_ size: Int) -> [ArraySlice<Element>] {
+        stride(from: 0, to: count, by: size).map { self[$0..<Swift.min($0 + size, count)] }
+    }
+}
+
+/// Keeps two reads of the same drive from running at once. A read asked for while one is running
+/// is remembered, and the running one goes round again instead.
 private actor RunningSet {
     private var ids: Set<String> = []
-    func start(_ id: String) -> Bool { ids.insert(id).inserted }
-    func finish(_ id: String) { ids.remove(id) }
+    private var again: Set<String> = []
+    func start(_ id: String) -> Bool {
+        if ids.contains(id) { again.insert(id); return false }
+        ids.insert(id)
+        return true
+    }
+    func takeAgain(_ id: String) -> Bool { again.remove(id) != nil }
+    /// Ends the read unless another was asked for meanwhile (then it carries on and returns false).
+    func finishUnlessAgain(_ id: String) -> Bool {
+        if again.remove(id) != nil { return false }
+        ids.remove(id)
+        return true
+    }
+    func finish(_ id: String) { ids.remove(id); again.remove(id) }
 }
 
 // MARK: - Place names

@@ -96,9 +96,11 @@ FILES = [
     (f"{APP_NAME}/Views/LibraryFolderView.swift",         f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/LibraryDriveView.swift",          f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/LibraryShootsView.swift",         f"{APP_NAME}/Views"),
+    (f"{APP_NAME}/Views/LibraryNASView.swift",            f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/LibraryMapView.swift",            f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Services/LibraryIndex.swift",           f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Services/FileFacts.swift",              f"{APP_NAME}/Services"),
+    (f"{APP_NAME}/Services/SpotlightFacts.swift",         f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Views/SiteImportView.swift",            f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/TourView.swift",                  f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Services/SiteImporter.swift",           f"{APP_NAME}/Services"),
@@ -140,6 +142,7 @@ FILES = [
     (f"{APP_NAME}/Services/PeopleImport.swift",           f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Services/CardReader.swift",             f"{APP_NAME}/Services"),
     (f"{APP_NAME}/Views/PeopleView.swift",                f"{APP_NAME}/Views"),
+    (f"{APP_NAME}/Views/PersonPage.swift",                f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/PeopleBringInViews.swift",        f"{APP_NAME}/Views"),
 ]
 

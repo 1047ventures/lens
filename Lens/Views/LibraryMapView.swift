@@ -70,6 +70,8 @@ struct LibraryMapView: View {
     @State private var span: Double?
     /// The group she clicked, listed beside the map so she can pick one without zooming or scrolling.
     @State private var stack: PinCluster?
+    /// Whether the folders that aren't part of a shoot are showing in that list.
+    @State private var showLoose = false
 
     var body: some View {
         let groups = clusters(at: span ?? startingSpan)
@@ -98,7 +100,7 @@ struct LibraryMapView: View {
             memory.pinsKey = key
             fitAll()
         }
-        .onChange(of: stack?.id) { _, _ in memory.stack = stack }
+        .onChange(of: stack?.id) { _, _ in memory.stack = stack; showLoose = false }
         .frame(height: 540)
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.line))
@@ -232,9 +234,11 @@ struct LibraryMapView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(shoots) { pin in PlaceRow(pin: pin) { open(pin.target) } }
                     if !loose.isEmpty {
-                        Text("Not sorted yet").font(Theme.font(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
-                            .padding(.horizontal, 8).padding(.top, shoots.isEmpty ? 0 : 10).padding(.bottom, 2)
-                        ForEach(loose) { pin in PlaceRow(pin: pin) { open(pin.target) } }
+                        // Her shoots are what she came for. Everything else taken around here waits behind one line.
+                        if !shoots.isEmpty { looseToggle(loose.count) }
+                        if shoots.isEmpty || showLoose {
+                            ForEach(loose) { pin in PlaceRow(pin: pin) { open(pin.target) } }
+                        }
                     }
                 }
                 .padding(.horizontal, 6).padding(.bottom, 8)
@@ -248,10 +252,26 @@ struct LibraryMapView: View {
         .shadow(color: .black.opacity(0.18), radius: 14, y: 4)
     }
 
+    private func looseToggle(_ count: Int) -> some View {
+        Button { showLoose.toggle() } label: {
+            HStack(spacing: 6) {
+                Text("Not part of a shoot yet").font(Theme.font(size: 12, weight: .semibold))
+                Text("\(count)").font(Theme.font(size: 12)).monospacedDigit()
+                Spacer()
+                Image(systemName: "chevron.right").font(Theme.font(size: 10, weight: .semibold))
+                    .rotationEffect(.degrees(showLoose ? 90 : 0))
+            }
+            .foregroundStyle(Theme.muted)
+            .padding(.horizontal, 8).padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(showLoose ? "Hide" : "Show") \(count) not part of a shoot yet")
+    }
+
     private func heading(shoots: Int, loose: Int) -> String {
-        if loose == 0 { return "\(shoots) shoot\(shoots == 1 ? "" : "s") here" }
         if shoots == 0 { return "\(loose) folder\(loose == 1 ? "" : "s") here" }
-        return "\(shoots) shoot\(shoots == 1 ? "" : "s"), \(loose) folder\(loose == 1 ? "" : "s")"
+        return "\(shoots) shoot\(shoots == 1 ? "" : "s") here"
     }
 }
 

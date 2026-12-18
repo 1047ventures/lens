@@ -267,15 +267,17 @@ struct ContentView: View {
                         .transition(.opacity)
                 }
             }
+            // Ask Lens floats over the page, which stays usable behind it.
+            .overlay {
+                if navigator.askOpen { AskLensFloat().transition(.opacity) }
+            }
+            .animation(.easeOut(duration: 0.15), value: navigator.askOpen)
             .overlay {
                 if navigator.findOpen { FindBar().transition(.opacity) }
             }
-            .overlay(alignment: .bottomTrailing) {
+            // The tour steps aside to the left while Ask Lens is open in its corner.
+            .overlay(alignment: navigator.askOpen ? .bottomLeading : .bottomTrailing) {
                 if navigator.touring { TourCard().transition(.opacity) }
-            }
-            .inspector(isPresented: $navigator.askOpen) {
-                AskLensView()
-                    .inspectorColumnWidth(min: 320, ideal: 380, max: 560)
             }
             .toolbar {
                 ToolbarItem(placement: .navigation) {
@@ -426,13 +428,14 @@ struct ContentView: View {
             // First time Lens opens, show the tour.
             if !UserDefaults.standard.bool(forKey: "tourSeen") { navigator.startTour() }
             Updater.shared.start()
-            // A drive Lens knows gets read again whenever it's plugged back in.
+            // A drive Lens knows gets read again whenever it's plugged back in (new files only; the
+            // rest is remembered). Looking for space to free up waits until she asks.
             DriveCatalog.shared.onKnownDrivePlugged = { [weak viewModel] url in
                 guard let viewModel else { return }
                 if !viewModel.roots.contains(where: { $0.path.hasPrefix(url.path) }) { viewModel.addRoot(url) }
-                viewModel.scan()
+                DriveCatalog.shared.read(url)
             }
-            if !viewModel.pluggedRoots.isEmpty && !viewModel.hasScanned { viewModel.scan() }
+            DriveCatalog.shared.readKnownPlugged()
         }
         // After every scan (including the rescan an undo triggers), notice footage that came back from the server.
         // Once Google is connected, look at email straight away rather than waiting for the hourly check.

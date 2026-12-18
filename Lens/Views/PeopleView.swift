@@ -164,7 +164,10 @@ struct PeopleView: View {
     private var filtered: [Person] {
         var list = people.search(query)
         if let tag { list = list.filter { $0.tags.contains(tag) } }
-        if let onID { list = list.filter { $0.projectIDs.contains(onID) || $0.dealIDs.contains(onID) } }
+        if let onID {
+            if let project = projects.project(id: onID) { list = list.filter { PeopleStore.isOn($0, project) } }
+            else { list = list.filter { $0.dealIDs.contains(onID) } }
+        }
         return list
     }
 
@@ -438,462 +441,13 @@ struct PersonRow: View {
 
 // MARK: - One person's page
 
-struct PersonDetailView: View {
-    let person: Person
-    @EnvironmentObject private var people: PeopleStore
-    @EnvironmentObject private var navigator: Navigator
-    @State private var editing = false
-    @State private var settingFollowUp = false
-    @State private var logging = false
-    @State private var merging = false
-    @State private var linking = false
-    @State private var confirmDelete = false
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                BackLink(fallback: "All people") { navigator.personID = nil }
-
-                header
-                workedTogether
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 28) {
-                        timeline.frame(minWidth: 420)
-                        VStack(alignment: .leading, spacing: 18) { followUpPanel; details; cardPanel; workPanel; paidPanel; notesPanel }
-                            .frame(width: 320)
-                    }
-                    VStack(alignment: .leading, spacing: 18) { followUpPanel; details; cardPanel; workPanel; paidPanel; notesPanel; timeline }
-                }
-            }
-            .padding(.horizontal, 48)
-            .padding(.vertical, 32)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .sheet(isPresented: $editing) {
-            PersonEditor(initial: person) { people.update($0) }
-        }
-        .sheet(isPresented: $settingFollowUp) {
-            PersonFollowUpSheet(person: person)
-        }
-        .sheet(isPresented: $logging) {
-            LogTouchSheet(person: person)
-        }
-        .sheet(isPresented: $merging) {
-            PersonPicker(title: "Merge \(person.name) with…",
-                         note: "Pick the same person. Their emails, tags, notes, deals and projects all end up here.",
-                         excluding: [person.id]) { other in
-                people.merge(other, into: person)
-            }
-        }
-        .sheet(isPresented: $linking) {
-            ProjectPickerSheet(person: person)
-        }
-        .confirmationDialog("Remove \(person.name) from People?", isPresented: $confirmDelete) {
-            Button("Remove", role: .destructive) {
-                navigator.personID = nil
-                people.delete(person)
-            }
-        } message: {
-            Text("Their deals, projects and emails stay where they are. Lens won't add them back by itself.")
-        }
-    }
-
-    private var header: some View {
-        HStack(alignment: .center, spacing: 18) {
-            PersonBadge(person: person, size: 60)
-            VStack(alignment: .leading, spacing: 8) {
-                Text(person.name)
-                    .font(Theme.font(size: 30, weight: .bold))
-                    .foregroundStyle(Theme.text)
-                    .textSelection(.enabled)
-                if !person.subtitle.isEmpty, person.subtitle != person.primaryEmail {
-                    Text(person.subtitle).font(Theme.font(size: 15)).foregroundStyle(Theme.muted)
-                }
-                HStack(spacing: 6) {
-                    ForEach(person.tags, id: \.self) { TagChip(text: $0, color: PersonTag.color(for: $0)) }
-                    Text(lastText).font(Theme.font(size: 13)).foregroundStyle(Theme.text3).padding(.leading, person.tags.isEmpty ? 0 : 6)
-                }
-            }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 8) {
-                HStack(spacing: 8) {
-                    Button("Log a chat") { logging = true }.buttonStyle(SecondaryButtonStyle())
-                    Button(person.followUp == nil ? "Follow up on…" : "Change follow-up") { settingFollowUp = true }
-                        .buttonStyle(PrimaryButtonStyle())
-                }
-                HStack(spacing: 8) {
-                    Button("Edit") { editing = true }.buttonStyle(SecondaryButtonStyle())
-                    Menu("More") {
-                        Button("Merge with someone…") { merging = true }
-                        if person.emails.count > 1 {
-                            Menu("Split off an email") {
-                                ForEach(person.emails, id: \.self) { email in
-                                    Button(email) {
-                                        if let id = people.split(person, email: email) { navigator.personID = id }
-                                    }
-                                }
-                            }
-                        }
-                        if let email = person.emails.first {
-                            Button("Write an email") {
-                                if let url = URL(string: "mailto:\(email)") { NSWorkspace.shared.open(url) }
-                            }
-                        }
-                        Button("Ask Lens about \(person.name)") {
-                            navigator.askDraft = "What's going on with \(person.name)? Anything I should follow up on?"
-                            navigator.askOpen = true
-                        }
-                        Divider()
-                        Button(PeopleStore.companyDomain(person).map { "Junk: block everyone from @\($0)" } ?? "Junk: not a real contact") {
-                            people.markJunk(person)
-                            navigator.personID = nil
-                        }
-                        Button("Remove from People", role: .destructive) { confirmDelete = true }
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                }
-            }
-        }
-    }
-
-    private var lastText: String {
-        guard let last = people.lastInTouch(person) else { return "No contact on file yet" }
-        let days = people.daysQuiet(person) ?? 0
-        let ago = days == 0 ? "today" : days == 1 ? "yesterday" : "\(days) days ago"
-        return "Last in touch \(ago) (\(last.formatted(date: .abbreviated, time: .omitted)))"
-    }
-
-    // MARK: Timeline
-
-    private var timeline: some View {
-        let moments = people.timeline(for: person)
-        return VStack(alignment: .leading, spacing: 14) {
-            ColorLabel("Everything together · \(moments.count)", Palette.slate)
-            if moments.isEmpty {
-                Text("Nothing yet. Deals, projects, emails, Zoom notes and payments with \(person.name) show up here.")
-                    .font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
-            }
-            ForEach(moments.prefix(120)) { m in
-                MomentRow(moment: m)
-            }
-        }
-        .panel()
-        .accentBar(Palette.slate)
-    }
-
-    // MARK: Side panels
-
-    @ViewBuilder private var followUpPanel: some View {
-        if let date = person.followUp {
-            let due = person.isFollowUpDue()
-            VStack(alignment: .leading, spacing: 8) {
-                ColorLabel(due ? "Follow up now" : "Follow up", due ? Theme.amber : Palette.gold)
-                Text(date.formatted(date: .complete, time: .omitted))
-                    .font(Theme.font(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                if !person.followUpNote.isEmpty {
-                    Text(person.followUpNote).font(Theme.font(size: 13)).foregroundStyle(Theme.text2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HStack(spacing: 8) {
-                    Button("Done") {
-                        people.logTouch(person.followUpNote.isEmpty ? "Followed up" : "Followed up: \(person.followUpNote)", for: person)
-                        if let p = people.person(id: person.id) { people.setFollowUp(nil, for: p) }
-                    }
-                    .buttonStyle(PrimaryButtonStyle())
-                    Button("Change") { settingFollowUp = true }.buttonStyle(SecondaryButtonStyle())
-                }
-                .padding(.top, 2)
-            }
-            .panel()
-            .accentBar(due ? Theme.amber : Palette.gold)
-        }
-    }
-
-    private var details: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ColorLabel("Details", Palette.sand)
-            ForEach(person.emails, id: \.self) { email in
-                row("Email", email, url: URL(string: "mailto:\(email)"))
-            }
-            if !person.phone.isEmpty { row("Phone", person.phone, url: URL(string: "tel:\(person.phone.filter { $0.isNumber || $0 == "+" })")) }
-            if !person.company.isEmpty { row("Company", person.company) }
-            if !person.role.isEmpty { row("Role", person.role) }
-            if !person.link.isEmpty { row(person.link.contains("instagram") || person.link.hasPrefix("@") ? "Instagram" : "Website", person.link, url: linkURL) }
-            if !person.met.isEmpty { row("How you met", person.met) }
-            if let on = person.metOn { row("Met on", on.formatted(date: .abbreviated, time: .omitted)) }
-            if let on = person.connectedOn { row("Connected on", on.formatted(date: .abbreviated, time: .omitted)) }
-            if let from = person.addedFrom { row("Added from", from.prefix(1).uppercased() + from.dropFirst()) }
-            row("In People since", person.createdAt.formatted(date: .abbreviated, time: .omitted))
-        }
-        .panel()
-        .accentBar(Palette.sand)
-    }
-
-    /// The business card photos the user scanned for this person.
-    @ViewBuilder private var cardPanel: some View {
-        let photos = (person.cardPhotos ?? []).filter { FileManager.default.fileExists(atPath: CardReader.photoURL($0).path) }
-        if !photos.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                ColorLabel("Their card", Palette.gold)
-                ForEach(photos, id: \.self) { file in
-                    if let image = NSImage(contentsOf: CardReader.photoURL(file)) {
-                        Image(nsImage: image)
-                            .resizable()
-                            .scaledToFit()
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                            .onTapGesture { NSWorkspace.shared.open(CardReader.photoURL(file)) }
-                            .help("Open the photo")
-                    }
-                }
-            }
-            .panel()
-            .accentBar(Palette.gold)
-        }
-    }
-
-    private var linkURL: URL? {
-        let l = person.link.trimmingCharacters(in: .whitespaces)
-        if l.hasPrefix("@") { return URL(string: "https://instagram.com/\(l.dropFirst())") }
-        if l.hasPrefix("http") { return URL(string: l) }
-        return URL(string: "https://\(l)")
-    }
-
-    private func row(_ label: String, _ value: String, url: URL? = nil) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(label).font(Theme.font(size: 12)).foregroundStyle(Theme.muted).frame(width: 96, alignment: .leading)
-            if let url {
-                Link(value, destination: url).font(Theme.font(size: 13)).lineLimit(1)
-            } else {
-                Text(value).font(Theme.font(size: 13)).foregroundStyle(Theme.text2).textSelection(.enabled)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
-    /// Every client and project she's worked on with this person, by client, newest first. Click a client
-    /// or a project to go there; Back returns here.
-    @ViewBuilder private var workedTogether: some View {
-        let theirProjects = people.projects(for: person)
-        if !theirProjects.isEmpty {
-            let groups = ClientBook.groups(theirProjects).sorted { $0.lastDate > $1.lastDate }
-            let own = theirProjects.filter { ClientBook.key($0.client).isEmpty }
-            let last = theirProjects.map(ClientBook.when).max()
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .firstTextBaseline) {
-                    ColorLabel("Work together", Palette.mint)
-                    Spacer()
-                    Text(togetherLine(projects: theirProjects.count, clients: groups.count, last: last))
-                        .font(Theme.font(size: 13)).foregroundStyle(Theme.text3)
-                }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14, alignment: .top)], alignment: .leading, spacing: 14) {
-                    ForEach(groups) { g in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Button { navigator.openClient(g.name) } label: {
-                                HStack(spacing: 6) {
-                                    Text(g.name).font(Theme.font(size: 15, weight: .bold)).foregroundStyle(Theme.text)
-                                    Image(systemName: "chevron.right").font(Theme.font(size: 10, weight: .semibold)).foregroundStyle(Theme.muted)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .help("Everything with \(g.name)")
-                            ForEach(g.projects) { togetherRow($0) }
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.raised.opacity(0.5))
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                    }
-                    if !own.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Your own projects").font(Theme.font(size: 15, weight: .bold)).foregroundStyle(Theme.text)
-                            ForEach(own) { togetherRow($0) }
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.raised.opacity(0.5))
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                    }
-                }
-            }
-            .panel()
-            .accentBar(Palette.mint)
-        }
-    }
-
-    private func togetherRow(_ p: Project) -> some View {
-        let role = (p.people ?? []).first { member in
-            let email = member.email.trimmingCharacters(in: .whitespaces).lowercased()
-            return email.contains("@") ? person.emails.contains(email) : Person.nameKey(member.name) == Person.nameKey(person.name)
-        }?.role ?? ""
-        return Button { navigator.openProject(p.id) } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(p.name).font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.text2).lineLimit(1)
-                Spacer(minLength: 6)
-                Text([role, ClientBook.when(p).formatted(.dateTime.month(.abbreviated).year())].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func togetherLine(projects: Int, clients: Int, last: Date?) -> String {
-        var parts = ["\(projects) project\(projects == 1 ? "" : "s")"]
-        if clients > 0 { parts.append("\(clients) client\(clients == 1 ? "" : "s")") }
-        if let last {
-            let when = last.formatted(.dateTime.month(.wide).year())
-            parts.append(last > Date() ? "next in \(when)" : "last in \(when)")
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private var workPanel: some View {
-        let theirDeals = people.deals(for: person)
-        let theirProjects = people.projects(for: person)
-        return VStack(alignment: .leading, spacing: 10) {
-            ColorLabel("Deals and projects · \(theirDeals.count + theirProjects.count)", Palette.blue)
-            ForEach(theirDeals) { d in
-                workRow(title: d.title, detail: "Deal · \(d.stage.label)", id: d.id) { navigator.openDeal(d.id) }
-            }
-            ForEach(theirProjects) { p in
-                workRow(title: p.name, detail: "Project · \(p.stage.label)", id: p.id) { navigator.openProject(p.id) }
-            }
-            Button("Add to a project") { linking = true }
-                .buttonStyle(.plain)
-                .font(Theme.font(size: 12, weight: .semibold))
-                .foregroundStyle(Theme.teal)
-                .padding(.top, 2)
-        }
-        .panel()
-        .accentBar(Palette.blue)
-    }
-
-    private func workRow(title: String, detail: String, id: UUID, open: @escaping () -> Void) -> some View {
-        HStack(alignment: .center) {
-            Button(action: open) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                    Text(detail).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            Spacer()
-            Menu {
-                Button("Take \(person.name) off this") { people.unlink(person, from: id) }
-            } label: {
-                Image(systemName: "ellipsis")
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-        }
-    }
-
-    @ViewBuilder private var paidPanel: some View {
-        let payments = people.payments(for: person)
-        if !payments.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                ColorLabel("Paid you", Palette.lime)
-                HeadlineNumber(text: Money.string(payments.reduce(0) { $0 + $1.amount }), size: 26)
-                ForEach(payments.prefix(6)) { p in
-                    HStack {
-                        Text(p.label).font(Theme.font(size: 12)).foregroundStyle(Theme.text3).lineLimit(1)
-                        Spacer()
-                        Text(Money.string(p.amount)).font(Theme.font(size: 12)).monospacedDigit().foregroundStyle(Theme.text2)
-                    }
-                }
-            }
-            .panel()
-            .accentBar(Palette.lime)
-        }
-    }
-
-    @ViewBuilder private var notesPanel: some View {
-        if !person.notes.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                ColorLabel("Notes", Palette.rose)
-                Text(person.notes).font(Theme.font(size: 13)).foregroundStyle(Theme.text2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-            .panel()
-            .accentBar(Palette.rose)
-        }
-    }
-}
-
-/// One line on a person's timeline.
-struct MomentRow: View {
-    let moment: PeopleStore.Moment
-    @EnvironmentObject private var navigator: Navigator
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon)
-                .font(Theme.font(size: 12, weight: .semibold))
-                .foregroundStyle(color)
-                .frame(width: 26, height: 26)
-                .background(color.opacity(0.14))
-                .clipShape(RoundedRectangle(cornerRadius: 7))
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(moment.title).font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(2)
-                    Spacer()
-                    Text(moment.date.formatted(.dateTime.month(.abbreviated).day().year()))
-                        .font(Theme.font(size: 11)).foregroundStyle(Theme.muted)
-                }
-                Text(moment.detail).font(Theme.font(size: 12)).foregroundStyle(stage == nil ? Theme.text3 : color).lineLimit(3)
-            }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture(perform: open)
-        .help(hasTarget ? "Open" : "")
-    }
-
-    private var hasTarget: Bool { moment.dealID != nil || moment.projectID != nil || moment.link != nil }
-
-    private func open() {
-        if let id = moment.dealID { navigator.openDeal(id) }
-        else if let id = moment.projectID { navigator.openProject(id) }
-        else if let link = moment.link, let url = URL(string: link) { NSWorkspace.shared.open(url) }
-    }
-
-    private var icon: String {
-        switch moment.kind {
-        case .deal: return "line.3.horizontal.decrease"
-        case .project: return "folder"
-        case .email: return "envelope"
-        case .meeting: return "video"
-        case .money: return "dollarsign"
-        case .touch: return "bubble.left"
-        }
-    }
-
-    private var stage: ProjectStage? {
-        moment.kind == .project || moment.kind == .deal ? ProjectStage.mentioned(in: moment.detail) : nil
-    }
-
-    private var color: Color {
-        if let stage { return stage.color }
-        switch moment.kind {
-        case .deal: return Palette.gold
-        case .project: return Palette.mint
-        case .email: return Palette.blue
-        case .meeting: return Palette.violet
-        case .money: return Palette.lime
-        case .touch: return Palette.rose
-        }
-    }
-}
-
 // MARK: - Sheets
 
 struct PersonEditor: View {
     let initial: Person?
     let onSave: (Person) -> Void
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var peopleStore: PeopleStore
 
     @State private var name = ""
     @State private var emails = ""
@@ -904,6 +458,7 @@ struct PersonEditor: View {
     @State private var met = ""
     @State private var tags: [String] = []
     @State private var notes = ""
+    @State private var introducedBy: UUID?
 
     static let metOptions = ["Referral", "Website", "Instagram", "Facebook", "LinkedIn", "Email", "Event", "Networking event", "Festival", "Repeat client"]
 
@@ -924,6 +479,12 @@ struct PersonEditor: View {
                         ForEach(Self.metOptions, id: \.self) { option in Button(option) { met = option } }
                     }
                     .fixedSize()
+                }
+                Picker("Introduced by", selection: $introducedBy) {
+                    Text("No one").tag(UUID?.none)
+                    ForEach(peopleStore.sorted.filter { $0.id != initial?.id && !$0.name.isEmpty }) { p in
+                        Text(p.company.isEmpty ? p.name : "\(p.name), \(p.company)").tag(UUID?.some(p.id))
+                    }
                 }
                 LabeledContent("Tags") {
                     HStack(spacing: 6) {
@@ -963,6 +524,7 @@ struct PersonEditor: View {
         met = p.met
         tags = p.tags
         notes = p.notes
+        introducedBy = p.introducedBy
     }
 
     private func save() {
@@ -978,6 +540,7 @@ struct PersonEditor: View {
         // Keep any tags that aren't one of the standard six.
         p.tags = tags
         p.notes = notes
+        p.introducedBy = introducedBy == p.id ? nil : introducedBy
         onSave(p)
         dismiss()
     }
@@ -1121,7 +684,8 @@ struct ProjectPickerSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Add \(person.name) to a project").font(Theme.font(size: 20, weight: .bold))
-            let choices = projects.projects.filter { !person.projectIDs.contains($0.id) }
+            let mine = Set(people.projects(for: person).map(\.id))
+            let choices = projects.projects.filter { !mine.contains($0.id) }
                 .sorted { ($0.stage == .archived ? 1 : 0, $0.name) < ($1.stage == .archived ? 1 : 0, $1.name) }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {

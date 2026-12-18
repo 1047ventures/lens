@@ -97,18 +97,15 @@ final class ScanViewModel: ObservableObject {
             uniqueKeysWithValues: capturedRoots.map { ($0.path, organizeSettings.rule(for: $0)) }
         )
 
+        // The Library's list of each drive (and what's on it) is kept up to date by the drive read,
+        // which skips anything it already knows. This scan only looks for space to free up.
+        for root in capturedRoots { DriveCatalog.shared.read(root) }
+
         Task.detached(priority: .userInitiated) { [weak self] in
-            let catalog = CatalogWriter()
-            var files = FileScanner.scan(roots: capturedRoots, catalog: catalog)
-            let remembered = catalog.finish()
-            await MainActor.run { DriveCatalog.shared.merge(remembered) }
+            var files = FileScanner.scan(roots: capturedRoots)
             let projectFiles = FileScanner.findProjectFiles(roots: capturedRoots)
             PremiereProjectParser.annotateLinkedFiles(&files, projectFiles: projectFiles)
             files = await VideoMetadataService.enrichAll(files)
-            // Keep what was just read (camera, date, place) so the Library can sort by it later,
-            // even with the drive unplugged. Photos on the drive are read in the same pass.
-            let known = Dictionary(files.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
-            await MainActor.run { DriveCatalog.shared.readFacts(for: remembered, known: known) }
 
             let dupes = HashingService.findDuplicates(among: files)
             let cache = PremiereCacheFinder.find(in: capturedRoots)

@@ -20,6 +20,8 @@ struct Shoot: Identifiable {
     var paid = false
     /// Where it goes on the map: where most of its photos were taken, or else the project's place.
     var spot: CLLocationCoordinate2D?
+    /// Whether it's on more than one drive.
+    var backup: BackupStatus?
 
     var id: UUID { project.id }
     var date: Date? { project.shootDate ?? first }
@@ -140,6 +142,7 @@ struct LibraryShootsView: View {
             }
             loosePile(shelf)
             if !appearance.simple {
+                nasPanel
                 LibraryFileTable(query: query, shelf: shelf)
             }
         }
@@ -164,6 +167,30 @@ struct LibraryShootsView: View {
             guard waiting, attempt < 3 else { return }
             try? await Task.sleep(for: .seconds(75))
             if Task.isCancelled { return }
+        }
+    }
+
+    // MARK: Getting ready for the NAS
+
+    /// One line on how much footage there is and how much has no backup; the full page has the lists.
+    @ViewBuilder private var nasPanel: some View {
+        let book = index.copies
+        if !book.drives.isEmpty {
+            let alone = book.drives.values.reduce(Int64(0)) { $0 + $1.onlyHereBytes }
+            HStack(spacing: 14) {
+                Image(systemName: "server.rack").font(Theme.font(size: 18)).foregroundStyle(Theme.text3).frame(width: 26)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Getting ready for the NAS").font(Theme.font(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                    (Text("\(ByteFormat.string(book.bytes)) of footage with each copy counted once, \(ByteFormat.string(book.extraBytes)) of extra copies")
+                     + (alone > 0 ? Text(", \(ByteFormat.string(alone)) only on one drive").foregroundColor(Theme.amber) : Text("")) + Text("."))
+                        .font(Theme.font(size: 13)).foregroundStyle(Theme.text3)
+                }
+                Spacer(minLength: 12)
+                NavigationLink { LibraryNASView() } label: { Text("See what needs a backup") }
+                    .buttonStyle(SecondaryButtonStyle())
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .panel(padding: 18)
         }
     }
 
@@ -221,15 +248,12 @@ struct LibraryShootsView: View {
                                date: p.shootDate, detail: Self.whenWho(p.shootDate, p.client),
                                counts: "No photos or videos found yet", stage: p.stage.label))
         }
-        for i in shelf.unsorted where index.folders.indices.contains(i) {
-            let f = index.folders[i]
-            guard matchesQuery(f) else { continue }
+        for f in shelf.loose where matchesQuery(f) {
             let items = f.items.compactMap { index.items.indices.contains($0) ? index.items[$0] : nil }
             guard let spot = MapSpot.common(items) else { continue }
             let sample = f.items.first { index.items.indices.contains($0) && index.items[$0].kind == .photo } ?? f.items.first
             pins.append(MapPin(id: f.id, coordinate: spot, title: f.name, sample: sample,
-                               target: .library(f.isPhotosDay ? .unsorted(driveID: f.driveID, folder: f.folder)
-                                                              : .folder(driveID: f.driveID, path: f.folder)),
+                               target: .library(.unsorted(driveID: f.driveID, folder: f.folder)),
                                isShoot: false,
                                date: f.first == .distantFuture ? nil : f.first,
                                detail: Self.whenWho(f.first == .distantFuture ? nil : f.first, driveName(f.driveID)),
@@ -358,8 +382,10 @@ struct LibraryShootsView: View {
             guard let folderIDs = shelf.byProject[project.id], !folderIDs.isEmpty else { continue }
             var s = Shoot(project: project, folders: folderIDs)
             var photoSample: [Int] = [], videoSample: [Int] = []
+            var parts: [String: CopyStats] = [:]
             for fi in folderIDs where index.folders.indices.contains(fi) {
                 let f = index.folders[fi]
+                parts[f.driveID, default: CopyStats()] += f.copies
                 s.photos += f.photos; s.videos += f.videos; s.bytes += f.bytes
                 s.first = min(s.first ?? f.first, f.first)
                 s.drives[f.driveID, default: 0] += f.items.count
@@ -372,6 +398,9 @@ struct LibraryShootsView: View {
                 }
             }
             s.sample = Array((photoSample + videoSample).prefix(3))
+            // Its backups show with it, on the card and under each drive it's on.
+            s.backup = BackupStatus.of(parts, name: driveName)
+            for d in s.backup?.drives ?? [] where s.drives[d] == nil { s.drives[d] = 0 }
             let items = folderIDs.flatMap { fi in index.folders.indices.contains(fi) ? index.folders[fi].items : [] }
                 .compactMap { index.items.indices.contains($0) ? index.items[$0] : nil }
             s.spot = MapSpot.common(items)
@@ -477,7 +506,7 @@ struct LibraryShootsView: View {
 
     @ViewBuilder
     private func loosePile(_ shelf: Shelf) -> some View {
-        let all = shelf.unsorted.compactMap { index.folders.indices.contains($0) ? index.folders[$0] : nil }
+        let all = shelf.loose
             .filter { matchesQuery($0) }
             .sorted { $0.first > $1.first }
         if !all.isEmpty {
@@ -557,8 +586,9 @@ private struct ShootCard: View {
             Text(counts).font(Theme.font(size: 12)).foregroundStyle(Theme.text2).monospacedDigit()
             if let extra { Text(extra).font(Theme.font(size: 12)).foregroundStyle(Theme.muted).lineLimit(1) }
             HStack(spacing: 6) {
-                ForEach(shoot.drives.keys.sorted(), id: \.self) { id in driveChip(id) }
+                ForEach(chipOrder, id: \.self) { id in driveChip(id) }
             }
+            if let backup = shoot.backup { BackupLine(status: backup) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
@@ -566,6 +596,12 @@ private struct ShootCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.line))
         .contentShape(Rectangle())
+    }
+
+    /// The drives it's mainly on first, then its backups.
+    private var chipOrder: [String] {
+        let first = shoot.backup?.drives ?? []
+        return first.filter { shoot.drives[$0] != nil } + shoot.drives.keys.filter { !first.contains($0) }.sorted()
     }
 
     private var whenWhere: String {
@@ -622,6 +658,26 @@ private struct ShootCard: View {
     }
 }
 
+// MARK: - Backup status
+
+/// One line saying whether a shoot has a backup: "On 2 drives", or in amber what's missing.
+struct BackupLine: View {
+    let status: BackupStatus
+    var size: CGFloat = 12
+
+    var body: some View {
+        Label {
+            Text(status.headline).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: status.level == .safe ? "checkmark.circle" : "exclamationmark.triangle")
+        }
+        .font(Theme.font(size: size, weight: status.level == .safe ? .regular : .medium))
+        .foregroundStyle(status.level == .safe ? Theme.text3 : Theme.amber)
+        .help(status.level == .safe ? "Every photo and video here is on more than one drive."
+                                    : "Copy these to another drive so there's a backup.")
+    }
+}
+
 // MARK: - A folder that isn't part of a shoot yet
 
 private struct LooseFolderRow: View {
@@ -639,7 +695,7 @@ private struct LooseFolderRow: View {
                         .font(Theme.font(size: 15)).foregroundStyle(Theme.text3).frame(width: 20)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(folder.name).font(Theme.font(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                        Text(detail).font(Theme.font(size: 11)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+                        detail.font(Theme.font(size: 11)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer(minLength: 8)
                 }
@@ -667,18 +723,29 @@ private struct LooseFolderRow: View {
     }
 
     private var route: FootageRoute {
-        folder.isPhotosDay ? .unsorted(driveID: folder.driveID, folder: folder.folder)
-                           : .folder(driveID: folder.driveID, path: folder.folder)
+        .unsorted(driveID: folder.driveID, folder: folder.folder)
     }
 
-    private var detail: String {
+    /// Counts, size, which drives it's on (in amber when it has no full backup), and the folder it sits in.
+    private var detail: Text {
         var parts: [String] = []
         if folder.videos > 0 { parts.append("\(folder.videos) video\(folder.videos == 1 ? "" : "s")") }
         if folder.photos > 0 { parts.append("\(folder.photos) photo\(folder.photos == 1 ? "" : "s")") }
         parts.append(ByteFormat.string(folder.bytes))
-        parts.append(catalog.drives.first { $0.id == folder.driveID }?.name ?? "")
-        if let parent = whereItIs { parts.append(parent) }
-        return parts.joined(separator: " · ")
+        let name = { (id: String) in catalog.drives.first { $0.id == id }?.name ?? "A drive" }
+        var text = Text(parts.joined(separator: " · ") + " · ")
+        if let backup = BackupStatus.of([folder.driveID: folder.copies], name: name) {
+            if backup.level == .alone, let problem = backup.problem {
+                text = text + Text(problem).foregroundColor(Theme.amber)
+            } else {
+                text = text + Text("On " + BackupStatus.list(backup.drives.map(name)))
+                if let problem = backup.problem { text = text + Text(" · " + problem).foregroundColor(Theme.amber) }
+            }
+        } else {
+            text = text + Text(name(folder.driveID))
+        }
+        if let parent = whereItIs { text = text + Text(" · " + parent) }
+        return text
     }
 
     /// The folder it sits in, the way she'd say it: "Pictures", not the whole path from the top of the Mac.
@@ -852,7 +919,7 @@ private struct LibraryFileTable: View {
 
 // MARK: - One shoot's photos and videos
 
-/// Every photo and video in a shoot (or in one loose Photos app day), folder by folder, from
+/// Every photo and video in a shoot (or in one folder or Photos app day), folder by folder, from
 /// Lens's memory, so it opens even when the drives are in the drawer.
 struct ShootFilesView: View {
     enum Subject: Hashable {
@@ -884,8 +951,24 @@ struct ShootFilesView: View {
             return (shelf.byProject[id] ?? []).compactMap { index.folders.indices.contains($0) ? index.folders[$0] : nil }
                 .sorted { $0.first < $1.first }
         case .folder(let driveID, let folder):
-            return index.folders.filter { $0.driveID == driveID && $0.folder == folder }
+            // Everything in the shoot folder, with its subfolders.
+            return index.folders.filter { $0.driveID == driveID && ($0.root == folder || $0.folder == folder) }
+                .sorted { $0.first < $1.first }
         }
+    }
+
+    /// The same folders as she'd name them: a camera card's own folders are part of the folder the card was put in.
+    private var namedFolders: [(folder: LibraryFolder, parts: Set<String>)] {
+        var order: [String] = []
+        var out: [String: (folder: LibraryFolder, parts: Set<String>)] = [:]
+        for f in folders {
+            let path = f.isPhotosDay ? f.folder : ShootFolder.section(f.folder, root: f.root)
+            let key = f.driveID + "|" + path
+            if out[key] == nil { order.append(key); out[key] = (LibraryFolder(driveID: f.driveID, folder: path, root: f.root), []) }
+            out[key]?.folder.add(f)
+            out[key]?.parts.insert(f.id)
+        }
+        return order.compactMap { out[$0] }
     }
 
     /// How the photos and videos are grouped. People and Scene only show when the files themselves say who or which.
@@ -950,8 +1033,8 @@ struct ShootFilesView: View {
     private func sections(_ entries: [Entry]) -> [FileSection] {
         switch arrange(entries) {
         case .folder:
-            return folders.compactMap { f in
-                let files = entries.filter { $0.folder.id == f.id }.map(\.file)
+            return namedFolders.compactMap { f, parts in
+                let files = entries.filter { parts.contains($0.folder.id) }.map(\.file).sorted { $0.modified < $1.modified }
                 return files.isEmpty ? nil : FileSection(id: f.id, title: f.name, icon: "folder.fill", folder: f, files: files)
             }
         case .day:
@@ -1161,7 +1244,7 @@ struct ShootFilesView: View {
     /// A shoot with nothing found yet: say so, and offer the loose folders most likely to be it.
     private func notFound(_ project: Project) -> some View {
         let shelf = index.shelf(projects: projects.projects, links: links, catalog: catalog)
-        let loose = shelf.unsorted.compactMap { index.folders.indices.contains($0) ? index.folders[$0] : nil }
+        let loose = shelf.loose
             .filter { !links.isRejected($0, project.id) }
         let guessed = loose.filter { ShootGuess.project(for: $0, among: projects.projects, links: links)?.id == project.id }
         let nearby: [LibraryFolder] = {
@@ -1220,11 +1303,17 @@ struct ShootFilesView: View {
         return parts.joined(separator: " · ")
     }
 
+    /// The name of the folder (or Photos app day) being shown.
+    private var folderName: String? {
+        guard case .folder(_, let folder) = subject, let f = folders.first else { return nil }
+        return f.isPhotosDay ? f.name : ShootFolder.name(folder)
+    }
+
     private func header(_ all: [FolderItem], entries: [Entry]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(project?.name ?? folders.first?.name ?? "Photos and videos")
+                    Text(project?.name ?? folderName ?? "Photos and videos")
                         .font(Theme.font(size: 24, weight: .bold)).foregroundStyle(Theme.text)
                     Text(summary(all)).font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
                 }
@@ -1286,8 +1375,8 @@ struct ShootFilesView: View {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([place]) }
                     .buttonStyle(.link).font(Theme.font(size: 12))
             }
-            if project != nil, links.data.links.contains(where: { $0.driveID == folder.driveID && $0.folder == folder.folder }) {
-                Button("Not this shoot") { links.unlink(folder) }
+            if let project, links.isLinked(folder, to: project.id) {
+                Button("Not this shoot") { links.unlink(folder, from: project.id) }
                     .buttonStyle(.link).font(Theme.font(size: 12))
             }
         }

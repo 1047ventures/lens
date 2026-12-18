@@ -11,6 +11,9 @@ enum WhatsNew {
         var id: String { title }
     }
 
+    /// The shared page with the Lens build log and what's coming next (Help menu and the card below).
+    static let roadmapURL = URL(string: "https://claude.ai/artifact/6B1UHEnEQyAD85KRASVuKb")!
+
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
         ("2.0.33", [
@@ -18,8 +21,18 @@ enum WhatsNew {
                  detail: "Projects opens on four numbers (this week, owed to you, waiting on you, booked this month) and a card for each client with every live project and its eight steps. The client who needs you most lights up in coral and says why. Switch to Board to see every project by step, with what each column is worth."),
             Item(icon: "rectangle.stack", title: "A clearer project page",
                  detail: "Each project now opens on where it's at, with the one button that moves it on, then the money owed and paid, a checklist of what you're handing over, and a timeline of every email, call, payment and step."),
+            Item(icon: "folder", title: "The Library keeps each shoot in one piece",
+                 detail: "Camera card folders and folders like Raw, Selects and Exports now count as part of the shoot they're in, instead of each showing up on its own. Click a place on the map and your shoots come first. Anything else from there is tucked under one line."),
+            Item(icon: "externaldrive.badge.checkmark", title: "See which shoots have a backup",
+                 detail: "When the same shoot is on two drives, the Library shows it once and says so. A shoot that's only on one drive says that in amber, even with the drive in the drawer. Each drive's page shows how full it is, when it was last plugged in and what's only on it, and Getting ready for the NAS lists what to copy first."),
+            Item(icon: "speedometer", title: "Adding a drive is much faster",
+                 detail: "Lens now reads a drive in a few minutes instead of half an hour. Its card shows how far along it is, then says Done. Safe to unplug. Each drive card also has a spot to note where it lives, like a shelf or a box. Looking for space to free up now only runs when you ask."),
+            Item(icon: "sparkles", title: "Ask Lens floats where you want it",
+                 detail: "Ask Lens now opens as a box over the page, so you can keep working behind it. Drag its top bar to move it, drag any edge or corner to make it bigger or smaller, and double-click the top bar to send it back to the corner. Lens remembers where you left it."),
             Item(icon: "person.crop.rectangle.stack", title: "Your work, by client",
-                 detail: "Projects now opens on your clients. Click one to see everything with them: what's happening now, what's coming up, every date ahead, the people on both sides, and past work with what it cost. Switch to All projects any time."),
+                 detail: "Projects now opens on your clients. Click one to see everything with them: what's happening now, what's coming up, every date ahead, the people on both sides, and past work with what it cost."),
+            Item(icon: "person.crop.circle.badge.checkmark", title: "A person page that tells the whole story",
+                 detail: "Clicking a person now shows how you're connected: every project together, who introduced who, what you've worked on together, when you last talked and whether it's time to say hello."),
             Item(icon: "person.2", title: "Follow a person, then come back",
                  detail: "Click anyone on a project or a client page to see every client and project you've worked on together. Back takes you to exactly where you were."),
             Item(icon: "note.text", title: "How it went",
@@ -546,6 +559,12 @@ struct WhatsNewView: View {
             }
             .frame(maxHeight: 380)
             HStack {
+                Link(destination: WhatsNew.roadmapURL) {
+                    Label("See what's coming", systemImage: "map")
+                }
+                .font(Theme.font(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.teal)
+                .help("Opens the Lens roadmap in your browser")
                 Spacer()
                 Button("Got it") { dismiss() }
                     .buttonStyle(PrimaryButtonStyle())
