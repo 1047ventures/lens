@@ -16,8 +16,9 @@ struct ProjectsView: View {
     @State private var showQuotes = false
     @State private var showRates = false
     @AppStorage("projects.arrange") private var arrangeRaw = ProjectArrange.next.rawValue
-    /// Clients (each with their projects inside) or every project on its own. Saved on this Mac.
-    @AppStorage("projects.byClient") private var byClient = true
+    /// At a glance (numbers and a card per client), Board (a column per step) or Pictures. Saved on this Mac.
+    @AppStorage("projects.layout") private var layout = "glance"
+    @AppStorage("projects.wallFilter") private var wallFilter = "all"
 
     private var arrange: ProjectArrange { ProjectArrange(rawValue: arrangeRaw) ?? .next }
     /// Searching or sorting another way swaps the usual groups for the found list.
@@ -78,22 +79,23 @@ struct ProjectsView: View {
                 VStack(alignment: .leading, spacing: 26) {
                     HStack(alignment: .bottom) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(byClient ? "Clients" : "Projects")
+                            Text("Projects")
                                 .font(simple ? Theme.display(size: 34) : Theme.font(size: 30, weight: .bold))
                                 .foregroundStyle(Theme.text)
-                            Text(byClient ? "Everyone you're working with. Click a client to see every project with them."
-                                 : simple ? "Here's what's on your plate. Click a picture to open it."
-                                          : "Every idea you're bringing to life, from first spark to finished.")
+                            Text(layout == "glance" ? "Your whole workload, by client. Click a project to open it."
+                                 : layout == "board" ? "Every live project, by the step it's at. Click one to open it."
+                                 : "Every idea you're bringing to life, from first spark to finished.")
                                 .font(Theme.font(size: 15))
                                 .foregroundStyle(Theme.muted)
                         }
                         Spacer()
-                        Picker("Show", selection: $byClient) {
-                            Text("By client").tag(true)
-                            Text("All projects").tag(false)
+                        Picker("Show", selection: $layout) {
+                            Text("At a glance").tag("glance")
+                            Text("Board").tag("board")
+                            Text("Pictures").tag("wall")
                         }
                         .pickerStyle(.segmented).labelsHidden().fixedSize()
-                        .help("See your work grouped by client, or every project on its own")
+                        .help("See your work by client, as a board with a column for each step, or as pictures")
                         if !simple, let root = viewModel.roots.first {
                             Button("Import from drive folders") {
                                 let added = projects.importProjects(fromFoldersIn: root)
@@ -110,7 +112,14 @@ struct ProjectsView: View {
                         Text(importMessage).font(Theme.font(size: 13)).foregroundStyle(Theme.text3)
                     }
 
-                    if !finding { EmailPointer() }
+                    // On the glance page the emails waiting count in Waiting on you.
+                    if !finding && layout != "glance" { EmailPointer() }
+                    if !finding && layout == "glance" && !projects.projects.isEmpty {
+                        ProjectGlanceTiles {
+                            wallFilter = "needs"
+                            layout = "wall"
+                        }
+                    }
 
                     if projects.projects.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
@@ -124,7 +133,10 @@ struct ProjectsView: View {
                         .panel(padding: 22)
                     } else {
                         findBar
-                        if finding { found } else if byClient { ClientWall() } else { ProjectWall() }
+                        if finding { found }
+                        else if layout == "board" { ProjectBoard() }
+                        else if layout == "wall" { ProjectWall() }
+                        else { ClientWall() }
                     }
 
                     if !finding {

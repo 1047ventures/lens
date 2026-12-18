@@ -76,6 +76,9 @@ enum ProjectStage: Int, Codable, CaseIterable, Identifiable {
 
     var next: ProjectStage? { order + 1 < Self.allCases.count ? Self.allCases[order + 1] : nil }
 
+    /// The eight working steps, Quoting to Wrapping up (Past projects isn't a step she works in).
+    static var steps: [ProjectStage] { allCases.filter { $0 != .archived } }
+
     /// The step a history line is about ("Paid", "Moved to Edit", "Shoot day at…"), if any.
     static func mentioned(in text: String) -> ProjectStage? {
         var t = text.lowercased().trimmingCharacters(in: .whitespaces)
@@ -159,6 +162,36 @@ struct ProjectFile: Codable, Hashable, Identifiable {
     var isWebLink: Bool { location.lowercased().hasPrefix("http") }
 
     static let kinds = ["Proposal", "Quote", "Contract", "Treatment", "Call sheet", "Script", "Release form", "Other"]
+}
+
+/// One thing she hands over on a project: "3 minute film", "60 second social cut", "12 stills".
+struct Deliverable: Codable, Hashable, Identifiable {
+    var id = UUID()
+    var name: String
+    var due: Date?
+    /// The day it went to the client. Nil while it's still being made.
+    var delivered: Date?
+    /// She's working on it now.
+    var started: Bool?
+
+    init(name: String, due: Date? = nil) {
+        self.name = name
+        self.due = due
+    }
+
+    var isDone: Bool { delivered != nil }
+
+    /// "Delivered", "In progress" or "Not started".
+    var status: String { isDone ? "Delivered" : started == true ? "In progress" : "Not started" }
+
+    /// "Due Fri, Dec 18", "Delivered Thu, Dec 10", or nothing.
+    var when: String? {
+        let f: (Date) -> String = { $0.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) }
+        if let delivered { return "Delivered " + f(delivered) }
+        return due.map { "Due " + f($0) }
+    }
+
+    var isLate: Bool { !isDone && (due.map { $0 < Calendar.current.startOfDay(for: Date()) } ?? false) }
 }
 
 /// Something Lens put on a project by itself (a Zoom note, an email, a person), so the user can see it
@@ -248,6 +281,9 @@ struct Project: Codable, Identifiable, Hashable {
     /// Her own notes on how the project went: what she quoted, what it really took, what she'd do differently.
     /// Ask Lens reads these when she prices new work. Optional so older saved projects still load.
     var reflection: String?
+    /// What she's handing over: the film, a social cut, the stills, each with a due day and whether it's gone.
+    /// Optional so older saved projects still load; nil means none added yet (see `deliverableList`).
+    var deliverables: [Deliverable]?
 
     init(name: String, client: String = "", shootDate: Date? = nil, location: String = "",
          folderPath: String? = nil, stage: ProjectStage = .lead) {
@@ -412,6 +448,17 @@ struct KeyDate: Codable, Hashable, Identifiable {
 }
 
 extension Project {
+    /// What she's handing over. Before she adds any, deliverables Lens once noted from emails
+    /// ("Deliverable: 60 second cut" in the history) show here, so nothing found earlier is lost.
+    var deliverableList: [Deliverable] {
+        if let deliverables { return deliverables }
+        return events.compactMap { e in
+            guard e.text.hasPrefix("Deliverable: ") else { return nil }
+            let name = String(e.text.dropFirst(13)).trimmingCharacters(in: .whitespaces)
+            return name.isEmpty ? nil : Deliverable(name: name)
+        }
+    }
+
     /// Every key date, earliest first.
     var dates: [KeyDate] { (keyDates ?? []).sorted { $0.date < $1.date } }
 

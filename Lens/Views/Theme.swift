@@ -507,3 +507,221 @@ struct EvenGrid: Layout {
         }
     }
 }
+
+// MARK: - Projects at a glance: shared pieces
+
+extension Theme {
+    /// Text on a coral card: white on the light looks, the page's dark ground on the dark ones (their coral is light).
+    static var onCoral: Color { look.isDark ? ground : .white }
+}
+
+extension View {
+    /// Keeps `width` set to the width this view is given, for layouts that change with the space they have.
+    func readWidth(_ width: Binding<CGFloat>) -> some View {
+        background(GeometryReader { g in
+            Color.clear
+                .onAppear { width.wrappedValue = g.size.width }
+                .onChange(of: g.size.width) { _, w in width.wrappedValue = w }
+        })
+    }
+}
+
+/// A big tinted number with a short note and a door to where the detail lives ("Owed to you · $5,850 · Check").
+/// The whole tile is the button.
+struct GlanceTile: View {
+    let label: String
+    var tag: String? = nil
+    let value: String
+    let note: String
+    let door: String
+    let tint: Color
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(label).font(Theme.font(size: 14, weight: .bold)).foregroundStyle(Theme.text)
+                    Spacer(minLength: 6)
+                    if let tag {
+                        Text(tag).font(Theme.font(size: 12, weight: .bold)).foregroundStyle(tint).lineLimit(1)
+                    }
+                }
+                Text(value)
+                    .font(Theme.isStudio ? .system(size: 34, weight: .light) : Theme.display(size: 38))
+                    .monospacedDigit()
+                    .foregroundStyle(tint)
+                    .lineLimit(1).minimumScaleFactor(0.5)
+                Spacer(minLength: 4)
+                HStack(alignment: .center, spacing: 8) {
+                    Text(note).font(Theme.font(size: 13)).foregroundStyle(Theme.text3)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Text(door)
+                        .font(Theme.font(size: 12, weight: .bold)).foregroundStyle(Theme.text)
+                        .lineLimit(1).fixedSize()
+                        .padding(.horizontal, 12).frame(height: 28)
+                        .background(Capsule().fill(Theme.panel))
+                }
+            }
+            .padding(.horizontal, 20).padding(.vertical, 18)
+            .frame(maxWidth: .infinity, minHeight: 148, alignment: .topLeading)
+            .background(tint.opacity(Theme.look.isDark ? (hover ? 0.26 : 0.2) : (hover ? 0.2 : 0.14)))
+            .background(Theme.panel)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .animation(.easeOut(duration: 0.15), value: hover)
+        .accessibilityLabel("\(label): \(value). \(note)")
+    }
+}
+
+/// The eight steps as segments, filled up to where the project is. Click a segment to open that step.
+struct StepBar: View {
+    let stage: ProjectStage
+    var fill: Color = Theme.teal
+    var rest: Color = Theme.track
+    var height: CGFloat = 6
+    /// The step she's looking at, drawn a little taller.
+    var selected: ProjectStage? = nil
+    var onStep: ((ProjectStage) -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: height > 6 ? 5 : 3) {
+            ForEach(ProjectStage.steps) { step in
+                let filled = stage == .archived || step.order <= stage.order
+                let seg = Capsule().fill(filled ? fill : rest)
+                    .frame(height: selected == step ? height + 4 : height)
+                    .opacity(filled && step != stage && stage != .archived ? 0.75 : 1)
+                if let onStep {
+                    Button { onStep(step) } label: {
+                        seg.frame(maxHeight: height + 10).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(step.label)
+                    .accessibilityLabel("Open \(step.label)")
+                } else {
+                    seg
+                }
+            }
+        }
+        .accessibilityElement(children: onStep == nil ? .ignore : .contain)
+        .accessibilityLabel(stage == .archived ? "All eight steps done" : "Step \(stage.order + 1) of 8, \(stage.label)")
+    }
+}
+
+/// A round badge with someone's initials.
+struct InitialsBadge: View {
+    let name: String
+    var size: CGFloat = 32
+    var tint: Color = Theme.teal
+    /// Drawn on a coloured card: a ring in the card's colour keeps overlapping badges apart.
+    var ring: Color? = nil
+
+    static func letters(_ name: String) -> String {
+        let words = name.split { $0 == " " || $0 == "-" }.filter { $0.first?.isLetter == true }
+        return String(words.prefix(2).compactMap(\.first)).uppercased()
+    }
+
+    var body: some View {
+        Text(Self.letters(name))
+            .font(Theme.font(size: size * 0.36, weight: .bold))
+            .foregroundStyle(tint)
+            .frame(width: size, height: size)
+            .background(Circle().fill(tint.opacity(0.16)))
+            .background(Circle().fill(Theme.panel))
+            .overlay(Circle().stroke(ring ?? .clear, lineWidth: 2))
+            .help(name)
+    }
+}
+
+/// The button on a dark card: light fill, dark text.
+struct OnDarkButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        let c = Theme.current
+        configuration.label
+            .font(Theme.font(size: 13, weight: .bold))
+            .padding(.horizontal, 18)
+            .frame(minHeight: 38)
+            .background(c.sideText.opacity(configuration.isPressed ? 0.8 : 1))
+            .foregroundStyle(c.sidebar)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.isStudio ? 8 : 19))
+    }
+}
+
+/// Where a project is, on a dark card: "Step 5 of 8 · since Dec 7", the step's name, the eight segments,
+/// what's next and the one button that does it, with back and next arrows to move a step either way.
+struct StageCard<Actions: View>: View {
+    let stage: ProjectStage
+    /// The step's name, or a different word for it ("Didn't go through").
+    var title: String? = nil
+    var since: String? = nil
+    let next: String
+    var selected: ProjectStage? = nil
+    var onBack: (() -> Void)? = nil
+    var onForward: (() -> Void)? = nil
+    var onStep: ((ProjectStage) -> Void)? = nil
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        let c = Theme.current
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center) {
+                Text(([stage == .archived ? "All steps done" : "Step \(stage.order + 1) of 8"] + [since].compactMap { $0 })
+                        .joined(separator: " · "))
+                    .font(Theme.font(size: 13, weight: .bold)).foregroundStyle(c.sideMuted)
+                Spacer()
+                HStack(spacing: 6) {
+                    arrow("chevron.left", "Back a step", onBack)
+                    arrow("chevron.right", "Next step", onForward)
+                }
+            }
+            Text(title ?? stage.label)
+                .font(Theme.display(size: 34)).foregroundStyle(c.sideText)
+                .lineLimit(1).minimumScaleFactor(0.6)
+            StepBar(stage: stage, fill: c.sideAccent, rest: c.sideTrack, height: 8, selected: selected, onStep: onStep)
+            Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 14) {
+                    nextLine
+                    Spacer(minLength: 0)
+                    HStack(spacing: 8) { actions() }
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    nextLine
+                    HStack(spacing: 8) { actions() }
+                }
+            }
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(c.sidebar)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Theme.look.isDark ? Theme.line : .clear))
+    }
+
+    private var nextLine: some View {
+        Text(next)
+            .font(Theme.font(size: 15, weight: .medium)).foregroundStyle(Theme.current.sideText)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func arrow(_ icon: String, _ help: String, _ action: (() -> Void)?) -> some View {
+        let c = Theme.current
+        return Button { action?() } label: {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(c.sideText.opacity(action == nil ? 0.3 : 1))
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(c.sideText.opacity(0.12)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(action == nil)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}

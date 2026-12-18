@@ -98,10 +98,12 @@ enum ClientBook {
 
 // MARK: - The wall of clients
 
-/// Projects, by client: everyone she's working with now, then past clients.
+/// Projects, by client: a card for everyone she's working with now (the one who needs her most first, in coral),
+/// her own projects, then past clients.
 struct ClientWall: View {
     @EnvironmentObject private var projects: ProjectStore
     @EnvironmentObject private var deals: DealStore
+    @EnvironmentObject private var money: MoneyStore
 
     private var groups: [ClientGroup] { ClientBook.groups(projects.projects) }
     private var ownWork: [Project] {
@@ -109,15 +111,53 @@ struct ClientWall: View {
     }
 
     private let columns = [GridItem(.adaptive(minimum: 270, maximum: 420), spacing: 18)]
+    private let cardColumns = [GridItem(.adaptive(minimum: 380), spacing: 16, alignment: .top)]
 
     var body: some View {
         let active = groups.filter(\.isActive)
         let past = groups.filter { g in !g.isActive && !g.projects.allSatisfy { p in deals.didntBook(p) } }
+        let hot = WallAttention.mostPressing(projects.active, deals: deals, money: money)
+        let ordered = sortByNeed(active)
         VStack(alignment: .leading, spacing: 30) {
-            section("Clients you're working with", active, empty: "No live client work right now.")
-            if !ownWork.isEmpty { WallSection(title: "Your own projects", items: ownWork) }
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Clients").font(Theme.display(size: 26)).foregroundStyle(Theme.text)
+                    Spacer()
+                    Text("Who needs you first").font(Theme.font(size: 14)).foregroundStyle(Theme.muted)
+                }
+                if ordered.isEmpty && ownWork.isEmpty {
+                    Text("No live client work right now.").font(Theme.font(size: 15)).foregroundStyle(Theme.muted).padding(.vertical, 8)
+                } else {
+                    LazyVGrid(columns: cardColumns, alignment: .leading, spacing: 16) {
+                        ForEach(ordered) { g in
+                            let live = g.current + g.upcoming
+                            ClientCard(name: g.name, projects: live,
+                                       since: live.map(\.createdAt).min(),
+                                       clientKey: g.key,
+                                       hot: hot.flatMap { h in live.contains { $0.id == h.id } ? h : nil })
+                        }
+                        if !ownWork.isEmpty {
+                            ClientCard(name: "Your own projects", projects: ownWork,
+                                       hot: hot.flatMap { h in ownWork.contains { $0.id == h.id } ? h : nil })
+                        }
+                    }
+                }
+            }
             if !past.isEmpty { section("Past clients", past, empty: "") }
         }
+    }
+
+    /// The client who needs her most first, then anyone else with something late, then the usual order.
+    private func sortByNeed(_ list: [ClientGroup]) -> [ClientGroup] {
+        let need: (ClientGroup) -> Int = { g in
+            (g.current + g.upcoming).compactMap { WallAttention.check($0, deals: deals, money: money) }
+                .filter(\.urgent).map(\.weight).max() ?? -1
+        }
+        let weights = Dictionary(uniqueKeysWithValues: list.map { ($0.key, need($0)) })
+        return list.enumerated().sorted { a, b in
+            let wa = weights[a.element.key] ?? -1, wb = weights[b.element.key] ?? -1
+            return wa != wb ? wa > wb : a.offset < b.offset
+        }.map(\.element)
     }
 
     @ViewBuilder private func section(_ title: String, _ list: [ClientGroup], empty: String) -> some View {

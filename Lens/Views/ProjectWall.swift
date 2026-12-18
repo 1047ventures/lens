@@ -30,25 +30,84 @@ enum WallFilter: Hashable {
     }
 }
 
-/// Why a project is waiting on her right now, in a few words. Nil when it isn't.
+/// Why a project is waiting on her, and what to do about it.
+struct Attention {
+    /// "$2,750 is 9 days late."
+    let why: String
+    /// "Open it and send a reminder about invoice #1042."
+    let next: String?
+    /// Late or overdue: the one card on a page that lights up. Otherwise worth knowing ("Shooting tomorrow").
+    let urgent: Bool
+    /// How pressing it is, to pick the one that lights up: late money first, then the longest overdue.
+    let weight: Int
+
+    /// The reason and the next step as one plain sentence.
+    var sentence: String { [why, next].compactMap { $0 }.joined(separator: " ") }
+}
+
+/// Why a project is waiting on her right now. One place decides it for the wall, the board and the clients.
 enum WallAttention {
-    @MainActor static func reason(_ p: Project, deals: DealStore) -> String? {
+    /// In a few words, or nil when it isn't waiting on her.
+    @MainActor static func reason(_ p: Project, deals: DealStore, money: MoneyStore? = nil) -> String? {
+        check(p, deals: deals, money: money)?.why
+    }
+
+    @MainActor static func check(_ p: Project, deals: DealStore, money: MoneyStore?) -> Attention? {
         let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let daysAgo: (Date) -> Int = { cal.dateComponents([.day], from: cal.startOfDay(for: $0), to: today).day ?? 0 }
+        guard p.stage != .archived else { return nil }
+
+        // Money that should have come in by now.
+        if let money {
+            let late = money.receivables.filter { $0.projectID == p.id && money.openBalance($0) > 0.005 && $0.due < today }
+            if let oldest = late.min(by: { $0.due < $1.due }) {
+                let days = max(1, daysAgo(oldest.due))
+                let owed = late.reduce(0) { $0 + money.openBalance($1) }
+                let what = late.count == 1 ? (oldest.number == nil ? "The invoice" : "Invoice #\(oldest.number!)") : "\(late.count) invoices"
+                return Attention(why: "\(what) for \(Money.short(owed)) is \(JobSpeed.daysText(days)) late.",
+                                 next: "Send them a reminder.", urgent: true, weight: 1000 + days)
+            }
+        }
+
+        // Something she's handing over that's past its day.
+        if p.stage.order < ProjectStage.delivered.order || p.stage == .revisions {
+            if let d = p.deliverableList.filter(\.isLate).min(by: { ($0.due ?? .distantFuture) < ($1.due ?? .distantFuture) }), let due = d.due {
+                return Attention(why: "\(d.name) was due \(SimpleProject.when(due)).",
+                                 next: "Deliver it, or give it a new day.", urgent: true, weight: 500 + daysAgo(due))
+            }
+            let kinds: [KeyDateKind] = p.stage == .revisions ? [.revision] : [.delivery, .review]
+            if p.stage.order >= ProjectStage.shoot.order,
+               let k = p.dates.last(where: { kinds.contains($0.kind) && $0.date < today && daysAgo($0.date) <= 21 }) {
+                return Attention(why: "\(k.title) was \(SimpleProject.when(k.date)).",
+                                 next: "Send it, or move the date.", urgent: true, weight: 500 + daysAgo(k.date))
+            }
+        }
+
         switch p.stage {
         case .lead:
             guard let q = deals.quote(for: p), q.stage.isOpen else { return nil }
-            if q.isStale { return DealCard.nextMove(q) }
-            if let due = q.proposalDue, due < Date() { return DealCard.nextMove(q) }
+            if q.isStale || (q.proposalDue.map { $0 < Date() } ?? false) {
+                return Attention(why: DealCard.nextMove(q) + ".", next: nil, urgent: true, weight: 100 + q.daysSinceTouch())
+            }
             return nil
         case .booked, .deposit, .shoot:
             guard let d = p.nextShootDay else { return nil }
-            let days = cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: cal.startOfDay(for: d)).day ?? 99
-            if (p.stage == .booked || p.stage == .deposit) && days < 0 { return "The shoot was \(SimpleProject.when(d)). Mark it shot" }
-            if (0...2).contains(days) { return "Shooting \(SimpleProject.when(d))" }
+            let days = -daysAgo(d)
+            if (p.stage == .booked || p.stage == .deposit) && days < 0 {
+                return Attention(why: "The shoot was \(SimpleProject.when(d)).", next: "Mark it shot.", urgent: true, weight: 200 - days)
+            }
+            if (0...2).contains(days) { return Attention(why: "Shooting \(SimpleProject.when(d)).", next: nil, urgent: false, weight: 0) }
             return nil
         default:
             return nil
         }
+    }
+
+    /// The one project among these that most needs her, if any is late or overdue.
+    @MainActor static func mostPressing(_ items: [Project], deals: DealStore, money: MoneyStore?) -> Project? {
+        items.compactMap { p in check(p, deals: deals, money: money).flatMap { $0.urgent ? (p, $0.weight) : nil } }
+            .max { $0.1 < $1.1 }?.0
     }
 }
 
@@ -58,6 +117,7 @@ enum WallAttention {
 struct ProjectWall: View {
     @EnvironmentObject private var projects: ProjectStore
     @EnvironmentObject private var deals: DealStore
+    @EnvironmentObject private var money: MoneyStore
     @AppStorage("projects.wallFilter") private var filterKey = "all"
 
     private var filter: WallFilter { WallFilter(key: filterKey) }
@@ -65,36 +125,12 @@ struct ProjectWall: View {
     private var archived: [Project] { projects.projects.filter { $0.stage == .archived } }
     private var lost: [Project] { archived.filter { deals.didntBook($0) } }
     private var away: [Project] { archived.filter { !deals.didntBook($0) } }
-    private var waiting: [Project] { projects.active.filter { WallAttention.reason($0, deals: deals) != nil } }
-
-    /// Pictures (the wall) or Board (a column per step, left to right). Saved on this Mac.
-    @AppStorage("projects.view") private var view = "wall"
+    private var waiting: [Project] { projects.active.filter { WallAttention.reason($0, deals: deals, money: money) != nil } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            HStack(alignment: .center, spacing: 16) {
-                if view == "board" {
-                    Text("Every live project, by the step it's at. Click one to open it.")
-                        .font(Theme.font(size: 14)).foregroundStyle(Theme.muted)
-                } else {
-                    chips
-                }
-                Spacer(minLength: 0)
-                Picker("View", selection: $view) {
-                    Label("Pictures", systemImage: "square.grid.2x2").tag("wall")
-                    Label("Board", systemImage: "rectangle.split.3x1").tag("board")
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-                .help("See projects as pictures, or as a board with a column for each step")
-            }
-            if view == "board" {
-                ProjectBoard(columns: ProjectStage.allCases.filter { $0 != .archived }.map { step in
-                    let items = sorted(projects.active.filter { $0.stage == step })
-                    return (step, title(for: step, items), items)
-                })
-            } else {
-                wall
-            }
+            chips
+            wall
         }
         .onAppear {
             // A filter that empties out goes back to everything.
@@ -130,7 +166,7 @@ struct ProjectWall: View {
 
     private func sorted(_ items: [Project]) -> [Project] {
         items.sorted {
-            let a = WallAttention.reason($0, deals: deals) != nil, b = WallAttention.reason($1, deals: deals) != nil
+            let a = WallAttention.reason($0, deals: deals, money: money) != nil, b = WallAttention.reason($1, deals: deals, money: money) != nil
             if a != b { return a }
             return ($0.shootDate ?? $0.createdAt) < ($1.shootDate ?? $1.createdAt)
         }
@@ -224,7 +260,7 @@ struct ProjectTile: View {
     /// So the menu says Pin or Take off correctly after a change.
     @AppStorage("topbar.pins") private var pinsRaw = ""
 
-    private var reason: String? { WallAttention.reason(project, deals: deals) }
+    private var reason: String? { WallAttention.reason(project, deals: deals, money: money) }
     private var lostOne: Bool { deals.didntBook(project) }
 
     var body: some View {
@@ -427,116 +463,167 @@ struct CoverCard: View {
 
 // MARK: - Board
 
-/// Every live project in a column for its step, left to right, so the whole flow shows at a glance.
+/// Every live project in a column for its step, left to right, with what each column is worth on top.
+/// Only the one project that most needs her lights up.
 struct ProjectBoard: View {
-    let columns: [(step: ProjectStage, title: String, items: [Project])]
+    @EnvironmentObject private var projects: ProjectStore
+    @EnvironmentObject private var deals: DealStore
+    @EnvironmentObject private var money: MoneyStore
 
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            row(width: nil)
-            ScrollView(.horizontal, showsIndicators: true) { row(width: 236).padding(.bottom, 10) }
+    /// Deposit paid and Revisions are side steps: they get a column only when something is in them.
+    private var columns: [(step: ProjectStage, items: [Project])] {
+        ProjectStage.steps.compactMap { step in
+            let items = projects.active.filter { $0.stage == step }
+                .sorted { ($0.nextKeyDate?.date ?? $0.createdAt) < ($1.nextKeyDate?.date ?? $1.createdAt) }
+            if items.isEmpty && (step == .deposit || step == .revisions) { return nil }
+            return (step, items)
         }
     }
 
-    private func row(width: CGFloat?) -> some View {
+    @State private var width: CGFloat = 1200
+
+    var body: some View {
+        let hot = WallAttention.mostPressing(projects.active, deals: deals, money: money)?.id
+        let cols = columns
+        let fits = (width - 14 * CGFloat(max(cols.count - 1, 0))) / CGFloat(max(cols.count, 1)) >= 180
+        Group {
+            if fits {
+                row(cols, hot: hot, width: nil)
+            } else {
+                ScrollView(.horizontal, showsIndicators: true) { row(cols, hot: hot, width: 220).padding(.bottom, 10) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .readWidth($width)
+    }
+
+    private func row(_ cols: [(step: ProjectStage, items: [Project])], hot: UUID?, width: CGFloat?) -> some View {
         HStack(alignment: .top, spacing: 14) {
-            ForEach(columns, id: \.step) { column in
-                BoardColumn(title: column.title, count: column.items.count, items: column.items)
-                    .frame(minWidth: width ?? 190, idealWidth: width, maxWidth: width ?? .infinity, alignment: .top)
+            ForEach(cols, id: \.step) { column in
+                BoardColumn(step: column.step, items: column.items, hot: hot)
+                    .frame(minWidth: width, idealWidth: width, maxWidth: width ?? .infinity, alignment: .top)
             }
         }
     }
 }
 
 private struct BoardColumn: View {
-    let title: String
-    let count: Int
+    let step: ProjectStage
     let items: [Project]
+    let hot: UUID?
+    @EnvironmentObject private var deals: DealStore
+    @EnvironmentObject private var money: MoneyStore
+
+    private var total: Double {
+        items.compactMap { BoardCard.value($0, deals: deals, money: money) }.reduce(0, +)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title).font(Theme.font(size: 14, weight: .bold)).foregroundStyle(Theme.text)
+            HStack(spacing: 8) {
+                Circle().fill(step.color).frame(width: 9, height: 9)
+                Text(step.label).font(Theme.font(size: 15, weight: .bold)).foregroundStyle(Theme.text)
                     .lineLimit(1).minimumScaleFactor(0.85)
-                Spacer(minLength: 4)
-                Text("\(count)").font(Theme.font(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Theme.line.opacity(0.6)).clipShape(Capsule())
             }
-            .padding(.horizontal, 4)
+            Text(summary)
+                .font(Theme.font(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
+                .lineLimit(1).minimumScaleFactor(0.85)
+                .padding(.bottom, 2)
             if items.isEmpty {
                 Text("Nothing here right now")
                     .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity, minHeight: 60)
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
             } else {
-                ForEach(items) { BoardCard(project: $0) }
+                ForEach(items) { BoardCard(project: $0, hot: $0.id == hot) }
             }
         }
-        .padding(10)
-        .background(Theme.panel.opacity(0.55))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(12)
+        .background(Theme.panel.opacity(Theme.look.isDark ? 0.45 : 0.55))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    /// "$6,900 · 2 projects"
+    private var summary: String {
+        let n = "\(items.count) project\(items.count == 1 ? "" : "s")"
+        return total > 0 ? "\(Money.short(total)) · \(n)" : n
     }
 }
 
-/// A small card on the board: a strip of the cover picture, the name, and what's next.
+/// A small card on the board: the name, the client, who's on it, what it's worth and what's next.
 private struct BoardCard: View {
     let project: Project
+    /// The one project that most needs her: filled in coral.
+    let hot: Bool
     @EnvironmentObject private var projects: ProjectStore
     @EnvironmentObject private var deals: DealStore
     @EnvironmentObject private var money: MoneyStore
     @EnvironmentObject private var navigator: Navigator
-    @EnvironmentObject private var appearance: Appearance
     @State private var hovering = false
     @AppStorage("topbar.pins") private var pinsRaw = ""
 
-    private var reason: String? { WallAttention.reason(project, deals: deals) }
+    private var attention: Attention? { WallAttention.check(project, deals: deals, money: money) }
+
+    /// What a project is worth on the board: the quote while quoting, otherwise the price.
+    @MainActor static func value(_ p: Project, deals: DealStore, money: MoneyStore) -> Double? {
+        if p.stage == .lead { return deals.quote(for: p).flatMap { deals.value(of: $0) } }
+        return ProjectBooks.make(p, money: money, deals: deals).price
+    }
 
     var body: some View {
+        let ink = hot ? Theme.onCoral : Theme.text
+        let soft = hot ? Theme.onCoral.opacity(0.85) : Theme.text3
         Button {
-            navigator.projectID = project.id
+            navigator.openProject(project.id)
         } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                ProjectCoverView(project: project)
-                    .frame(height: 74)
-                    .frame(maxWidth: .infinity)
-                    .clipped()
-                    .overlay(alignment: .topTrailing) {
-                        if !appearance.simple, let worth {
-                            Text(worth)
-                                .font(Theme.font(size: 11, weight: .semibold)).foregroundStyle(.white)
-                                .padding(.horizontal, 8).padding(.vertical, 3)
-                                .background(.black.opacity(0.45)).clipShape(Capsule())
-                                .padding(7)
-                        }
-                    }
-                VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 8) {
+                Capsule().fill(hot ? Theme.onCoral.opacity(0.7) : project.stage.color).frame(width: 28, height: 4)
+                VStack(alignment: .leading, spacing: 2) {
                     Text(project.name)
-                        .font(Theme.font(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                        .font(Theme.font(size: 15, weight: .bold)).foregroundStyle(ink)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                    Text(line)
-                        .font(Theme.font(size: 12, weight: reason == nil ? .regular : .semibold))
-                        .foregroundStyle(reason == nil ? Theme.text3 : Theme.amber)
-                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Text(project.client.isEmpty ? "Your own idea" : project.client)
+                        .font(Theme.font(size: 12.5)).foregroundStyle(soft).lineLimit(1)
                 }
-                .padding(.horizontal, 11).padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 6) {
+                    if let lead = (project.people ?? []).first {
+                        InitialsBadge(name: lead.name, size: 24, tint: hot ? Theme.coral : Theme.teal)
+                    }
+                    if let amount { Text(amount).font(Theme.font(size: 13, weight: .bold)).foregroundStyle(ink).monospacedDigit() }
+                    Spacer(minLength: 4)
+                    if let when {
+                        Text(when).font(Theme.font(size: 12, weight: .semibold)).foregroundStyle(soft)
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                }
+                if let attention, attention.urgent {
+                    Text(attention.sentence)
+                        .font(Theme.font(size: 12, weight: .bold))
+                        .foregroundStyle(Theme.coral)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 9).padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(hot ? Theme.panel : Theme.coral.opacity(0.1))
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                }
             }
-            .background(Theme.panel)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(hot ? Theme.coral : Theme.panel)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(reason != nil ? Theme.amber : Theme.line, lineWidth: reason != nil ? 2 : 1)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(hot ? Color.clear : Theme.line, lineWidth: 1)
             }
-            .shadow(color: .black.opacity(hovering ? 0.18 : 0.06), radius: hovering ? 10 : 4, y: 3)
+            .shadow(color: hot ? Theme.coral.opacity(0.35) : .black.opacity(hovering ? 0.16 : 0.05), radius: hot ? 10 : (hovering ? 8 : 3), y: 2)
             .scaleEffect(hovering ? 1.015 : 1)
-            .contentShape(RoundedRectangle(cornerRadius: 12))
+            .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
         .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovering = h } }
-        .help(reason.map { "Needs you: \($0)" } ?? project.name)
+        .help(attention.map { "Needs you: \($0.sentence)" } ?? project.name)
         .contextMenu {
-            Button("Open") { navigator.projectID = project.id }
+            Button("Open") { navigator.openProject(project.id) }
             if TopBarPins.isShown(project, in: projects) {
                 Button("Take off the top bar") { TopBarPins.unpin(project, in: projects) }
             } else {
@@ -545,22 +632,32 @@ private struct BoardCard: View {
             Divider()
             ProjectMoveItems(project: project)
         }
-        .accessibilityLabel("\(project.name), \(project.stage.label)\(reason.map { ", needs you: \($0)" } ?? "")")
+        .accessibilityLabel("\(project.name), \(project.stage.label)\(attention.map { ", needs you: \($0.sentence)" } ?? "")")
     }
 
-    private var line: String {
-        if let reason { return reason }
-        var parts: [String] = [project.client.isEmpty ? "Your own idea" : project.client]
-        if project.stage == .lead, let q = deals.quote(for: project), q.stage.isOpen {
-            parts.append(DealCard.nextMove(q))
-        } else if let d = project.nextShootDay {
-            parts.append(SimpleProject.when(d))
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private var worth: String? {
+    /// "$4,500", or "$2,750 owed" once it's delivered and not all paid.
+    private var amount: String? {
         if project.stage == .lead, let q = deals.quote(for: project), deals.value(of: q) != nil { return deals.valueText(of: q) }
-        return ProjectBooks.make(project, money: money, deals: deals).price.map { Money.short($0) }
+        let books = ProjectBooks.make(project, money: money, deals: deals)
+        guard let price = books.price else { return nil }
+        if project.stage.order >= ProjectStage.delivered.order {
+            let owed = max(0, price - books.received)
+            return owed > 0.5 ? "\(Money.short(owed)) owed" : "\(Money.short(price)) paid"
+        }
+        return Money.short(price)
+    }
+
+    /// The next thing on its calendar, or where the quote stands.
+    private var when: String? {
+        if project.stage == .lead, let q = deals.quote(for: project), q.stage.isOpen {
+            let days = q.daysSinceTouch()
+            return days == 0 ? "Today" : days == 1 ? "Yesterday" : "\(days) days ago"
+        }
+        if let k = project.nextKeyDate {
+            let soon = (Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: Date()), to: k.date).day ?? 99) < 7
+            let w = soon ? SimpleProject.when(k.date) : k.date.formatted(.dateTime.month(.abbreviated).day())
+            return k.kind == .shoot ? w.prefix(1).uppercased() + w.dropFirst() : "\(k.kind == .delivery ? "Due" : k.title) \(w)"
+        }
+        return nil
     }
 }
