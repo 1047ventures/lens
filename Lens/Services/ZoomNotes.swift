@@ -780,6 +780,18 @@ final class ZoomNotes: ObservableObject {
         handled.insert(note.id)
     }
 
+    /// A call Lens recorded itself: onto the project she recorded it from (and its quote), or under Not placed
+    /// when she didn't pick one, so she can choose.
+    func addRecorded(_ note: MeetingNote, projectID: UUID?) {
+        if let projectID, projects?.project(id: projectID) != nil {
+            place(note, dealID: deals?.deals.first(where: { $0.projectID == projectID })?.id, projectID: projectID)
+        } else {
+            unmatched.insert(note, at: 0)
+            handled.insert(note.id)
+        }
+        save()
+    }
+
     /// Remembers where the user put a note, for the people on the call and the meeting series.
     private func remember(_ note: MeetingNote, projectID: UUID) {
         for key in Self.memoryKeys(note, me: me) { remembered[key] = projectID }

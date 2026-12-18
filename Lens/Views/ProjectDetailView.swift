@@ -210,6 +210,7 @@ struct ProjectDetailView: View {
             }
         ) {
             primaryAction
+            StageRecordButton(projectID: project.id)
             moreMenu
         }
     }
@@ -218,6 +219,11 @@ struct ProjectDetailView: View {
     private var stageNext: String {
         if let a = WallAttention.check(project, deals: deals, money: money), a.urgent { return a.sentence }
         var line = SimpleProject.nextLine(project)
+        // A call she recorded in the last two weeks says best what happens next.
+        if let call = (project.meetingNotes ?? []).filter({ $0.fromLens && $0.date > Date().addingTimeInterval(-14 * 86400) }).max(by: { $0.date < $1.date }),
+           let next = call.whatsNext, !next.isEmpty {
+            line = next
+        }
         if project.stage == .lead, let quote, quote.stage.isOpen { line = DealCard.nextMove(quote) + "." }
         if project.stage == .delivered,
            let due = money.receivables.filter({ $0.projectID == project.id && $0.paidOn == nil }).map(\.due).min() {

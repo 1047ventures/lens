@@ -125,8 +125,8 @@ struct ProjectTimePanel: View {
             let event = events.first { $0.start <= note.date && note.date.timeIntervalSince($0.end) < 3 * 3600 && $0.matchesZoom(note) }
             if let event { eventsUsed.insert(event.id) }
             out.append(TimeSuggestion(id: "zoom:\(note.id)", title: note.title, date: event?.start ?? note.date,
-                                      hours: event.map { $0.end.timeIntervalSince($0.start) / 3600 } ?? 1,
-                                      kind: .calls, from: "Zoom call"))
+                                      hours: note.minutes.map { Double($0) / 60 } ?? event.map { $0.end.timeIntervalSince($0.start) / 3600 } ?? 1,
+                                      kind: .calls, from: note.kindLabel))
         }
         for event in events where !eventsUsed.contains(event.id) && !used.contains("calendar:\(event.id)") {
             guard !event.allDay, event.end <= Date(), project.matches(event.title) else { continue }

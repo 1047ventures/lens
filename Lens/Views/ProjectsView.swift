@@ -10,6 +10,7 @@ struct ProjectsView: View {
     @EnvironmentObject private var appearance: Appearance
     @EnvironmentObject private var history: EmailHistory
     @EnvironmentObject private var gmail: GmailSync
+    @EnvironmentObject private var zoom: ZoomNotes
     @State private var editing: Project?
     @State private var creating = false
     @State private var importMessage: String?
@@ -142,7 +143,8 @@ struct ProjectsView: View {
                     if !finding {
                         VStack(alignment: .leading, spacing: 20) {
                             if !simple || !history.found.isEmpty { FoundWorkPanel() }
-                            if !simple { UnmatchedNotesPanel() }
+                            // A call she recorded without picking a project shows here even on Simple, so she can place it.
+                            if !simple || zoom.unmatched.contains(where: \.fromLens) { UnmatchedNotesPanel() }
                         }
                         .padding(.top, 12)
                         .id("fromEmail")

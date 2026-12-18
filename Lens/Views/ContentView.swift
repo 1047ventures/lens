@@ -222,6 +222,7 @@ struct ContentView: View {
     @State private var morning: [TodayItem]?
     @ObservedObject private var appearance = Appearance.shared
     @ObservedObject private var updater = Updater.shared
+    @ObservedObject private var recorder = CallRecorder.shared
 
     /// Once a day, at launch: a few cards for what needs her. Nothing to do, nothing shown.
     private func startMorning() {
@@ -352,6 +353,12 @@ struct ContentView: View {
                 try? await Task.sleep(for: .seconds(1))
                 startMorning()
             }
+            // A call she just recorded, written up, with what Lens suggests from it.
+            .sheet(item: $recorder.finished) { call in
+                FinishedCallSheet(call: call)
+                    .environmentObject(navigator)
+                    .environmentObject(zoom)
+            }
             .sheet(item: $navigator.bankLogin) { id in
                 BankLoginView(id: id, folder: logins.state.statementsFolder.map { URL(fileURLWithPath: $0) } ?? BankSite.defaultFolder)
                     .environmentObject(logins)
@@ -388,6 +395,8 @@ struct ContentView: View {
             gmail.start()
             // Zoom AI summaries, straight from Zoom (or from Gmail until Zoom is connected): attach each to its deal or project.
             zoom.attach(deals: deals, projects: projects, logins: logins, ai: ai)
+            // Record call: her own notetaker, filing each call on its project.
+            CallRecorder.shared.attach(projects: projects, deals: deals, zoom: zoom, ai: ai, people: people)
             ai.attachZoom(zoom)
             ai.attachLogins(logins)
             ai.attachQuotes(quotes)

@@ -312,7 +312,7 @@ struct ProjectTimeline: View {
         for n in project.meetingNotes ?? [] {
             let text = (n.overview?.isEmpty == false ? n.overview! : n.summary)
             list.append(Entry(id: "n-\(n.id)", date: n.date, icon: "phone.fill",
-                              kind: n.source == "zoom" ? "Zoom call" : "Call notes",
+                              kind: n.fromLens ? "Recorded call" + (n.minutes.map { " · \($0) min" } ?? "") : n.source == "zoom" ? "Zoom call" : "Call notes",
                               title: n.title, detail: String(text.prefix(220)),
                               tint: Palette.violet, tab: .notes))
         }

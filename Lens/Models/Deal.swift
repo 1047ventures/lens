@@ -216,6 +216,18 @@ struct MeetingNote: Codable, Hashable, Identifiable {
     var attendees: [String]? = nil
     /// Everything that was said, for calls recorded with Zoom My Notes. Optional so older notes still load.
     var transcript: String? = nil
+    /// For calls Lens recorded itself: how long the call was, in minutes. Optional so older notes still load.
+    var minutes: Int? = nil
+    /// For calls Lens recorded itself: the recordings on this Mac, when she keeps them. Optional so older notes still load.
+    var audioPaths: [String]? = nil
+    /// For calls Lens recorded itself: what happens next, in one sentence, from the action items. Optional so older notes still load.
+    var whatsNext: String? = nil
+
+    /// A call Lens recorded itself with Record call.
+    var fromLens: Bool { source == "lens" }
+
+    /// What kind of call it was, as she reads it: "Recorded call" or "Zoom call".
+    var kindLabel: String { fromLens ? "Recorded call" : "Zoom call" }
 
     /// Read straight from Zoom: a meeting's AI summary ("zoom") or a My Notes note ("zoom_notes").
     var fromZoom: Bool { source == "zoom" || source == "zoom_notes" }

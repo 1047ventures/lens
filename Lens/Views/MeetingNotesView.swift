@@ -1,4 +1,6 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 
 /// The Zoom meeting summaries on a deal or project, newest first. Long summaries fold up.
 struct MeetingNotesList: View {
@@ -23,7 +25,7 @@ struct MeetingNotesList: View {
                         .buttonStyle(.plain)
                         .help("Read the whole summary")
                         Spacer()
-                        Text(note.date.formatted(date: .abbreviated, time: .omitted))
+                        Text(note.date.formatted(date: .abbreviated, time: .omitted) + (note.minutes.map { " · \($0) min" } ?? ""))
                             .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
                     }
                     if !note.summary.isEmpty {
@@ -91,15 +93,27 @@ struct MeetingNotesList: View {
 struct MeetingNoteView: View {
     let note: MeetingNote
     @Environment(\.dismiss) private var dismiss
+    @State private var showTranscript = false
+
+    /// Saves the transcript as a text file wherever she picks.
+    private func saveTranscript(_ transcript: String) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.plainText]
+        let day = note.date.formatted(.iso8601.year().month().day())
+        panel.nameFieldStringValue = "\(note.title) \(day).txt".replacingOccurrences(of: "/", with: "-")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let text = "\(note.title)\n\(note.date.formatted(date: .complete, time: .shortened))\n\n\(transcript)\n"
+        try? text.write(to: url, atomically: true, encoding: .utf8)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    ColorLabel(note.fromMyNotes ? "Zoom My Notes" : note.fromZoom ? "Zoom summary" : "Zoom summary email", Palette.violet)
+                    ColorLabel(note.fromLens ? "Recorded call" : note.fromMyNotes ? "Zoom My Notes" : note.fromZoom ? "Zoom summary" : "Zoom summary email", Palette.violet)
                     Text(note.title).font(Theme.font(size: 22, weight: .bold)).foregroundStyle(Theme.text)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(note.date.formatted(date: .complete, time: .shortened))
+                    Text(note.date.formatted(date: .complete, time: .shortened) + (note.minutes.map { " · \($0) min" } ?? ""))
                         .font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
                 }
                 Spacer()
@@ -126,13 +140,13 @@ struct MeetingNoteView: View {
                     }
                     let overview = (note.overview ?? "").isEmpty ? note.summary : (note.overview ?? "")
                     if !overview.isEmpty {
-                        block(note.fromZoom ? "Overview" : "Summary") { FormattedText(text: overview) }
+                        block(note.fromZoom ? "Overview" : note.fromLens ? "In short" : "Summary") { FormattedText(text: overview) }
                     }
                     ForEach(Array((note.sections ?? []).enumerated()), id: \.offset) { _, section in
                         block(section.title.isEmpty ? "More" : section.title) { FormattedText(text: section.text) }
                     }
                     if let steps = note.nextSteps, !steps.isEmpty {
-                        block("Next steps") {
+                        block(note.fromLens ? "Action items" : "Next steps") {
                             VStack(alignment: .leading, spacing: 6) {
                                 ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -144,17 +158,38 @@ struct MeetingNoteView: View {
                             }
                         }
                     }
+                    if let transcript = note.transcript, !transcript.isEmpty {
+                        block("Transcript") {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(transcript).font(Theme.font(size: 13)).foregroundStyle(Theme.text2)
+                                    .lineSpacing(3).lineLimit(showTranscript ? nil : 12)
+                                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                                if transcript.split(separator: "\n").count > 12 || transcript.count > 1200 {
+                                    Button(showTranscript ? "Show less" : "Show the whole transcript") { showTranscript.toggle() }
+                                        .buttonStyle(.plain).font(Theme.font(size: 12)).foregroundStyle(Palette.violet)
+                                }
+                            }
+                        }
+                    }
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             Divider().overlay(Theme.line)
-            HStack {
+            HStack(spacing: 14) {
                 if let url = URL(string: note.link) {
                     Link(note.fromZoom ? "Open in Zoom ↗" : "Open in Gmail ↗", destination: url).font(Theme.font(size: 13))
                 }
+                if let transcript = note.transcript, !transcript.isEmpty {
+                    Button("Download the transcript…") { saveTranscript(transcript) }
+                        .buttonStyle(.plain).font(Theme.font(size: 13)).foregroundStyle(Palette.violet)
+                }
+                if let audio = note.audioPaths?.first(where: { FileManager.default.fileExists(atPath: $0) }) {
+                    Button("Show the recording") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: audio)]) }
+                        .buttonStyle(.plain).font(Theme.font(size: 13)).foregroundStyle(Palette.violet)
+                }
                 Spacer()
-                Text("Written by Zoom's AI Companion").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                Text(note.fromLens ? "Recorded by Lens on this Mac" : "Written by Zoom's AI Companion").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
             }
             .padding(.horizontal, 24).padding(.vertical, 14)
         }
@@ -228,7 +263,7 @@ struct UnmatchedNotesPanel: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     ColorLabel("Not placed · \(zoom.unmatched.count)", Palette.violet)
-                    Text("Zoom calls with no clear match to an inquiry or project. Tell Lens where each one goes and it remembers.")
+                    Text("Calls with no clear match to an inquiry or project. Tell Lens where each one goes and it remembers.")
                         .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
                 }
                 ForEach(zoom.unmatched) { note in
@@ -250,7 +285,7 @@ struct UnmatchedNotesPanel: View {
         HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(note.title).font(Theme.font(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                Text("Zoom call · \(note.date.formatted(date: .abbreviated, time: .omitted))")
+                Text("\(note.kindLabel) · \(note.date.formatted(date: .abbreviated, time: .omitted))\(note.minutes.map { " · \($0) min" } ?? "")")
                     .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
                 if !note.summary.isEmpty {
                     Text(note.summary).font(Theme.font(size: 13)).foregroundStyle(Theme.text3).lineLimit(3)

@@ -321,13 +321,18 @@ struct ProjectNotesTab: View {
                 HStack {
                     SectionLabel("Meeting notes · \(project.meetingNotes?.count ?? 0)")
                     Spacer()
+                    RecordCallMenu(projectID: project.id) {
+                        Label("Record call", systemImage: "record.circle")
+                    }
+                    .menuStyle(.button)
+                    .fixedSize()
                     TextField("Search notes", text: $search)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 220)
                 }
                 if notes.isEmpty {
                     Text(search.isEmpty
-                         ? "No Zoom notes yet. Calls with the people on this project, or that mention it, show up here."
+                         ? "No call notes yet. Tap Record call before your next call, and Zoom calls with the people on this project show up here too."
                          : "No notes mention \"\(search)\".")
                         .font(Theme.font(size: 14)).foregroundStyle(Theme.muted)
                 } else {

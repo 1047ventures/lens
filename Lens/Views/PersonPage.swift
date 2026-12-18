@@ -134,6 +134,11 @@ struct PersonDetailView: View {
                 }
                 .help("Call \(person.phone)")
             }
+            RecordCallMenu(personID: person.id) {
+                PersonRecordTile()
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             PersonActionTile(icon: "plus", label: "New project", tint: Palette.mint) { startingProject = true }
                 .help("Start a project with \(person.name)")
             PersonActionTile(icon: "square.and.pencil", label: "Note", tint: Palette.gold) { logging = true }
@@ -921,6 +926,24 @@ private struct PersonHeading: View {
 }
 
 /// A tinted square button with an icon over its label.
+/// The Record call tile, drawn like the other tiles (it opens a menu, so it isn't a button itself).
+private struct PersonRecordTile: View {
+    @ObservedObject private var recorder = CallRecorder.shared
+
+    var body: some View {
+        let tint = Theme.coral
+        VStack(spacing: 5) {
+            Image(systemName: recorder.isActive ? "record.circle.fill" : "record.circle").font(.system(size: 15, weight: .semibold))
+            Text(recorder.isActive ? "Recording" : "Record").font(Theme.font(size: 12, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(tint)
+        .frame(maxWidth: .infinity, minHeight: 60)
+        .background(tint.opacity(0.16))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+    }
+}
+
 private struct PersonActionTile: View {
     let icon: String
     let label: String

@@ -475,6 +475,11 @@ final class LensAI: ObservableObject {
         "additionalProperties": false,
     ]
 
+    /// One request that answers in JSON matching `schema`, for other parts of Lens (a recorded call's write-up).
+    func structuredAnswer(system: String, schema: [String: Any], payload: Any) async throws -> [String: Any]? {
+        try await structured(system: system, schema: schema, payload: payload)
+    }
+
     /// One request that answers in JSON matching `schema`. Nil when the answer can't be read.
     private func structured(system: String, schema: [String: Any], payload: Any) async throws -> [String: Any]? {
         guard let key = Keychain.get("anthropic.apiKey"), !key.isEmpty else { throw AIError("Connect Claude in Log-ins first.") }
@@ -909,6 +914,7 @@ final class LensAI: ObservableObject {
         case "list_people", "get_person": return "Looking through People…"
         case "draft_email": return "Drafting the email…"
         case "open_screen": return "Opening it…"
+        case "record_call": return "Getting the recorder ready…"
         case "search_meeting_notes", "get_meeting_note": return "Reading your meeting notes…"
         default: return "Getting that ready…"
         }
@@ -981,7 +987,7 @@ final class LensAI: ObservableObject {
                                                 "size": ByteFormat.string($0.bytes), "example": $0.sample] as [String: Any] }), false)
         case "search_meeting_notes":
             let notes = allMeetingNotes(deals: deals, projects: projects)
-            if notes.isEmpty { return ("No meeting notes yet. Connect Zoom in Log-ins to bring them in.", false) }
+            if notes.isEmpty { return ("No meeting notes yet. Record call on a project records the next one, or connect Zoom in Log-ins to bring Zoom's in.", false) }
             let words = str("query").lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "@" && $0 != "." })
                 .map(String.init).filter { $0.count > 2 && !Self.stopWords.contains($0) }
             let limit = min(max((input["limit"] as? Int) ?? 6, 1), 20)
@@ -1161,6 +1167,26 @@ final class LensAI: ObservableObject {
             let notes = people.meetingNotes(for: p)
             if !notes.isEmpty { d["meeting_notes"] = meetingNotes(notes) }
             return (json(d), false)
+
+        // ---- Recording a call (her own notetaker; the audio stays on this Mac)
+        case "record_call":
+            let recorder = CallRecorder.shared
+            if input["stop"] as? Bool == true {
+                guard recorder.isActive else { return ("No call is being recorded.", true) }
+                recorder.stop()
+                return ("Stopped. Lens is writing up the call; she'll see it in a minute with what to add from it.", false)
+            }
+            guard !recorder.isActive else { return ("A call is already being recorded.", true) }
+            let project = projects.projects.first { $0.id.uuidString == str("project_id") }
+            let person = findPerson(str("person_id"))
+            let onMac = input["on_this_mac"] as? Bool == true
+            let who = project.map { $0.client.isEmpty ? $0.name : $0.client } ?? person?.name
+            let summary = "Record a call" + (who.map { " with \($0)" } ?? "") + (onMac ? " on this Mac" : " on speaker")
+            guard await confirm(id: id, tool: name, summary: summary) else { return ("The user skipped this.", false) }
+            await recorder.start(kind: onMac ? .onThisMac : .phone, projectID: project?.id, personID: person?.id)
+            if let problem = recorder.problem, !recorder.isActive { return (problem, true) }
+            receipt(id, summary) { recorder.discard() }
+            return ("Recording" + (project == nil && person == nil ? ". No project was picked, so the call will wait under Not placed." : ".") + " A floating bar shows the time, Pause and Stop. Remind her to let everyone know she's recording.", false)
 
         // ---- Showing things (harmless)
         case "open_screen":
@@ -1628,7 +1654,7 @@ final class LensAI: ObservableObject {
 
     /// Zoom AI summaries of calls, newest first, so Ask Lens can answer "what did they want on our call?".
     private func meetingNotes(_ notes: [MeetingNote], limit: Int = 8, length: Int = 4000) -> [String] {
-        notes.prefix(limit).map { "[\($0.id)] \($0.date.formatted(date: .abbreviated, time: .omitted)) Zoom call \"\($0.title)\": \($0.fullText.prefix(length))" }
+        notes.prefix(limit).map { "[\($0.id)] \($0.date.formatted(date: .abbreviated, time: .omitted)) \($0.kindLabel) \"\($0.title)\": \($0.fullText.prefix(length))" }
     }
 
     /// Every meeting note Lens has, with where it lives ("Deal: Smith · Wedding film", "Not placed").
@@ -1649,7 +1675,7 @@ final class LensAI: ObservableObject {
     private func meetingNoteHeader(_ note: MeetingNote, place: String) -> [String: Any] {
         var d: [String: Any] = ["note_id": note.id, "title": note.title,
                                 "date": note.date.formatted(date: .abbreviated, time: .shortened),
-                                "where": place, "from": note.fromZoom ? "Zoom" : "Gmail summary email"]
+                                "where": place, "from": note.fromLens ? "Recorded in Lens (Record call)" : note.fromZoom ? "Zoom" : "Gmail summary email"]
         if let people = note.people, !people.isEmpty {
             d["people"] = people.map { $0.email.isEmpty ? $0.name : "\($0.name) <\($0.email)>" }
         }
@@ -1887,7 +1913,7 @@ final class LensAI: ObservableObject {
         tool("get_library", "Every drive, the Mac and the Photos app Lens knows: size, free space, how many videos, photos and edit projects, when last seen and scanned.", [:], []),
         tool("search_library", "Find folders on the owner's drives whose names or files match some words (a client, a place, a date like 2024-06). Works on unplugged drives too.",
              ["query": ["type": "string"]], ["query"]),
-        tool("search_meeting_notes", "Search every Zoom meeting summary Lens has (on deals, on projects, and not placed): overview, each topic, next steps and who was there. Give a few key words (a name, a topic like \"shoot schedule\"). The best matches come back in full; open others with get_meeting_note. With no query, lists the newest.",
+        tool("search_meeting_notes", "Search every call summary Lens has (Zoom's, and calls she recorded with Record call, which include the full transcript) (on deals, on projects, and not placed): overview, each topic, next steps and who was there. Give a few key words (a name, a topic like \"shoot schedule\"). The best matches come back in full; open others with get_meeting_note. With no query, lists the newest.",
              ["query": ["type": "string"], "limit": ["type": "integer", "description": "How many matches to return in full (default 6)"]], []),
         tool("get_meeting_note", "One meeting summary in full, by its note_id.", ["note_id": ["type": "string"]], ["note_id"]),
         tool("list_deals", "List quotes, the possible gigs (projects at the Quoting step). Optional stage filter: inquiry, proposal_out, talking, won, lost.",
@@ -1903,6 +1929,8 @@ final class LensAI: ObservableObject {
         tool("get_money", "The books for a period (This month, Last month, This year, All time): revenue and costs by category, what she kept, cash in and out, who owes her, gear value, what the business is worth.",
              ["period": ["type": "string"]], []),
         tool("get_rates", "the owner's rate card: day rates, hourly rates, deposit percent, target take-home per hour.", [:], []),
+        tool("record_call", "Start recording a call (Lens's own notetaker), or stop the one being recorded. Use it when she says she's about to call someone (\"I'm calling this client now\"): give the project_id of the project on screen, or the one she names, or person_id when it's a person. on_this_mac: true for Zoom, Meet or Teams on her Mac (Lens records the computer's sound too), false for a phone on speaker. stop: true to stop and write it up. When she stops, Lens writes the transcript, summary and action items, files them on the project's Meeting notes and offers updates from the call. Tell her to let everyone know she's recording.",
+             ["project_id": ["type": "string"], "person_id": ["type": "string"], "on_this_mac": ["type": "boolean"], "stop": ["type": "boolean"]], []),
         tool("open_screen", "Show something in Lens: a person, a quote (opens its project), a project, or a section (Today, People, Projects, Library, Gear, Money, Outreach, Log-ins).",
              ["person_id": ["type": "string"], "deal_id": ["type": "string"], "project_id": ["type": "string"], "section": ["type": "string"]], []),
         tool("list_people", "Everyone in People with tags, company, last time in touch, follow-up date, open deals and projects. All filters optional: query matches names, companies, notes, and also email subjects and Zoom notes (\"the festival\"); tag (Client, Director, Interviewee, Crew, Vendor, Lead); on = a deal or project name; quiet_days = not in touch for at least that many days; follow_up_due.",

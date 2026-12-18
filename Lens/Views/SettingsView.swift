@@ -2,9 +2,20 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject var viewModel: ScanViewModel
+    @AppStorage("calls.keepAudio") private var keepCallAudio = false
 
     var body: some View {
         Form {
+            Section("Recorded calls") {
+                Toggle(isOn: $keepCallAudio) {
+                    VStack(alignment: .leading) {
+                        Text("Keep call recordings").fontWeight(.medium)
+                        Text("Off: once Lens has written the transcript, the recording is deleted. On: it stays on this Mac, and the call's notes have Show the recording. The transcript and summary are always kept, and nothing leaves this Mac except the transcript Claude reads to write the summary.")
+                            .font(.caption).foregroundColor(.secondary)
+                    }
+                }
+            }
+
             Section("Trust level — \"I trust you\"") {
                 Text("Off (default): every batch is shown for review before anything moves. On: Lens applies that action type automatically on future scans, but a batch above your checkpoint below still pauses for confirmation, and every action stays undoable.")
                     .foregroundColor(.secondary)
