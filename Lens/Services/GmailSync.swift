@@ -1069,7 +1069,7 @@ final class GmailSync: ObservableObject {
                             location: s.location, eventDate: s.eventDate, budgetHint: s.budget, callNotes: s.wants,
                             lastTouch: s.thread.lastDate, createdAt: Date())
             deal.events = [ProjectEvent(text: "Inquiry came in by \(s.source == "Email" ? "email" : s.source)")]
-            deal.options = [ScopeOption.starter()]
+            deal.options = []
             deal.emails = [s.thread]
             deals.add(deal)
             return deal.id

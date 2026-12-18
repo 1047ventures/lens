@@ -175,6 +175,20 @@ struct ScopeOption: Codable, Identifiable, Hashable {
 
     /// Shoot time in full-day equivalents, for planning, gear and media.
     var filmDayEquivalent: Double { Double(shootDays) + Double(halfDayCount) * 0.5 + Double(hourCount) / 8 }
+
+    // Built from one of her own offers. Optional so older saved deals still load.
+    /// The offer this option started from, by name ("Brand photo session").
+    var offerName: String? = nil
+    /// What the client gets, in her words, one item per line. When set, the proposal lists these
+    /// instead of the film-day breakdown.
+    var includes: [String]? = nil
+    /// Where the price came from: "package" (her offer's price), "calculator" (a number she picked in the
+    /// pricing chat) or "typed". Nil for older options.
+    var priceFrom: String? = nil
+
+    var includedItems: [String] { (includes ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
+    /// Started from one of her offers or a size of job: priced as a package, not from day rates.
+    var isPackage: Bool { offerName != nil || !(includes ?? []).isEmpty }
 }
 
 struct Contact: Codable, Hashable, Identifiable {
@@ -392,6 +406,78 @@ extension ScopeOption {
         ScopeOption(name: "Option A", tagline: "The plan", pitch: "", localDays: 1, travelDays: 0, travelPlaces: "",
                     localCrew: 1, travelCrew: 1, interviewees: 2, filmMinutes: 3, revisionRounds: 2, extras: [],
                     clientTakesOn: [], travelAllowance: 0, quote: nil, note: "")
+    }
+
+    /// An option built from one of her offers: its name, time and what's included. No price yet: she
+    /// picks it (her package price, a number from the pricing chat, or her own).
+    static func from(_ offer: Offer, name: String) -> ScopeOption {
+        let isFilm = offer.kind == "Film" || offer.kind == "Video"
+        let size: Size = isFilm ? .film : .hours(offer.hours ?? 2)
+        var o = ScopeOption.sized(size, name: name)
+        if let hours = offer.hours, hours > 0 {
+            o.localDays = 0; o.halfDayCount = 0; o.hourCount = 0
+            if hours >= 8 { o.localDays = Int((hours / 8).rounded(.down)); o.hourCount = Int((hours.truncatingRemainder(dividingBy: 8)).rounded()) }
+            else if hours == 4 || hours == 5 { o.halfDayCount = 1 }
+            else { o.hourCount = max(1, Int(hours.rounded())) }
+        }
+        o.tagline = offer.name
+        o.offerName = offer.name
+        o.includes = offer.includes.isEmpty ? [offer.hoursText].filter { !$0.isEmpty } : offer.includes
+        o.pitch = offer.includes.first ?? ""
+        return o
+    }
+
+    /// The sizes a job can come in, for options that don't start from an offer.
+    enum Size: Hashable {
+        case hours(Double), halfDay, fullDay, film, footage
+
+        static let menu: [(label: String, size: Size)] = [
+            ("An hour", .hours(1)), ("Two hours", .hours(2)), ("Half day", .halfDay), ("Full day", .fullDay),
+            ("A finished film", .film), ("Edited images and B-roll only", .footage),
+        ]
+    }
+
+    /// A blank option of one size, with no price. She fills in what's included.
+    static func sized(_ size: Size, name: String) -> ScopeOption {
+        var o = ScopeOption(name: name, tagline: "", pitch: "", localDays: 0, travelDays: 0, travelPlaces: "",
+                            localCrew: 0, travelCrew: 0, interviewees: 0, filmMinutes: 1, revisionRounds: 1, extras: [],
+                            clientTakesOn: [], travelAllowance: 0, quote: nil, note: "")
+        switch size {
+        case .hours(let h):
+            o.hourCount = max(1, Int(h.rounded()))
+            o.tagline = o.hourCount == 1 ? "One hour" : "\(o.hourCount) hours"
+            o.footageOnly = true
+            o.includes = ["\(o.tagline) on site"]
+        case .halfDay:
+            o.halfDayCount = 1
+            o.tagline = "Half day"
+            o.footageOnly = true
+            o.includes = ["Half day on site (4 hours)"]
+        case .fullDay:
+            o.localDays = 1
+            o.tagline = "Full day"
+            o.footageOnly = true
+            o.includes = ["Full day on site (8 hours)"]
+        case .film:
+            o.halfDayCount = 1
+            o.filmMinutes = 2
+            o.revisionRounds = 2
+            o.tagline = "Finished film"
+            o.includes = ["Half day of filming", "A finished film up to 2 minutes", "2 rounds of changes"]
+        case .footage:
+            o.halfDayCount = 1
+            o.tagline = "Images and B-roll"
+            o.footageOnly = true
+            o.includes = ["Half day on site", "Edited photos", "Selected, color-corrected B-roll clips", "No finished film"]
+        }
+        return o
+    }
+
+    /// The next free option name: Option A, B, C…
+    static func nextName(after options: [ScopeOption]) -> String {
+        let taken = Set(options.map(\.name))
+        for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" where !taken.contains("Option \(letter)") { return "Option \(letter)" }
+        return "Option \(options.count + 1)"
     }
 
     static let standardClientTasks = [

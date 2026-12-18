@@ -59,7 +59,8 @@ struct DealDetailView: View {
             checks(deal)
             QuotesPanel(projectID: deal.projectID, dealID: deal.id, client: deal.client)
             optionsSection(deal)
-            if let option = selectedOption(deal) {
+            SimilarQuotesPanel(dealID: deal.id)
+            if let option = selectedOption(deal), !option.isPackage, deals.estimate(option).hasPrice {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 18) {
                         budget(option).frame(minWidth: 380)
@@ -197,7 +198,7 @@ struct DealDetailView: View {
             HStack {
                 ColorLabel(deal.options.count > 1 ? "Options · \(deal.options.count)" : "Scope", Palette.blue)
                 Spacer()
-                if deal.options.count == 1 {
+                if deal.options.count == 1 && !deal.options[0].isPackage {
                     Button("Offer three options") {
                         var d = deal
                         d.options = d.options[0].threeWays()
@@ -206,19 +207,11 @@ struct DealDetailView: View {
                     }
                     .buttonStyle(SecondaryButtonStyle())
                 }
-                Button("Add option") {
-                    var d = deal
-                    var option = d.options.last ?? .starter()
-                    option.id = UUID()
-                    option.name = "Option \(Character(UnicodeScalar(65 + min(d.options.count, 25))!))"
-                    d.options.append(option)
-                    deals.update(d)
-                }
-                .buttonStyle(SecondaryButtonStyle())
+                AddOptionMenu(dealID: deal.id) { selectedOptionID = $0 }
             }
             if deal.options.isEmpty {
-                Text("No scope yet. Add an option to start pricing this job.")
-                    .font(Theme.font(size: 14)).foregroundStyle(Theme.muted).panel()
+                Text("No options yet. Add one from your offers, or pick a size of job: an hour or two, a half day, a full day, a finished film, or edited images and B-roll only. Nothing gets a price until you pick one.")
+                    .font(Theme.font(size: 14)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true).panel()
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 12) {
@@ -226,7 +219,7 @@ struct DealDetailView: View {
                         OptionColumn(dealID: deal.id, optionID: option.id,
                                      isSelected: selectedOption(deal)?.id == option.id,
                                      isChosen: deal.chosenOptionID == option.id,
-                                     canRemove: deal.options.count > 1) {
+                                     canRemove: true) {
                             selectedOptionID = option.id
                         }
                     }
@@ -526,6 +519,8 @@ struct DealDetailView: View {
 
 struct OptionColumn: View {
     @EnvironmentObject private var deals: DealStore
+    @ObservedObject private var offers = OfferStore.shared
+    @State private var pricing = false
     let dealID: UUID
     let optionID: UUID
     let isSelected: Bool
@@ -566,6 +561,23 @@ struct OptionColumn: View {
                     }
                 }
 
+                if option.isPackage {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("What's included").font(Theme.font(size: 11, weight: .semibold)).foregroundStyle(Theme.muted)
+                        TextField("One item per line", text: Binding(
+                            get: { (option.includes ?? []).joined(separator: "\n") },
+                            set: { text in update { $0.includes = text.components(separatedBy: "\n") } }), axis: .vertical)
+                            .textFieldStyle(.roundedBorder).lineLimit(3...12)
+                            .font(Theme.font(size: 12))
+                        Text("One item per line. This is what the proposal lists.").font(Theme.font(size: 10)).foregroundStyle(Theme.muted)
+                    }
+                    VStack(spacing: 6) {
+                        Dial("Hours on site", bind(\.hourCount), 0...40)
+                        Dial("Half days", bind(\.halfDayCount), 0...20)
+                        Dial("Full days", bind(\.localDays), 0...30)
+                        Dial("Crew beside you", bind(\.localCrew), 0...6)
+                    }
+                } else {
                 VStack(spacing: 6) {
                     Dial("Local days", bind(\.localDays), 0...30)
                     Dial("Local half days", bind(\.halfDayCount), 0...20)
@@ -655,36 +667,51 @@ struct OptionColumn: View {
                     Text("Leave a box empty and Lens works it out from your rates.")
                         .font(Theme.font(size: 10)).foregroundStyle(Theme.muted)
                 }
+                }
 
                 Divider().overlay(Theme.line)
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("Your rates say").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                        Text("Price").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
                         Spacer()
-                        Text(Money.string(est.calculated)).font(Theme.font(size: 12)).monospacedDigit().foregroundStyle(Theme.text3)
+                        TextField("Type a price", text: quoteText)
+                            .textFieldStyle(.roundedBorder).frame(width: 110).multilineTextAlignment(.trailing)
                     }
-                    HStack {
-                        Text("Quote").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
-                        Spacer()
-                        TextField(Money.string(est.calculated), text: quoteText)
-                            .textFieldStyle(.roundedBorder).frame(width: 96).multilineTextAlignment(.trailing)
+                    if est.hasPrice {
+                        HeadlineNumber(text: Money.string(est.total), size: 26)
+                        if let from = option.priceFrom {
+                            Text(from == "package" ? "Your package price" : from == "calculator" ? "Picked in the pricing chat" : "Your price")
+                                .font(Theme.font(size: 11)).foregroundStyle(Theme.muted)
+                        }
+                    } else {
+                        Text("No price yet").font(Theme.font(size: 18, weight: .semibold)).foregroundStyle(Theme.text3)
+                        Text("Lens never fills one in. Pick yours:").font(Theme.font(size: 11)).foregroundStyle(Theme.muted)
                     }
-                    if option.quote != nil, abs(est.difference) >= 0.01 {
-                        Text("\(est.difference > 0 ? "+" : "")\(Int((est.difference * 100).rounded()))% vs your rates")
-                            .font(Theme.font(size: 11, weight: .semibold))
-                            .foregroundStyle(est.difference < -0.05 ? Theme.amber : Theme.text3)
+                    if let offer = packageOffer, let price = offer.price, option.quote != price {
+                        Button("Use package price \(offer.priceText)") {
+                            update { $0.quote = price; $0.priceFrom = "package" }
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
                     }
-                    HeadlineNumber(text: Money.string(est.total), size: 26)
+                    Button("Work out a price with Lens") { pricing = true }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .help("Lens asks what it needs to know, checks going rates online and your past quotes, then suggests low, fair and high. You pick.")
+                    if !option.isPackage, est.calculated > 0 {
+                        Text("Day-rate math, a guide only: \(Money.string(est.calculated))")
+                            .font(Theme.font(size: 11)).foregroundStyle(Theme.muted)
+                    }
                     if est.travelAllowance > 0 {
                         Text("incl. \(Money.string(est.travelAllowance)) travel").font(Theme.font(size: 11)).foregroundStyle(Theme.muted)
                     }
-                    HStack {
-                        Text("You keep").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
-                        Spacer()
-                        Text("\(Money.short(est.takeHome)) · \(Money.string(est.takeHomePerHour))/hr")
-                            .font(Theme.font(size: 12, weight: .semibold)).monospacedDigit()
-                            .foregroundStyle(est.takeHomePerHour >= deals.rates.targetHourly ? Theme.teal : Theme.amber)
+                    if est.hasPrice {
+                        HStack {
+                            Text("You keep").font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                            Spacer()
+                            Text("\(Money.short(est.takeHome)) · \(Money.string(est.takeHomePerHour))/hr")
+                                .font(Theme.font(size: 12, weight: .semibold)).monospacedDigit()
+                                .foregroundStyle(est.takeHomePerHour >= deals.rates.targetHourly ? Theme.teal : Theme.amber)
+                        }
                     }
                 }
             }
@@ -695,7 +722,14 @@ struct OptionColumn: View {
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(isSelected ? Theme.teal.opacity(0.7) : Theme.line, lineWidth: isSelected ? 1.5 : 1))
             .contentShape(Rectangle())
             .onTapGesture(perform: onSelect)
+            .sheet(isPresented: $pricing) { PricingChatSheet(dealID: dealID, optionID: optionID) }
         }
+    }
+
+    /// The offer this option started from, when it's still in her offers.
+    private var packageOffer: Offer? {
+        guard let name = option?.offerName else { return nil }
+        return offers.offers.first { $0.name == name }
     }
 
     private func update(_ change: (inout ScopeOption) -> Void) {
@@ -731,7 +765,10 @@ struct OptionColumn: View {
             get: { option?.quote.map { String(Int($0)) } ?? "" },
             set: { text in
                 let digits = text.filter(\.isNumber)
-                update { $0.quote = digits.isEmpty ? nil : Double(digits) }
+                update {
+                    $0.quote = digits.isEmpty ? nil : Double(digits)
+                    $0.priceFrom = digits.isEmpty ? nil : "typed"
+                }
             })
     }
 }
@@ -939,7 +976,7 @@ struct WonSheet: View {
                                 .foregroundStyle(optionID == option.id ? Theme.teal : Theme.muted)
                             Text("\(option.name) · \(option.tagline)").font(Theme.font(size: 14))
                             Spacer()
-                            Text(Money.string(deals.estimate(option).total)).monospacedDigit()
+                            Text(deals.estimate(option).hasPrice ? Money.string(deals.estimate(option).total) : "No price yet").monospacedDigit()
                         }
                         .padding(10)
                         .background(Theme.raised)

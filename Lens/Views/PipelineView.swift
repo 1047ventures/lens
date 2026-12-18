@@ -375,7 +375,7 @@ struct NewDealSheet: View {
                                     location: location, eventDate: hasDate ? date : nil, budgetHint: budget, callNotes: notes,
                                     lastTouch: Date(), createdAt: Date())
                     deal.events = [ProjectEvent(text: "Inquiry came in by \(source.lowercased())")]
-                    deal.options = [ScopeOption.starter()]
+                    deal.options = []
                     deals.add(deal)
                     navigator.openDeal(deal.id)
                     dismiss()

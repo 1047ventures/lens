@@ -16,6 +16,14 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.38", [
+            Item(icon: "tag", title: "Proposals start from your own offers",
+                 detail: "Add option now lists your own packages, each with its price, hours and what's included, or a size of job: an hour, two hours, a half day, a full day, a finished film, or edited images and B-roll only. Lens never fills in a price: each option says No price yet until you pick one, with one click for your package price. You can remove any option, even the first. Your offers live under Add option, Your offers and prices."),
+            Item(icon: "clock.arrow.circlepath", title: "Your similar past quotes, with yes or no",
+                 detail: "On every quote and in the proposal's Packages step, Lens shows your past quotes most like this job, what each one cost and whether the client said yes, as a guide."),
+            Item(icon: "bubble.left.and.text.bubble.right", title: "A pricing calculator you can talk to",
+                 detail: "Click Work out a price with Lens on any option, or tell Ask Lens about a job in your own words. It asks what it still needs one question at a time, looks up what skilled photographers and videographers nearby publish for similar work and shows those sites, then gives low, fair and high with a reason each and what you'd keep per hour against your goal. Pick a number and it goes on the option you choose."),
+        ]),
         ("2.0.37", [
             Item(icon: "text.book.closed", title: "How it went, next to Money",
                  detail: "Each project has a How it went tab right after Money. Write what you quoted, what it really took and what you'd do differently. It saves as you type, and Ask Lens reads it when you price similar work."),
