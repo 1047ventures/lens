@@ -11,7 +11,6 @@ Extras: `[Who or kind]` at the start (Needs you, Tech debt, Areas), a date at th
 Never put client names, people or prices here: this repo is public.
 
 ## Now
-- Every project at a glance: Each project card shows its stage, the next date, who's on it, what's paid and what's left to deliver, so Emma sees her whole workload in one look, client by client. @projects
 - Zoom stays connected: The Zoom card said Connected, then said the sign-in had expired. (#99) @inbox
 
 ## Up next
