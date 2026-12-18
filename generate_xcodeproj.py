@@ -80,6 +80,7 @@ FILES = [
     (f"{APP_NAME}/Views/ClientsView.swift",               f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/ProjectGlance.swift",             f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/ProjectCards.swift",              f"{APP_NAME}/Views"),
+    (f"{APP_NAME}/Views/ProjectMoneyFixes.swift",         f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/ProjectSummary.swift",            f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Views/TopBar.swift",                    f"{APP_NAME}/Views"),
     (f"{APP_NAME}/Services/ProjectCover.swift",           f"{APP_NAME}/Services"),

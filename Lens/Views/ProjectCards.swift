@@ -26,8 +26,10 @@ struct ProjectMoneyCard: View {
     var openMore: (() -> Void)? = nil
     @EnvironmentObject private var money: MoneyStore
     @EnvironmentObject private var deals: DealStore
+    @State private var fixing = false
 
     var body: some View {
+        // Only the invoices and payments on this project count, never others for the same client.
         let invoices = money.receivables.filter { $0.projectID == project.id }
         let invoiced = invoices.reduce(0) { $0 + $1.amount }
         let paid = books.received
@@ -71,14 +73,27 @@ struct ProjectMoneyCard: View {
                 figure("Invoiced", Money.short(invoiced))
                 figure("Paid", Money.short(paid))
             }
+            if let price = quoted, price > 0, invoiced > price + 0.5 {
+                Text("The invoices here add up to more than the price. If some are for another project, move them.")
+                    .font(Theme.font(size: 12)).foregroundStyle(Theme.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Spacer(minLength: 0)
-            if let openMore {
-                Button("Invoices and payments", action: openMore)
+            HStack(spacing: 12) {
+                if let openMore {
+                    Button("Invoices and payments", action: openMore)
+                        .buttonStyle(.plain)
+                        .font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.teal)
+                }
+                Spacer(minLength: 0)
+                Button("Fix") { fixing = true }
                     .buttonStyle(.plain)
                     .font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.teal)
+                    .help("Link or unlink an invoice, mark it paid or not paid, add a payment, or move or remove one")
             }
         }
         .modifier(TopCard())
+        .sheet(isPresented: $fixing) { ProjectMoneyFixesSheet(project: project) }
     }
 
     private func headline(quoted: Double?, paid: Double, owed: Double) -> String {

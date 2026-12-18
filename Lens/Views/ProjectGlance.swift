@@ -43,7 +43,8 @@ struct ProjectGlanceNumbers {
         owedCount = unpaid.count
         lateCount = unpaid.filter { $0.due < today }.count
 
-        waitingProjects = projects.active.compactMap { p in
+        // Past projects too: one can still be waiting on a late payment.
+        waitingProjects = projects.projects.compactMap { p in
             WallAttention.check(p, deals: deals, money: money).flatMap { $0.urgent ? (p, $0) : nil }
         }.sorted { $0.1.weight > $1.1.weight }
         let box = gmail.inbox()

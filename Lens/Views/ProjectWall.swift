@@ -56,9 +56,8 @@ enum WallAttention {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
         let daysAgo: (Date) -> Int = { cal.dateComponents([.day], from: cal.startOfDay(for: $0), to: today).day ?? 0 }
-        guard p.stage != .archived else { return nil }
-
-        // Money that should have come in by now.
+        // Money that should have come in by now. A finished project (Wrapping up or Past projects) can still be
+        // waiting on money, so this comes before anything that skips past projects.
         if let money {
             let late = money.receivables.filter { $0.projectID == p.id && money.openBalance($0) > 0.005 && $0.due < today }
             if let oldest = late.min(by: { $0.due < $1.due }) {
@@ -69,6 +68,7 @@ enum WallAttention {
                                  next: "Send them a reminder.", urgent: true, weight: 1000 + days)
             }
         }
+        guard p.stage != .archived else { return nil }
 
         // Something she's handing over that's past its day.
         if p.stage.order < ProjectStage.delivered.order || p.stage == .revisions {
@@ -125,7 +125,7 @@ struct ProjectWall: View {
     private var archived: [Project] { projects.projects.filter { $0.stage == .archived } }
     private var lost: [Project] { archived.filter { deals.didntBook($0) } }
     private var away: [Project] { archived.filter { !deals.didntBook($0) } }
-    private var waiting: [Project] { projects.active.filter { WallAttention.reason($0, deals: deals, money: money) != nil } }
+    private var waiting: [Project] { projects.projects.filter { WallAttention.reason($0, deals: deals, money: money) != nil } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {

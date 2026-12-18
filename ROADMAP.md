@@ -12,6 +12,7 @@ Never put client names, people or prices here: this repo is public.
 
 ## Now
 - Zoom stays connected: The Zoom card said Connected, then said the sign-in had expired. (#99) @inbox
+- Each project's own money: Invoiced and Paid count only that project's invoices and payments, and Emma can fix them by hand with Undo. A finished project still shows what's owed until it's paid. (#109) @money
 
 ## Up next
 - Old shoots become past projects: Lens suggests which client and project each shoot belongs to, from folder names, dates, email and the calendar, and Emma approves them in batches. @library

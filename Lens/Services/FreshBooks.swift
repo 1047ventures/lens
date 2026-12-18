@@ -137,7 +137,7 @@ final class FreshBooksSync: ObservableObject {
                     money.setInvoiceDetails(r.id, number: number, sent: sent)
                     invoice = r
                 } else if total > 0 {
-                    invoice = Receivable(projectID: projects?.projects.first(where: { $0.stage != .archived && $0.matches(client) })?.id,
+                    invoice = Receivable(projectID: projects.flatMap { Self.project(for: client, amount: total, in: $0.projects) },
                                          client: client, label: "FreshBooks invoice \(number)", amount: total,
                                          due: Self.day(inv["due_date"]) ?? sent ?? Date(), paidOn: nil, number: number, sent: sent)
                     money.addReceivable(invoice)
@@ -277,6 +277,16 @@ final class FreshBooksSync: ObservableObject {
         if type.contains("zelle") { return "Zelle" }
         if type.contains("venmo") { return "Venmo" }
         return "FreshBooks"
+    }
+
+    /// The project a new invoice is for: the one open project for this client. When the client has several,
+    /// the one whose price is the invoice amount; otherwise none, and she puts it on the right project herself.
+    /// (Guessing used to put every invoice for a client on the same project.)
+    static func project(for client: String, amount: Double, in projects: [Project]) -> UUID? {
+        let open = projects.filter { $0.stage != .archived && $0.matches(client) }
+        if open.count == 1 { return open[0].id }
+        let priced = open.filter { p in p.price.map { abs($0 - amount) < 0.01 } ?? false }
+        return priced.count == 1 ? priced[0].id : nil
     }
 
     private static func client(_ item: [String: Any]) -> String {
