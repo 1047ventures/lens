@@ -332,6 +332,7 @@ struct ProjectDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 20) {
                 ProjectPeopleCard(project: project) { addingPerson = true }
+                FootageFolderBox(project: project).panel(padding: 20)
                 if project.stage.order >= ProjectStage.delivered.order || !(project.reflection ?? "").isEmpty {
                     reflectionBox.panel(padding: 20)
                 }
@@ -505,36 +506,15 @@ struct ProjectDetailView: View {
                     .font(Theme.font(size: 14))
                     .foregroundStyle(Theme.text3)
                     .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("No footage folder yet. Pick the folder this project's photos and videos live in.")
-                    .font(Theme.font(size: 14))
-                    .foregroundStyle(Theme.text3)
-                    .fixedSize(horizontal: false, vertical: true)
             }
-            if let path = project.isOnServer ? project.archivedPath : project.folderPath {
-                Text((project.isOnServer ? "On the server: " : "") + path)
-                    .font(Theme.font(size: 12, design: .monospaced))
-                    .foregroundStyle(Theme.muted)
-                    .lineLimit(1).truncationMode(.middle)
-            }
-            HStack(spacing: 10) {
-                if found.photos + found.videos > 0 {
-                    Button("See the photos and videos") { navigator.openShoot(project.id) }
-                        .buttonStyle(PrimaryButtonStyle())
-                } else if project.folderURL != nil || project.isOnServer {
-                    Button("Open Library") { navigator.open(.footage) }
-                        .buttonStyle(SecondaryButtonStyle())
-                } else {
-                    Button("Choose folder…") { chooseFolder() }
-                        .buttonStyle(SecondaryButtonStyle())
-                }
-                if let path = project.isOnServer ? project.archivedPath : project.folderPath {
-                    Button("Show in Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-                    }
+            if found.photos + found.videos > 0 {
+                Button("See the photos and videos") { navigator.openShoot(project.id) }
+                    .buttonStyle(PrimaryButtonStyle())
+            } else if project.folderURL != nil || project.isOnServer {
+                Button("Open Library") { navigator.open(.footage) }
                     .buttonStyle(SecondaryButtonStyle())
-                }
             }
+            FootageFolderBox(project: project)
         }
         .panel(padding: 22)
         .onAppear { index.start() }

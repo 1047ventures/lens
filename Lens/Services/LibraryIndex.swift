@@ -748,6 +748,22 @@ final class LibraryLinks: ObservableObject {
         save()
     }
 
+    /// A folder she picked by hand from Finder, by its drive and its place on that drive.
+    func link(driveID: String, folder: String, to projectID: UUID) {
+        data.links.removeAll { $0.driveID == driveID && $0.folder == folder }
+        data.links.append(FolderLink(driveID: driveID, folder: folder, projectID: projectID))
+        save()
+    }
+
+    /// Takes one match away.
+    func remove(_ link: FolderLink) {
+        data.links.removeAll { $0 == link }
+        save()
+    }
+
+    /// The folders she matched to a project.
+    func links(for projectID: UUID) -> [FolderLink] { data.links.filter { $0.projectID == projectID } }
+
     func notThis(_ folder: LibraryFolder, _ projectID: UUID) {
         data.notThis.append(FolderLink(driveID: folder.driveID, folder: folder.folder, projectID: projectID))
         save()
@@ -791,27 +807,68 @@ enum ShootGuess {
     /// The project a loose folder most likely belongs to: a name in the folder's path, or a shoot
     /// date within a few days of when its photos and videos were taken.
     static func project(for folder: LibraryFolder, among projects: [Project], links: LibraryLinks) -> Project? {
-        let text = folder.folder.lowercased()
         var best: (score: Int, days: Int, project: Project)?
         for p in projects where !links.isRejected(folder, p.id) {
-            var score = 0
-            let named = p.matches(text)
-            if named { score += 10 }
-            var days = Int.max
-            // The closest of the project's shoot days to when the folder's photos and videos were taken.
-            if !p.shootDays.isEmpty, folder.first != .distantFuture {
-                let cal = Calendar.current
-                let b = cal.startOfDay(for: folder.first)
-                days = p.shootDays.map { abs(cal.dateComponents([.day], from: cal.startOfDay(for: $0.date), to: b).day ?? Int.max) }.min() ?? Int.max
-                if days == 0 { score += 6 } else if days <= 1 { score += 5 } else if days <= 3 { score += 3 }
-                else if days <= 7 && named { score += 1 }
-            }
-            guard score >= 3 else { continue }
+            guard let (score, days) = score(folder, for: p) else { continue }
             if best == nil || score > best!.score || (score == best!.score && days < best!.days) {
                 best = (score, days, p)
             }
         }
         return best?.project
+    }
+
+    /// How well a folder fits a project: a name in the folder's path, a shoot date in the folder's name
+    /// ("12-8 Christmas Video"), or photos and videos taken within a few days of a shoot day.
+    /// Nil when it doesn't fit well enough to suggest. `days` is how far its photos are from the closest shoot day.
+    static func score(_ folder: LibraryFolder, for p: Project) -> (score: Int, days: Int)? {
+        let text = folder.folder.lowercased()
+        var score = 0
+        let named = p.matches(text)
+        if named { score += 10 }
+        var days = Int.max
+        let cal = Calendar.current
+        // The closest of the project's shoot days to when the folder's photos and videos were taken.
+        if !p.shootDays.isEmpty, folder.first != .distantFuture {
+            let b = cal.startOfDay(for: folder.first)
+            days = p.shootDays.map { abs(cal.dateComponents([.day], from: cal.startOfDay(for: $0.date), to: b).day ?? Int.max) }.min() ?? Int.max
+            if days == 0 { score += 6 } else if days <= 1 { score += 5 } else if days <= 3 { score += 3 }
+            else if days <= 7 && named { score += 1 }
+        }
+        // A shoot day written in the folder's own name, when its photos aren't from another year.
+        let name = (ShootFolder.withoutCameraFolders(folder.folder) as NSString).lastPathComponent
+        for day in p.shootDays.map(\.date) where folder.first == .distantFuture
+            || cal.component(.year, from: folder.first) == cal.component(.year, from: day) {
+            if namesDay(name, day) { score += 4; break }
+        }
+        return score >= 3 ? (score, days) : nil
+    }
+
+    /// True when a folder name starts with or contains the day written the usual ways: "12-8", "12.08",
+    /// "2026-12-08", "20261208", "Dec 8".
+    static func namesDay(_ name: String, _ day: Date) -> Bool {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: day)
+        guard let y = c.year, let m = c.month, let d = c.day else { return false }
+        let mm = String(format: "%02d", m), dd = String(format: "%02d", d)
+        let month = DateFormatter().shortMonthSymbols[m - 1].lowercased()
+        var forms = ["\(y)-\(mm)-\(dd)", "\(y)\(mm)\(dd)", "\(y).\(mm).\(dd)", "\(y)_\(mm)_\(dd)",
+                     "\(month) \(d)", "\(month)\(d)", "\(month)-\(d)", "\(month)_\(d)"]
+        for sep in ["-", ".", "_"] {
+            for a in Set(["\(m)", mm]) { for b in Set(["\(d)", dd]) { forms.append(a + sep + b) } }
+        }
+        let t = name.lowercased()
+        for form in forms {
+            var from = t.startIndex
+            while let r = t.range(of: form, range: from..<t.endIndex) {
+                // Not part of a longer number ("112-80"), and a month name isn't part of a longer day ("dec 18").
+                let before = r.lowerBound == t.startIndex ? nil : t[t.index(before: r.lowerBound)]
+                let after = r.upperBound == t.endIndex ? nil : t[r.upperBound]
+                let edgeBefore = before.map { !$0.isNumber && !(form.first!.isLetter && $0.isLetter) } ?? true
+                let edgeAfter = after.map { !$0.isNumber } ?? true
+                if edgeBefore && edgeAfter { return true }
+                from = t.index(after: r.lowerBound)
+            }
+        }
+        return false
     }
 }
 

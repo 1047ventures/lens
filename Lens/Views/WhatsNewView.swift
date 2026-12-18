@@ -16,6 +16,12 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.37", [
+            Item(icon: "externaldrive", title: "A footage folder on every project",
+                 detail: "On any project, at any step, click Link footage folder. Lens suggests likely folders from the Library, matched by client, project name or shoot date, so you can pick one with a click, or choose any folder yourself. Link more than one, like your main drive and your backup. Each shows the drive, the folder, its size and whether the drive is plugged in, with Open to see it in Finder. Your client pages list every project's footage folder too."),
+            Item(icon: "tray.full", title: "Ask Lens keeps your app requests",
+                 detail: "Tell Ask Lens to save an app change for later and it stays saved when you close the chat or update Lens. You'll see Requests waiting at the top of Ask Lens. Add more from any chat, and when you say send, they all go as one request. What Lens has learned is kept safe through every update."),
+        ]),
         ("2.0.35", [
             Item(icon: "video", title: "Zoom stays connected",
                  detail: "After you connect Zoom, Lens now reads your past meeting summaries instead of saying your sign-in has run out. If Zoom does refuse something, the Zoom card says what Zoom said (a missing permission, a code that didn't work) and Get help sends those exact words. Connected and \"run out\" never show together: if the sign-in really is gone, the card shows Connect Zoom again."),

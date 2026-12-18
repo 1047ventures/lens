@@ -14,6 +14,9 @@ Never put client names, people or prices here: this repo is public.
 - Zoom stays connected: The Zoom card said Connected, then said the sign-in had expired. Lens now shows what Zoom really said, keeps reading summaries when My Notes is refused, and starts fresh on each reconnect. Waiting on a test with a real Zoom app. (#99, #116) @inbox
 - Each project's own money: Invoiced and Paid count only that project's invoices and payments, and Emma can fix them by hand with Undo. A finished project still shows what's owed until it's paid. (#109) @money
 
+- Footage folder on every project: Link one or more drives and folders to any project, at any step and from the client page, with suggestions from the Library, the folder's size, and whether the drive is plugged in. (#123) @library
+- Ask Lens keeps app requests: App change requests she saves up wait between chats and updates, show as "Requests waiting" in Ask Lens, and go as one request when she says send. (#123) @asklens
+
 ## Up next
 - Old shoots become past projects: Lens suggests which client and project each shoot belongs to, from folder names, dates, email and the calendar, and Emma approves them in batches. @library
 - Shoots on the map without GPS: Most cameras don't record a location, so Lens places shoots from folder names (a city, a school, a venue) or from the project they belong to. @library

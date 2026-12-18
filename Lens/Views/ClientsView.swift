@@ -317,6 +317,8 @@ struct ClientDetailView: View {
                     VStack(alignment: .leading, spacing: 24) { datesPanel(group); peoplePanel(group) }
                 }
 
+                footagePanel(group)
+
                 pastPanel(group)
             }
             .padding(.horizontal, 48)
@@ -421,6 +423,31 @@ struct ClientDetailView: View {
         }
         .panel()
         .accentBar(Theme.coral)
+    }
+
+    // MARK: Footage
+
+    /// Where each project's footage is: the drive and folder, whether it's plugged in, and Link for one that has none.
+    private func footagePanel(_ group: ClientGroup) -> some View {
+        let list = group.current + group.upcoming + group.past
+        return VStack(alignment: .leading, spacing: 14) {
+            ColorLabel("Footage folders", Palette.blue)
+            ForEach(list) { project in
+                VStack(alignment: .leading, spacing: 6) {
+                    Button { navigator.openProject(project.id) } label: {
+                        HStack(spacing: 6) {
+                            Text(project.name).font(Theme.font(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                            Text(project.stage.label).font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    FootageFolderBox(project: project, compact: true)
+                }
+                if project.id != list.last?.id { Divider().overlay(Theme.line) }
+            }
+        }
+        .panel()
+        .accentBar(Palette.blue)
     }
 
     // MARK: People

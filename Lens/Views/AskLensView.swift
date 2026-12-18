@@ -13,6 +13,10 @@ struct AskLensView: View {
     @State private var attached: [URL] = []
     @StateObject private var voice = VoiceInput()
     @State private var showLearned = false
+    /// Showing the app change requests she's saving up.
+    @State private var showWaiting = false
+    @State private var confirmSend = false
+    @State private var sending = false
     @EnvironmentObject private var logins: ConnectionStore
     @AppStorage("askLens.approvals") private var approvals = "smart"
     /// Which drafts went into Gmail (by item), and any problem doing it.
@@ -40,7 +44,9 @@ struct AskLensView: View {
         VStack(spacing: 0) {
             header
             Divider().overlay(Theme.line)
-            if showLearned {
+            if showWaiting {
+                waitingList
+            } else if showLearned {
                 learned
             } else {
                 conversation
@@ -103,13 +109,27 @@ struct AskLensView: View {
             .fixedSize()
             .foregroundStyle(Theme.text3)
             .help("When Ask Lens asks before making a change. Small changes come with Undo.")
-            Button(showLearned ? "Chat" : "Learned · \(ai.notes.count)") { showLearned.toggle() }
+            if !ai.waiting.isEmpty || showWaiting {
+                Button(showWaiting ? "Chat" : "Requests waiting · \(ai.waiting.count)") {
+                    showWaiting.toggle()
+                    showLearned = false
+                }
+                .buttonStyle(.plain)
+                .font(Theme.font(size: 12, weight: .semibold))
+                .foregroundStyle(showWaiting ? Theme.text3 : Palette.gold)
+                .help("App changes you've asked for and haven't sent yet. They stay here between chats.")
+            }
+            Button(showLearned ? "Chat" : "Learned · \(ai.notes.count)") {
+                showLearned.toggle()
+                showWaiting = false
+            }
                 .buttonStyle(.plain)
                 .font(Theme.font(size: 12, weight: .semibold))
                 .foregroundStyle(Theme.text3)
             Button {
                 ai.newConversation()
                 showLearned = false
+                showWaiting = false
             } label: {
                 Image(systemName: "square.and.pencil")
             }
@@ -320,6 +340,65 @@ struct AskLensView: View {
         .background(Theme.panel)
         .accentBar(Palette.blue, cornerRadius: 10)
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
+    }
+
+    // MARK: Requests waiting
+
+    private var waitingList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                ColorLabel("Requests waiting · \(ai.waiting.count)", Palette.gold)
+                Text("App changes you've asked for and haven't sent yet. They stay here when you close a chat or update Lens. Ask Lens to add more, or send them all as one request when you're ready.")
+                    .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                if ai.waiting.isEmpty {
+                    Text("Nothing waiting.").font(Theme.font(size: 13)).foregroundStyle(Theme.text3)
+                }
+                ForEach(Array(ai.waiting.enumerated()), id: \.element.id) { i, r in
+                    HStack(alignment: .top, spacing: 8) {
+                        Text("\(i + 1).").font(Theme.font(size: 13, weight: .bold)).foregroundStyle(Palette.gold)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(r.title).font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                            Text(r.details).font(Theme.font(size: 12)).foregroundStyle(Theme.text2)
+                                .lineLimit(4)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("Saved " + r.created.formatted(date: .abbreviated, time: .omitted))
+                                .font(Theme.font(size: 11)).foregroundStyle(Theme.muted)
+                        }
+                        Spacer(minLength: 4)
+                        Button { ai.removeWaiting(r) } label: { Image(systemName: "trash") }
+                            .buttonStyle(.plain).foregroundStyle(Theme.muted).help("Take this one off the list")
+                    }
+                    .padding(10)
+                    .background(Theme.panel)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                if !ai.waiting.isEmpty {
+                    Button(sending ? "Sending…" : ai.waiting.count == 1 ? "Send it" : "Send all \(ai.waiting.count) as one request") {
+                        confirmSend = true
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(sending)
+                    .padding(.top, 4)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .confirmationDialog("Send to the developer?", isPresented: $confirmSend) {
+            Button(ai.waiting.count == 1 ? "Send it" : "Send all \(ai.waiting.count)") {
+                sending = true
+                Task {
+                    await ai.sendWaiting()
+                    sending = false
+                    showWaiting = false
+                    showLearned = true
+                }
+            }
+            Button("Not yet", role: .cancel) {}
+        } message: {
+            Text("It's posted on GitHub as one request, where anyone can read it. The update usually shows up within an hour.")
+        }
     }
 
     // MARK: Learned

@@ -58,6 +58,9 @@ final class LensAI: ObservableObject {
     @Published private(set) var status: String?
     @Published private(set) var notes: [Note] = []
     @Published private(set) var requests: [ChangeRequest] = []
+    /// App change requests she's saving up and hasn't sent yet. Saved, so they wait across chats and updates,
+    /// and sent together as one request only when she says so.
+    @Published private(set) var waiting: [ChangeRequest] = []
     @Published private(set) var monthSpend: Double = 0
 
     static let model = "claude-opus-5-5"
@@ -649,6 +652,35 @@ final class LensAI: ObservableObject {
         save()
     }
 
+    /// Takes a request off the waiting list without sending it.
+    func removeWaiting(_ request: ChangeRequest) {
+        waiting.removeAll { $0.id == request.id }
+        save()
+    }
+
+    /// Every waiting request as one: one request keeps its own title, several become a numbered list.
+    func combinedWaiting() -> ChangeRequest {
+        guard waiting.count > 1 else { return waiting.first ?? ChangeRequest(title: "", details: "") }
+        var title = waiting.map(\.title).joined(separator: ", and ")
+        if title.count > 120 { title = String(title.prefix(117)) + "…" }
+        let details = waiting.enumerated().map { i, r in "\(i + 1). \(r.title)\n\(r.details)" }.joined(separator: "\n\n")
+        return ChangeRequest(title: title, details: "\(waiting.count) changes, sent together:\n\n" + details)
+    }
+
+    /// Sends every waiting request to the developer as one request, then clears the list.
+    /// Returns the GitHub link when it was posted there.
+    @discardableResult
+    func sendWaiting() async -> String? {
+        guard !waiting.isEmpty else { return nil }
+        let sending = waiting
+        var request = combinedWaiting()
+        request.link = await fileRequest(request)
+        requests.append(request)
+        waiting.removeAll { r in sending.contains { $0.id == r.id } }
+        save()
+        return request.link
+    }
+
     func editNote(_ note: Note, text: String) {
         guard let i = notes.firstIndex(where: { $0.id == note.id }) else { return }
         notes[i].text = text
@@ -748,6 +780,10 @@ final class LensAI: ObservableObject {
         if !notes.isEmpty {
             system.append(["type": "text", "text": "What the user has taught you (follow these):\n" +
                 notes.map { "- [\($0.id.uuidString.prefix(8))] \($0.text)" }.joined(separator: "\n")])
+        }
+        if !waiting.isEmpty {
+            system.append(["type": "text", "text": "App change requests she saved and hasn't sent yet (send them only when she says so):\n" +
+                waiting.map { "- [\($0.id.uuidString.prefix(8))] \($0.title): \($0.details)" }.joined(separator: "\n")])
         }
         var body: [String: Any] = [
             "model": Self.model,
@@ -1404,6 +1440,27 @@ final class LensAI: ObservableObject {
             guard await ask(id: id, tool: name, summary: "Forget: \(note.text)") else { return ("The user skipped this.", false) }
             forget(note)
             return ("Forgotten.", false)
+        case "save_app_request":
+            let safeTitle = Self.publicSafe(str("title")), safeDetails = Self.publicSafe(str("details"))
+            guard !safeTitle.isEmpty else { return ("Give the request a title.", true) }
+            let preview = safeDetails.count > 280 ? String(safeDetails.prefix(280)) + "…" : safeDetails
+            guard await ask(id: id, tool: name, summary: "Add to your requests waiting to be sent (nothing is sent yet).\n\(safeTitle)\n\(preview)") else { return ("The user skipped this.", false) }
+            waiting.append(ChangeRequest(title: safeTitle, details: safeDetails))
+            save()
+            return ("Added. \(waiting.count) request\(waiting.count == 1 ? "" : "s") waiting to be sent.", false)
+        case "remove_app_request":
+            let key = str("request_id")
+            guard !key.isEmpty, let r = waiting.first(where: { $0.id.uuidString.hasPrefix(key) }) else { return ("No waiting request with that id.", true) }
+            guard await ask(id: id, tool: name, summary: "Take this off your requests waiting to be sent: \(r.title)") else { return ("The user skipped this.", false) }
+            removeWaiting(r)
+            return ("Removed.", false)
+        case "send_app_requests":
+            guard !waiting.isEmpty else { return ("No requests are waiting.", true) }
+            let combined = combinedWaiting()
+            let preview = combined.details.count > 400 ? String(combined.details.prefix(400)) + "…" : combined.details
+            guard await ask(id: id, tool: name, summary: "Post your \(waiting.count == 1 ? "request" : "\(waiting.count) requests, as one,") on GitHub for the developer. Anyone can read it there.\n\(combined.title)\n\(preview)") else { return ("The user skipped this.", false) }
+            let link = await sendWaiting()
+            return (link.map { "Sent: \($0)" } ?? "Saved. GitHub isn't set up on this Mac, so the request was copied (or an email opened) for her to send to the developer.", false)
         case "request_app_change":
             let title = str("title"), details = str("details")
             // The Lens repo is public, so the request is cleaned of contact details and amounts, and the card shows exactly what will be posted.
@@ -1730,19 +1787,52 @@ final class LensAI: ObservableObject {
 
     // MARK: Persistence
 
+    /// Everything Ask Lens keeps in `ask_lens.json`. Each part is read on its own, and a note or request that
+    /// can't be read is skipped, so one odd entry (or a field added in an update) never clears the rest.
     private struct Saved: Codable {
         var notes: [Note]
         var requests: [ChangeRequest]
         var spend: Spend
+        /// Requests waiting to be sent. Optional so older saved files still load.
+        var waiting: [ChangeRequest]?
+
+        enum CodingKeys: String, CodingKey { case notes, requests, spend, waiting }
+
+        init(notes: [Note], requests: [ChangeRequest], spend: Spend, waiting: [ChangeRequest]?) {
+            self.notes = notes; self.requests = requests; self.spend = spend; self.waiting = waiting
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            notes = Self.list(c, .notes)
+            requests = Self.list(c, .requests)
+            waiting = Self.list(c, .waiting)
+            spend = (try? c.decodeIfPresent(Spend.self, forKey: .spend)) ?? Spend()
+        }
+
+        private struct Maybe<T: Decodable>: Decodable {
+            let value: T?
+            init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+        }
+
+        private static func list<T: Decodable>(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> [T] {
+            ((try? c.decodeIfPresent([Maybe<T>].self, forKey: key)) ?? []).compactMap(\.value)
+        }
     }
+
+    /// True when ask_lens.json is there but couldn't be read at all. Lens then keeps a copy of it before saving,
+    /// so what she taught Lens is never written over.
+    private var unreadable = false
 
     private func load() {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let data = try? Data(contentsOf: DealStore.url("ask_lens.json")),
-              let saved = try? decoder.decode(Saved.self, from: data) else { return }
+        let url = DealStore.url("ask_lens.json")
+        guard let data = try? Data(contentsOf: url) else { return }
+        guard let saved = try? decoder.decode(Saved.self, from: data) else { unreadable = true; return }
         notes = saved.notes
         requests = saved.requests
+        waiting = saved.waiting ?? []
         spend = saved.spend
         monthSpend = spend.month == Date().formatted(.dateTime.year().month(.twoDigits)) ? spend.dollars : 0
     }
@@ -1751,8 +1841,14 @@ final class LensAI: ObservableObject {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = .prettyPrinted
-        if let data = try? encoder.encode(Saved(notes: notes, requests: requests, spend: spend)) {
-            try? data.write(to: DealStore.url("ask_lens.json"), options: .atomic)
+        let url = DealStore.url("ask_lens.json")
+        if unreadable {
+            let stamp = Date().formatted(.iso8601.year().month().day())
+            try? FileManager.default.copyItem(at: url, to: url.deletingLastPathComponent().appendingPathComponent("ask_lens-unreadable-\(stamp).json"))
+            unreadable = false
+        }
+        if let data = try? encoder.encode(Saved(notes: notes, requests: requests, spend: spend, waiting: waiting)) {
+            try? data.write(to: url, options: .atomic)
         }
     }
 
@@ -1842,7 +1938,9 @@ final class LensAI: ObservableObject {
     doesn't exist), offer request_app_change with a clear title and a full write-up to build from: \
     what she wants, why, and an example. Requests are posted publicly on GitHub, so describe only the feature: \
     never name clients or people, and leave out emails, phone numbers, amounts and business details. Use made-up \
-    examples ("a client", "a $X quote"). Once she approves, it is built and published automatically: Lens \
+    examples ("a client", "a $X quote"). If she wants to save requests up and send them later (or there are already \
+    requests waiting), use save_app_request to add each one to her waiting list, which is kept between chats, and \
+    send_app_requests only when she says to send: they all go as one request. Once she approves, it is built and published automatically: Lens \
     offers the update (Update ready, top right) usually within an hour. Tell her that. If it can't be built, the Lens developer follows up.
     - She can attach photos, PDFs and files, or paste a link. Read them directly (use web_fetch for links). \
     Photos of gear, receipts, contracts, shot lists, client briefs: work from what's actually in them.
@@ -1967,6 +2065,13 @@ final class LensAI: ObservableObject {
              ["note": ["type": "string"]], ["note"]),
         tool("forget", "Remove something Lens learned, by the id shown in brackets.",
              ["note_id": ["type": "string"]], ["note_id"]),
+        tool("save_app_request", "Add a request to change Lens itself to her list of requests waiting to be sent. Nothing is sent. The list is kept between chats and updates. Same rules as request_app_change: describe the feature only.",
+             ["title": ["type": "string"], "details": ["type": "string", "description": "What she wants, why, and an example"]],
+             ["title", "details"]),
+        tool("remove_app_request", "Take a request off her waiting list without sending it, by the id shown in brackets.",
+             ["request_id": ["type": "string"]], ["request_id"]),
+        tool("send_app_requests", "Send every request on her waiting list to the Lens developer as one request with a numbered list. Only when she says to send.",
+             [:], []),
         tool("request_app_change", "Send the Lens developer a request to change Lens itself (new feature, screen or fix). Posted publicly on GitHub: describe the feature only, with no client or people names, emails, phone numbers, amounts or business details.",
              ["title": ["type": "string"], "details": ["type": "string", "description": "What she wants, why, and an example"]],
              ["title", "details"]),
