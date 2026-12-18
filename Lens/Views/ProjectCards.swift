@@ -116,14 +116,17 @@ struct ProjectMoneyCard: View {
 
 // MARK: - Deliverables
 
-/// What she's handing over, ticked off as each one goes.
+/// What she's handing over, ticked off as each one goes, and below it the work she did that the client
+/// doesn't receive (calls, a mood board, travel), so she can see everything a project took.
 struct ProjectDeliverablesCard: View {
     let project: Project
     @EnvironmentObject private var projects: ProjectStore
     @State private var editing: Deliverable?
 
     var body: some View {
-        let list = project.deliverableList
+        let all = project.deliverableList
+        let list = all.filter { !$0.isWork }
+        let work = all.filter(\.isWork)
         let done = list.filter(\.isDone).count
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
@@ -139,26 +142,44 @@ struct ProjectDeliverablesCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(list) { row($0) }
-            Spacer(minLength: 0)
-            Button { editing = Deliverable(name: "") } label: {
-                Text("+ Add a deliverable")
-                    .font(Theme.font(size: 13, weight: .bold)).foregroundStyle(Theme.teal)
-                    .frame(maxWidth: .infinity, minHeight: 34)
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
-                    .contentShape(Rectangle())
+            addButton("+ Add a deliverable") { editing = Deliverable(name: "") }
+
+            HStack(alignment: .firstTextBaseline) {
+                Text("Work I did").font(Theme.font(size: 15, weight: .bold)).foregroundStyle(Theme.text)
+                Spacer(minLength: 8)
+                Text("Behind the scenes").font(Theme.font(size: 12.5)).foregroundStyle(Theme.muted)
             }
-            .buttonStyle(.plain)
+            .padding(.top, 6)
+            if work.isEmpty {
+                Text("Calls, a mood board, a location scout, travel time. Things the client doesn't receive, so you can see everything this project took.")
+                    .font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(work) { workRow($0) }
+            Spacer(minLength: 0)
+            addButton("+ Add work I did") { editing = Deliverable(name: "", work: true) }
         }
         .modifier(TopCard())
         .sheet(item: $editing) { d in
-            DeliverableSheet(initial: d, isNew: !list.contains { $0.id == d.id }) { saved in
+            DeliverableSheet(initial: d, isNew: !all.contains { $0.id == d.id }) { saved in
                 save { list in
                     if let i = list.firstIndex(where: { $0.id == saved.id }) { list[i] = saved } else { list.append(saved) }
                 }
             } onRemove: {
-                save { $0.removeAll { $0.id == d.id } }
+                remove(d)
             }
         }
+    }
+
+    private func addButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(Theme.font(size: 13, weight: .bold)).foregroundStyle(Theme.teal)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func row(_ d: Deliverable) -> some View {
@@ -183,26 +204,15 @@ struct ProjectDeliverablesCard: View {
             .help(d.isDone ? "Not delivered after all" : "Mark \(d.name) delivered")
             .accessibilityLabel(d.isDone ? "\(d.name), delivered. Untick" : "Mark \(d.name) delivered")
 
-            Button { editing = d } label: {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(d.name).font(Theme.font(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                        .strikethrough(false)
-                    if let when = d.when {
-                        Text(when).font(Theme.font(size: 12, weight: d.isLate ? .bold : .regular))
-                            .foregroundStyle(d.isLate ? Theme.coral : Theme.muted).lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Change the name or the due day")
+            nameButton(d)
 
             Menu {
-                Button("Not started") { setStarted(d, false) }
-                Button("In progress") { setStarted(d, true) }
-                Divider()
-                Button("Change…") { editing = d }
+                if !d.isDone {
+                    Button("Not started") { setStarted(d, false) }
+                    Button("In progress") { setStarted(d, true) }
+                    Divider()
+                }
+                editItems(d)
             } label: {
                 Text(d.status)
                     .font(Theme.font(size: 11.5, weight: .bold)).foregroundStyle(tint)
@@ -210,12 +220,69 @@ struct ProjectDeliverablesCard: View {
                     .background(Capsule().fill(tint.opacity(0.14)))
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-            .disabled(d.isDone)
         }
         .padding(.vertical, 2)
+        .contextMenu { editItems(d) }
+    }
+
+    private func workRow(_ d: Deliverable) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "wrench.and.screwdriver.fill")
+                .font(.system(size: 10, weight: .bold)).foregroundStyle(Palette.blue)
+                .frame(width: 22, height: 22)
+                .background(RoundedRectangle(cornerRadius: 7).fill(Palette.blue.opacity(0.14)))
+                .accessibilityHidden(true)
+            nameButton(d)
+            Menu {
+                editItems(d)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.muted)
+                    .frame(width: 26, height: 22).contentShape(Rectangle())
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .help("Rename, move or remove")
+            .accessibilityLabel("More for \(d.name)")
+        }
+        .padding(.vertical, 2)
+        .contextMenu { editItems(d) }
+    }
+
+    private func nameButton(_ d: Deliverable) -> some View {
+        Button { editing = d } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(d.name).font(Theme.font(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                if let when = d.when {
+                    Text(when).font(Theme.font(size: 12, weight: d.isLate ? .bold : .regular))
+                        .foregroundStyle(d.isLate ? Theme.coral : Theme.muted).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(d.isWork ? "Rename it or change the day" : "Rename it or change the due day")
+    }
+
+    /// Rename, move between the two groups, and remove: in each row's menu and on right-click.
+    @ViewBuilder private func editItems(_ d: Deliverable) -> some View {
+        Button("Rename…") { editing = d }
+        Button(d.isWork ? "Move to Deliverables" : "Move to Work I did") {
+            save { list in
+                guard let i = list.firstIndex(where: { $0.id == d.id }) else { return }
+                list[i].work = d.isWork ? nil : true
+                if !d.isWork { list[i].started = nil; list[i].delivered = nil }
+            }
+        }
+        Divider()
+        Button("Remove", role: .destructive) { remove(d) }
     }
 
     private var current: Project { projects.project(id: project.id) ?? project }
+
+    private func remove(_ d: Deliverable) {
+        save { $0.removeAll { $0.id == d.id } }
+    }
 
     private func setStarted(_ d: Deliverable, _ on: Bool) {
         save { list in
@@ -233,7 +300,7 @@ struct ProjectDeliverablesCard: View {
     }
 }
 
-/// Adding or changing one deliverable: its name and, if it has one, the day it's due.
+/// Adding or changing one item: its name, whether the client gets it or it's work she did, and a day.
 private struct DeliverableSheet: View {
     let initial: Deliverable
     let isNew: Bool
@@ -241,16 +308,30 @@ private struct DeliverableSheet: View {
     let onRemove: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
+    @State private var isWork = false
     @State private var hasDue = false
     @State private var due = Date()
 
+    private var title: String {
+        if isNew { return isWork ? "Add work I did" : "Add a deliverable" }
+        return isWork ? "Change work I did" : "Change deliverable"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(isNew ? "Add a deliverable" : "Change deliverable").font(Theme.font(size: 18, weight: .bold))
+            Text(title).font(Theme.font(size: 18, weight: .bold))
             Form {
-                TextField("What it is", text: $name, prompt: Text("60 second social cut"))
-                Toggle("Has a due day", isOn: $hasDue)
-                if hasDue { DatePicker("Due", selection: $due, displayedComponents: .date) }
+                TextField("What it is", text: $name,
+                          prompt: Text(isWork ? "Consult call (1 h)" : "60 second social cut"))
+                Picker("Kind", selection: $isWork) {
+                    Text("Deliverable").tag(false)
+                    Text("Work I did").tag(true)
+                }
+                .pickerStyle(.segmented)
+                Text(isWork ? "Behind the scenes. The client doesn't receive it." : "Something the client receives.")
+                    .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
+                Toggle(isWork ? "Has a day" : "Has a due day", isOn: $hasDue)
+                if hasDue { DatePicker(isWork ? "Day" : "Due", selection: $due, displayedComponents: .date) }
             }
             .formStyle(.grouped)
             HStack {
@@ -263,6 +344,8 @@ private struct DeliverableSheet: View {
                     var d = initial
                     d.name = name.trimmingCharacters(in: .whitespaces)
                     d.due = hasDue ? due : nil
+                    d.work = isWork ? true : nil
+                    if isWork { d.started = nil; d.delivered = nil }
                     onSave(d)
                     dismiss()
                 }
@@ -274,6 +357,7 @@ private struct DeliverableSheet: View {
         .frame(width: 400)
         .onAppear {
             name = initial.name
+            isWork = initial.isWork
             hasDue = initial.due != nil
             due = initial.due ?? Date()
         }

@@ -16,6 +16,10 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.37", [
+            Item(icon: "shippingbox", title: "Deliverables in your own words",
+                 detail: "On a project, click any deliverable to rename it, or use its menu (or right-click) to remove it. Below them is a new list, Work I did, for things the client doesn't receive: a consult call, a mood board, a location scout, travel time. Add them as you go, so you can look back and see if the price matched the work."),
+        ]),
         ("2.0.35", [
             Item(icon: "video", title: "Zoom stays connected",
                  detail: "After you connect Zoom, Lens now reads your past meeting summaries instead of saying your sign-in has run out. If Zoom does refuse something, the Zoom card says what Zoom said (a missing permission, a code that didn't work) and Get help sends those exact words. Connected and \"run out\" never show together: if the sign-in really is gone, the card shows Connect Zoom again."),
