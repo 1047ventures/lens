@@ -16,6 +16,10 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.35", [
+            Item(icon: "stopwatch", title: "Clockify time in your Hours",
+                 detail: "Connect Clockify in Log-ins with your API key and the time you track there shows up in each project's Hours, marked from Clockify, so money per hour is right without logging time twice. If Lens isn't sure which project some time is for, it asks once on that project."),
+        ]),
         ("2.0.34", [
             Item(icon: "square.grid.2x2", title: "Projects at a glance",
                  detail: "Projects opens on four numbers (this week, owed to you, waiting on you, booked this month) and a card for each client with every live project and its eight steps. The client who needs you most lights up in coral and says why. Switch to Board to see every project by step, with what each column is worth."),

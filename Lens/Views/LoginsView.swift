@@ -28,6 +28,7 @@ struct LoginsView: View {
         Group(id: "Google account", color: Palette.blue, note: "One sign-in covers most of what Lens reads.", items: [.google, .calendar, .drive]),
         Group(id: "Where clients find you", color: Palette.orchid, note: "Every way a new inquiry can arrive.", items: [.website, .social, .directories]),
         Group(id: "Money", color: Palette.lime, note: "You log in on their own sites. Lens only reads statements.", items: [.freshbooks, .bank, .paypal, .venmo]),
+        Group(id: "Time", color: Palette.gold, note: "Hours you track in another app, counted on each project.", items: [.clockify]),
         Group(id: "Calls", color: Palette.violet, note: "Zoom already records and summarizes your calls.", items: [.zoom]),
         Group(id: "Lens itself", color: Palette.violet, note: "Ask Lens, and sending feature ideas.", items: [.claude, .github]),
         Group(id: "Coming later", color: Palette.slate, note: "", items: [.homeServer]),
@@ -292,6 +293,7 @@ struct LoginsView: View {
         case .social: SocialControls()
         case .directories: DirectoryControls()
         case .freshbooks: FreshBooksControls()
+        case .clockify: ClockifyControls()
         case .bank, .paypal, .venmo: statementControls(id)
         case .claude: ClaudeControls()
         case .github: GitHubControls()
@@ -401,6 +403,17 @@ struct LoginsView: View {
     }
 
     static let info: [LoginID: Info] = [
+        .clockify: Info(
+            name: "Clockify", icon: "stopwatch.fill",
+            covers: "The time you track in Clockify, in each project's Hours",
+            gets: ["Every time entry, placed on the matching project by its Clockify project or client, marked \"from Clockify\"",
+                   "Hours, money per hour and what you keep stay right without logging time twice",
+                   "Checked every hour. Changes and deletes in Clockify show up in Lens too"],
+            never: "Read only: Lens never adds, changes or deletes anything in Clockify.",
+            steps: ["In Clockify, click your picture (top right), then **Profile settings**.",
+                    "Scroll to **API**, click **Generate** and copy the key.",
+                    "Paste it below and click **Connect Clockify**.",
+                    "If Lens isn't sure which project some time belongs to, it asks once on that project's Hours."]),
         .freshbooks: Info(
             name: "FreshBooks", icon: "doc.text.fill",
             covers: "Your invoices and estimates, kept up to date in Lens",
@@ -1076,6 +1089,47 @@ private struct FreshBooksControls: View {
                 }
             }
             if let problem = freshbooks.problem {
+                Text(problem).font(Theme.font(size: 12)).foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// Clockify: paste the API key from Clockify's Profile settings once, then time comes in every hour.
+private struct ClockifyControls: View {
+    @EnvironmentObject private var clockify: ClockifySync
+    @State private var key = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if clockify.isConnected {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.seal.fill").foregroundStyle(Theme.teal)
+                    Text("Connected · \(clockify.userName ?? "Clockify")").font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                }
+                if let report = clockify.report {
+                    Text(report).font(Theme.font(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 10) {
+                    Button(clockify.busy ? "Checking…" : "Check now") { Task { await clockify.sync() } }
+                        .buttonStyle(SecondaryButtonStyle()).disabled(clockify.busy)
+                    if clockify.hasAnswers {
+                        Button("Ask again which project is which") { Task { await clockify.forgetAnswers() } }
+                            .buttonStyle(SecondaryButtonStyle()).disabled(clockify.busy)
+                    }
+                    Button("Disconnect") { clockify.disconnect() }.buttonStyle(SecondaryButtonStyle())
+                }
+            } else {
+                HStack(spacing: 8) {
+                    SecureField("Clockify API key", text: $key).textFieldStyle(.roundedBorder).frame(maxWidth: 320)
+                    Button(clockify.busy ? "Connecting…" : "Connect Clockify") {
+                        Task { await clockify.connect(apiKey: key); if clockify.isConnected { key = "" } }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty || clockify.busy)
+                }
+            }
+            if let problem = clockify.problem {
                 Text(problem).font(Theme.font(size: 12)).foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
             }
         }
