@@ -19,6 +19,8 @@ final class ZoomNotes: ObservableObject {
     @Published private(set) var foundCount = 0
     @Published private(set) var newestSummary: Date?
     @Published private(set) var problem: String?
+    /// The kind of problem ("missing_scope", "token_rejected"…), sent along with Get help.
+    @Published private(set) var problemCode: String?
     /// Lens's best guess for unmatched notes: note id → project id. Listed first when Lens asks, never filed by itself.
     @Published private(set) var suggested: [String: UUID] = [:]
     /// While reading from Zoom: "Reading your Zoom summaries… 40 so far".
@@ -167,12 +169,41 @@ final class ZoomNotes: ObservableObject {
 
     // MARK: Straight from Zoom
 
+    /// Zoom was just connected (again). Forget what Lens learned about the last sign-in (which summary
+    /// list Zoom allows, how far back it got), so a new sign-in with new permissions starts clean.
+    /// Summaries already read stay, so nothing is read twice.
+    func zoomReconnected() {
+        summaryList = nil
+        userLevel = false
+        backfillCursor = nil
+        backfillDone = false
+        lastZoomSync = nil
+        myNotesCursor = nil
+        myNotesDone = false
+        lastMyNotesSync = nil
+        problem = nil
+        problemCode = nil
+        myNotesProblem = nil
+        updateReport()
+        save()
+    }
+
+    /// Zoom was disconnected: nothing from the old sign-in is shown any more.
+    func zoomDisconnected() {
+        problem = nil
+        problemCode = nil
+        myNotesProblem = nil
+        progress = nil
+    }
+
     private func checkZoom(logins: ConnectionStore, deals: DealStore, projects: ProjectStore) async {
         var attempts = 0
+        var retriedToken = false
         while true {
             do {
                 try await syncZoom(logins: logins, deals: deals, projects: projects)
                 problem = nil
+                problemCode = nil
                 lastChecked = Date()
                 break
             } catch let failure as ZoomAuth.Failure where failure.code == "rate_limited" && attempts < 5 {
@@ -180,8 +211,21 @@ final class ZoomNotes: ObservableObject {
                 attempts += 1
                 save()
                 try? await Task.sleep(for: .seconds(60))
+            } catch let failure as ZoomAuth.Failure where failure.code == "token_rejected" && !retriedToken {
+                // Zoom turned the access token down: get a fresh one and try once more.
+                retriedToken = true
+                logins.dropZoomAccessToken()
+                save()
+            } catch let failure as ZoomAuth.Failure where failure.code == "invalid_grant" || failure.code == "not_connected" {
+                // The sign-in itself is gone: the card goes back to Connect Zoom and says why.
+                problem = nil
+                problemCode = nil
+                if logins.zoomConnected { logins.zoomSignInLost(failure) }
+                break
             } catch {
-                problem = ZoomAuth.explain(error).message
+                let failure = ZoomAuth.explain(error)
+                problem = failure.full
+                problemCode = failure.code
                 break
             }
         }
@@ -210,15 +254,6 @@ final class ZoomNotes: ObservableObject {
         lastZoomSync = started
         save()
 
-        // Calls she recorded with Zoom My Notes (phone calls too). Kept separate so a missing permission
-        // there doesn't stop the meeting summaries.
-        do {
-            try await syncMyNotes(logins: logins, deals: deals, projects: projects)
-            myNotesProblem = nil
-        } catch let failure as ZoomAuth.Failure where failure.code == "missing_scope" {
-            myNotesProblem = "Zoom isn't letting Lens read My Notes yet. Add the My Notes permissions to the Lens app in Zoom, then click Connect Zoom again."
-        }
-
         // First time: go back through her Zoom history a month at a time, saving after each month.
         while !backfillDone, let cursor = backfillCursor {
             let from = max(cursor.addingTimeInterval(-30 * 86400), Self.oldest)
@@ -227,6 +262,19 @@ final class ZoomNotes: ObservableObject {
             if from <= Self.oldest { backfillDone = true }
             updateReport()
             save()
+        }
+
+        // Calls she recorded with Zoom My Notes (phone calls too). Last, and kept separate, so a missing
+        // permission there (My Notes is optional) never stops the meeting summaries or shows as a sign-in problem.
+        do {
+            try await syncMyNotes(logins: logins, deals: deals, projects: projects)
+            myNotesProblem = nil
+        } catch let failure as ZoomAuth.Failure where ["rate_limited", "network", "invalid_grant", "not_connected"].contains(failure.code ?? "") {
+            throw failure
+        } catch {
+            let failure = ZoomAuth.explain(error)
+            let said = failure.detail.map { " Zoom said: \"\($0)\"" } ?? ""
+            myNotesProblem = "Zoom isn't letting Lens read My Notes. Your meeting summaries still come in. If you use My Notes, add the My Notes permissions to the Lens app in Zoom, then click Disconnect and Connect Zoom again." + said
         }
     }
 
@@ -333,11 +381,18 @@ final class ZoomNotes: ObservableObject {
                 let result = try await ZoomAPI.summaries(from: from, to: to, pageToken: pageToken, mine: true, token: try await logins.zoomAccessToken())
                 summaryList = "mine"
                 return result
-            } catch let failure as ZoomAuth.Failure where failure.code == "missing_scope" && summaryList == nil {
+            } catch let failure as ZoomAuth.Failure where (failure.code == "missing_scope" || failure.code == "token_rejected") && summaryList == nil {
+                // Not her own list: try the account's, then her past meetings.
                 summaryList = "account"
             }
         }
-        return try await ZoomAPI.summaries(from: from, to: to, pageToken: pageToken, mine: false, token: try await logins.zoomAccessToken())
+        do {
+            return try await ZoomAPI.summaries(from: from, to: to, pageToken: pageToken, mine: false, token: try await logins.zoomAccessToken())
+        } catch let failure as ZoomAuth.Failure where failure.code == "token_rejected" {
+            // A User-managed app can't see the whole account's list, and Zoom answers that with a 401.
+            // Go through her own meetings instead (syncZoom does that on missing_scope).
+            throw ZoomAuth.explain(code: "missing_scope", detail: failure.detail)
+        }
     }
 
     private func readPastMeetings(logins: ConnectionStore, deals: DealStore, projects: ProjectStore) async throws {

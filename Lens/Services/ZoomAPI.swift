@@ -32,10 +32,36 @@ enum ZoomAuth {
     struct Failure: LocalizedError {
         let message: String
         var code: String? = nil
+        /// Zoom's own words, for example "HTTP 401, code 4711: Invalid access token, does not contain scopes".
+        var detail: String? = nil
         var errorDescription: String? { message }
+        /// The plain sentence plus what Zoom actually said, for the card and for Get help.
+        var full: String {
+            guard let detail, !detail.isEmpty else { return message }
+            return message + " Zoom said: \"" + detail + "\""
+        }
+    }
+
+    /// "HTTP 401, code 124: Invalid access token." from Zoom's answer.
+    static func zoomWords(status: Int, json: [String: Any]) -> String {
+        var parts: [String] = []
+        if status > 0 { parts.append("HTTP \(status)") }
+        if let code = json["code"] { parts.append("code \(code)") }
+        if let error = json["error"] as? String, !error.isEmpty { parts.append(error) }
+        let head = parts.joined(separator: ", ")
+        let words = [json["reason"], json["error_description"], json["message"]]
+            .compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+        guard let words else { return head }
+        return head.isEmpty ? words : head + ": " + words
     }
 
     /// One plain sentence plus the one thing to try.
+    static func explain(code: String, detail: String?) -> Failure {
+        var failure = explain(code: code)
+        failure.detail = detail
+        return failure
+    }
+
     static func explain(code: String) -> Failure {
         switch code {
         case "access_denied":
@@ -48,10 +74,14 @@ enum ZoomAuth {
             return Failure(message: "That address is from an older try. Click Connect Zoom again, press Allow, and paste the new address.", code: code)
         case "no_code":
             return Failure(message: "Lens couldn't find Zoom's code in that. Copy the whole address from the top of the browser, the one with code= in it, and paste it again.", code: code)
+        case "code_refused":
+            return Failure(message: "Zoom didn't accept that code. Each code works once, and only for a few minutes. Click Connect Zoom, press Allow, and paste the new address straight away.", code: code)
         case "invalid_grant", "not_connected":
-            return Failure(message: "Your Zoom sign-in has expired. Click Connect Zoom to connect again.", code: code)
+            return Failure(message: "Your Zoom sign-in has run out. Click Connect Zoom to connect again.", code: code)
         case "missing_scope":
-            return Failure(message: "Zoom isn't letting Lens read your summaries yet. In your Lens app on Zoom, check the permissions in step 6 on the Zoom card, then click Connect Zoom again.", code: code)
+            return Failure(message: "Zoom isn't letting Lens read your summaries yet. In your Lens app on Zoom, check the permissions in step 4 on the Zoom card, then click Disconnect and Connect Zoom again.", code: code)
+        case "token_rejected":
+            return Failure(message: "Zoom is connected, but it turned Lens away when reading your summaries. Tap Get help and send what Zoom said.", code: code)
         case "rate_limited":
             return Failure(message: "Zoom asked Lens to slow down. Lens will carry on by itself in a little while.", code: code)
         case "network":
@@ -105,10 +135,17 @@ enum ZoomAuth {
             code = found
         }
         guard !code.isEmpty, !code.contains(" "), !code.contains("/") else { throw explain(code: "no_code") }
-        return try await token([
-            "grant_type": "authorization_code", "code": code,
-            "redirect_uri": pending.redirect, "code_verifier": pending.verifier,
-        ], clientID: clientID, clientSecret: clientSecret)
+        do {
+            return try await token([
+                "grant_type": "authorization_code", "code": code,
+                "redirect_uri": pending.redirect, "code_verifier": pending.verifier,
+            ], clientID: clientID, clientSecret: clientSecret)
+        } catch let failure as Failure where failure.code == "invalid_grant" || failure.code == "invalid_request" {
+            // Here these mean Zoom refused the code from the address, not that a sign-in ran out.
+            let said = (failure.detail ?? "").lowercased()
+            let code = said.contains("redirect") ? "redirect_uri_mismatch" : "code_refused"
+            throw explain(code: code, detail: failure.detail)
+        }
     }
 
     /// A fresh access token. Zoom hands out a new refresh token every time, so the caller must save it.
@@ -123,11 +160,16 @@ enum ZoomAuth {
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("Basic " + Data("\(clientID):\(clientSecret)".utf8).base64EncodedString(), forHTTPHeaderField: "Authorization")
         request.httpBody = formBody(fields)
-        let data: Data
-        do { (data, _) = try await URLSession.shared.data(for: request) } catch { throw explain(error) }
+        let data: Data, response: URLResponse
+        do { (data, response) = try await URLSession.shared.data(for: request) } catch { throw explain(error) }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         guard let access = json["access_token"] as? String, let refresh = json["refresh_token"] as? String else {
-            throw explain(code: (json["error"] as? String) ?? "unknown")
+            var detail = zoomWords(status: status, json: json)
+            if json.isEmpty, let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                detail += (detail.isEmpty ? "" : ": ") + String(text.prefix(200))
+            }
+            throw explain(code: (json["error"] as? String) ?? "unknown", detail: detail)
         }
         let lifetime = (json["expires_in"] as? Double) ?? 3000
         return Tokens(access: access, refresh: refresh, expires: Date().addingTimeInterval(lifetime),
@@ -255,16 +297,33 @@ enum ZoomAPI {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         let code = json["code"] as? Int
-        if status == 429 { throw ZoomAuth.explain(code: "rate_limited") }
-        if status == 401 { throw ZoomAuth.explain(code: code == 4711 ? "missing_scope" : "invalid_grant") }
-        if code == 4711 || code == 4700 || status == 403 { throw ZoomAuth.explain(code: "missing_scope") }
+        if let refused = refusal(status: status, json: json, path: path) { throw refused }
         if status == 404 || code == 3001 || code == 3322 || code == 1001 { return nil }
         guard (200..<300).contains(status) else {
             // Some meetings simply have no summary (for example, AI Companion was off that day).
             if status == 400 { return nil }
-            throw ZoomAuth.explain(code: "unknown")
+            throw ZoomAuth.explain(code: "unknown", detail: ZoomAuth.zoomWords(status: status, json: json) + " (" + path + ")")
         }
         return json
+    }
+
+    /// Zoom said no. A 401 from the API is never "the sign-in ran out": that only comes from the token
+    /// endpoint (`invalid_grant`). Zoom also answers 401 for a missing permission (4711, 4700…) or a
+    /// list this kind of app can't see, so Lens says which, with Zoom's own words.
+    private static func refusal(status: Int, json: [String: Any], path: String) -> ZoomAuth.Failure? {
+        let code = json["code"] as? Int
+        let words = ZoomAuth.zoomWords(status: status, json: json) + " (" + path + ")"
+        if status == 429 { return ZoomAuth.explain(code: "rate_limited", detail: words) }
+        let said = ((json["message"] as? String) ?? "").lowercased()
+        let scopeCodes: Set<Int> = [4700, 4701, 4702, 4703, 4704, 4705, 4706, 4707, 4708, 4709, 4710, 4711]
+        let aboutPermission = code.map { scopeCodes.contains($0) } == true || said.contains("scope")
+            || (status != 400 && said.contains("permission"))
+        if (status == 400 || status == 401 || status == 403) && aboutPermission {
+            return ZoomAuth.explain(code: "missing_scope", detail: words)
+        }
+        if status == 403 { return ZoomAuth.explain(code: "missing_scope", detail: words) }
+        if status == 401 { return ZoomAuth.explain(code: "token_rejected", detail: words) }
+        return nil
     }
 
     /// POST to a Zoom API path with a JSON body. Same error handling as `get`.
@@ -280,12 +339,11 @@ enum ZoomAPI {
         do { (data, response) = try await URLSession.shared.data(for: request) } catch { throw ZoomAuth.explain(error) }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-        let code = json["code"] as? Int
-        if status == 429 { throw ZoomAuth.explain(code: "rate_limited") }
-        if status == 401 { throw ZoomAuth.explain(code: code == 4711 ? "missing_scope" : "invalid_grant") }
-        if code == 4711 || code == 4700 || status == 403 { throw ZoomAuth.explain(code: "missing_scope") }
+        if let refused = refusal(status: status, json: json, path: path) { throw refused }
         if status == 404 || status == 400 { return nil }
-        guard (200..<300).contains(status) else { throw ZoomAuth.explain(code: "unknown") }
+        guard (200..<300).contains(status) else {
+            throw ZoomAuth.explain(code: "unknown", detail: ZoomAuth.zoomWords(status: status, json: json) + " (" + path + ")")
+        }
         return json
     }
 

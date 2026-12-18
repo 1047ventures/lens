@@ -452,7 +452,12 @@ struct ContentView: View {
             }
         }
         .onChange(of: logins.zoomConnected) { _, connected in
-            if connected { Task { await zoom.check() } }
+            if connected {
+                zoom.zoomReconnected()
+                Task { await zoom.check() }
+            } else {
+                zoom.zoomDisconnected()
+            }
         }
         // @Published sends the new list before it's stored, so pass it along rather than reading the store.
         .onReceive(deals.$deals) { list in

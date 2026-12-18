@@ -11,7 +11,7 @@ Extras: `[Who or kind]` at the start (Needs you, Tech debt, Areas), a date at th
 Never put client names, people or prices here: this repo is public.
 
 ## Now
-- Zoom stays connected: The Zoom card said Connected, then said the sign-in had expired. (#99) @inbox
+- Zoom stays connected: The Zoom card said Connected, then said the sign-in had expired. Lens now shows what Zoom really said, keeps reading summaries when My Notes is refused, and starts fresh on each reconnect. Waiting on a test with a real Zoom app. (#99, #116) @inbox
 - Each project's own money: Invoiced and Paid count only that project's invoices and payments, and Emma can fix them by hand with Undo. A finished project still shows what's owed until it's paid. (#109) @money
 
 ## Up next

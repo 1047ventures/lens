@@ -580,7 +580,9 @@ private struct ZoomControls: View {
                 if let problem = zoom.problem {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text(problem).font(Theme.font(size: 12)).foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
-                        Button("Get help") { ask("Lens is connected to Zoom but showed: \"\(problem)\". What should I do?") }
+                        Button("Get help") {
+                            ask("Lens is connected to Zoom but showed: \"\(problem)\"" + (zoom.problemCode.map { " (code: \($0))" } ?? "") + ". What should I do?")
+                        }
                             .buttonStyle(SecondaryButtonStyle())
                     }
                 }

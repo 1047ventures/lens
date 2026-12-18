@@ -694,6 +694,9 @@ final class ConnectionStore: ObservableObject {
     var zoomConnected: Bool { state.zoomEmail != nil && Keychain.get("zoom.refreshToken") != nil }
     private var zoomToken: (token: String, expires: Date)?
     private var zoomRefreshing: Task<String, Error>?
+    /// Goes up on every connect and disconnect, so a token refresh that started before then can't
+    /// overwrite (or forget) the new sign-in when it finishes.
+    private var zoomSignInNumber = 0
 
     /// Picks up the Zoom file Claude put in Downloads, if there is one. A new file replaces the old setup.
     func importZoomClient() {
@@ -729,6 +732,8 @@ final class ConnectionStore: ObservableObject {
     }
 
     private func forgetZoomSignIn() {
+        zoomSignInNumber += 1
+        zoomRefreshing = nil
         zoomPending = nil
         Keychain.delete("zoom.refreshToken")
         state.zoomEmail = nil
@@ -755,7 +760,7 @@ final class ConnectionStore: ObservableObject {
             zoomPending = try await ZoomAuth.openAllowPage(clientID: zoomClientID, redirect: redirect)
         } catch {
             let failure = ZoomAuth.explain(error)
-            zoomError = failure.message
+            zoomError = failure.full
             zoomErrorCode = failure.code
         }
     }
@@ -773,6 +778,8 @@ final class ConnectionStore: ObservableObject {
         do {
             let tokens = try await ZoomAuth.finish(pasted: pasted, pending: pending, clientID: zoomClientID, clientSecret: secret)
             zoomPending = nil
+            zoomSignInNumber += 1
+            zoomRefreshing = nil
             Keychain.set(tokens.refresh, for: "zoom.refreshToken")
             zoomToken = (tokens.access, tokens.expires)
             let me = try? await ZoomAPI.me(token: tokens.access)
@@ -781,7 +788,7 @@ final class ConnectionStore: ObservableObject {
             save()
         } catch {
             let failure = ZoomAuth.explain(error)
-            zoomError = failure.message
+            zoomError = failure.full
             zoomErrorCode = failure.code
         }
     }
@@ -795,25 +802,41 @@ final class ConnectionStore: ObservableObject {
             throw ZoomAuth.explain(code: "not_connected")
         }
         let clientID = zoomClientID
+        let number = zoomSignInNumber
         let task = Task { () throws -> String in
             let tokens = try await ZoomAuth.refresh(refresh, clientID: clientID, clientSecret: secret)
+            // She disconnected or connected again meanwhile: this answer is for the old sign-in.
+            guard number == self.zoomSignInNumber else { throw ZoomAuth.explain(code: "not_connected") }
             Keychain.set(tokens.refresh, for: "zoom.refreshToken")
             self.zoomToken = (tokens.access, tokens.expires)
             return tokens.access
         }
         zoomRefreshing = task
-        defer { zoomRefreshing = nil }
+        defer { if number == zoomSignInNumber { zoomRefreshing = nil } }
         do {
             return try await task.value
         } catch {
-            // Zoom no longer accepts the saved sign-in: show Connect Zoom again.
-            if (error as? ZoomAuth.Failure)?.code == "invalid_grant" || (error as? ZoomAuth.Failure)?.code == "invalid_request" {
-                forgetZoomSignIn()
-                zoomError = ZoomAuth.explain(code: "invalid_grant").message
-                zoomErrorCode = "invalid_grant"
+            // Zoom no longer accepts the saved sign-in: show Connect Zoom again (unless it was an older sign-in).
+            let code = (error as? ZoomAuth.Failure)?.code
+            if number == zoomSignInNumber, code == "invalid_grant" || code == "invalid_request" {
+                zoomSignInLost(ZoomAuth.explain(code: "invalid_grant", detail: (error as? ZoomAuth.Failure)?.detail))
             }
             throw error
         }
+    }
+
+    /// Zoom turned down the access token: get a fresh one next time instead of the one in memory.
+    func dropZoomAccessToken() {
+        zoomToken = nil
+    }
+
+    /// The sign-in is really gone. The card goes back to Not connected with the Connect Zoom button and
+    /// says why, so it never shows Connected and "run out" at the same time.
+    func zoomSignInLost(_ failure: ZoomAuth.Failure) {
+        if zoomConnected || zoomToken != nil { forgetZoomSignIn() }
+        zoomError = failure.full
+        zoomErrorCode = failure.code
+        objectWillChange.send()
     }
 
     func disconnectZoom() async {
