@@ -16,6 +16,10 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.37", [
+            Item(icon: "calendar.badge.plus", title: "A Dates tab on every project",
+                 detail: "Open a project and click Dates to see its shoot days, calls, deliveries and payments in order, with the next one outlined. Click Add date, pick what it is, the day, a time if you like and where it is, and it goes straight on your Google Calendar named for the project, like \"Shoot: Spring film\". No one is invited. Change or take off a date and the calendar follows."),
+        ]),
         ("2.0.35", [
             Item(icon: "video", title: "Zoom stays connected",
                  detail: "After you connect Zoom, Lens now reads your past meeting summaries instead of saying your sign-in has run out. If Zoom does refuse something, the Zoom card says what Zoom said (a missing permission, a code that didn't work) and Get help sends those exact words. Connected and \"run out\" never show together: if the sign-in really is gone, the card shows Connect Zoom again."),

@@ -14,6 +14,8 @@ Never put client names, people or prices here: this repo is public.
 - Zoom stays connected: The Zoom card said Connected, then said the sign-in had expired. Lens now shows what Zoom really said, keeps reading summaries when My Notes is refused, and starts fresh on each reconnect. Waiting on a test with a real Zoom app. (#99, #116) @inbox
 - Each project's own money: Invoiced and Paid count only that project's invoices and payments, and Emma can fix them by hand with Undo. A finished project still shows what's owed until it's paid. (#109) @money
 
+- Dates tab on a project: Every key date in order with the next one picked out. Adding, changing or removing a date puts it on, changes it on, or takes it off Emma's own Google Calendar, with no one invited. (#122) @projects
+
 ## Up next
 - Old shoots become past projects: Lens suggests which client and project each shoot belongs to, from folder names, dates, email and the calendar, and Emma approves them in batches. @library
 - Shoots on the map without GPS: Most cameras don't record a location, so Lens places shoots from folder names (a city, a school, a venue) or from the project they belong to. @library

@@ -525,10 +525,14 @@ struct KeyDatesCard: View {
             f(&list[i])
             p.setKeyDates(list)
         }
+        // A date that's on her calendar (added on the Dates tab) keeps its event in step.
+        if projects.project(id: project.id)?.keyDates?.first(where: { $0.id == id })?.calendarEventID != nil {
+            Task { _ = await projects.putOnCalendar(id, of: project.id, logins: logins) }
+        }
     }
 
     private func remove(_ id: UUID) {
-        edit { p in p.setKeyDates((p.keyDates ?? []).filter { $0.id != id }) }
+        projects.removeKeyDate(id, of: project.id, logins: logins)
     }
 
     /// A new line: a shoot day lands the day after the last one, anything else a week from today.

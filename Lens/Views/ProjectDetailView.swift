@@ -367,6 +367,8 @@ struct ProjectDetailView: View {
                 }
                 .frame(width: 340)
             }
+        case .tab(.dates):
+            ProjectDatesTab(project: project)
         case .tab(.people):
             ProjectPeopleTab(project: project)
         case .tab(.notes): ProjectNotesTab(project: project)
@@ -387,6 +389,7 @@ struct ProjectDetailView: View {
 
     private func count(_ t: ProjectTab) -> Int? {
         switch t {
+        case .dates: return project.keyDates?.count ?? 0
         case .people: return project.people?.count ?? 0
         case .notes: return project.meetingNotes?.count ?? 0
         case .emails: return project.emails?.count ?? 0
