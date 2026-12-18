@@ -407,8 +407,9 @@ struct LibraryShootsView: View {
                 ?? PlaceBook.shared.position(text: project.location).map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
             s.price = ProjectBooks.make(project, money: money, deals: deals).price
             let bills = money.receivables.filter { $0.projectID == project.id }
-            s.paid = project.stage == .paid || project.stage == .archived
-                || (!bills.isEmpty && bills.allSatisfy { $0.paidOn != nil })
+            // Paid when its invoices are paid. Moving it to Wrapping up or Past projects doesn't make it paid.
+            s.paid = bills.isEmpty ? (project.stage == .paid || project.stage == .archived)
+                : bills.allSatisfy { money.openBalance($0) < 0.005 }
             out.append(s)
         }
         return out

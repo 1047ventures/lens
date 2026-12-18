@@ -749,9 +749,9 @@ struct ProjectMoneyTab: View {
     var body: some View {
         let txns = money.txns.filter { $0.projectID == project.id }.sorted { $0.date > $1.date }
         let owed = money.receivables.filter { $0.projectID == project.id && $0.paidOn == nil }.sorted { $0.due < $1.due }
-        let moneyIn = txns.filter { $0.amount > 0 }.reduce(0) { $0 + $1.amount }
+        let moneyIn = txns.filter { $0.amount > 0 && $0.category.group == .income }.reduce(0) { $0 + $1.amount }
         let moneyOut = -txns.filter { $0.amount < 0 }.reduce(0) { $0 + $1.amount }
-        let price = deals.deals.first(where: { $0.projectID == project.id }).flatMap { deals.value(of: $0) }
+        let price = project.price ?? deals.deals.first(where: { $0.projectID == project.id }).flatMap { deals.value(of: $0) }
 
         return VStack(alignment: .leading, spacing: 18) {
             SectionLabel("Money")
@@ -761,20 +761,9 @@ struct ProjectMoneyTab: View {
                 figure("Spent", Money.string(moneyOut))
                 figure("Still owed", Money.string(stillOwed(price: price, moneyIn: moneyIn, open: owed)))
             }
-            if !owed.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Still owed").font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.text2)
-                    ForEach(owed) { r in
-                        HStack {
-                            Text(r.label).foregroundStyle(Theme.text2)
-                            Spacer()
-                            Text("\(Money.string(money.openBalance(r))) · due \(r.due.formatted(date: .abbreviated, time: .omitted))")
-                                .foregroundStyle(r.due < Date() ? Theme.amber : Theme.muted)
-                        }
-                        .font(Theme.font(size: 13))
-                    }
-                }
-            }
+            // Invoices and payments on this project, each one fixable by hand.
+            ProjectMoneyFixes(project: project)
+            Divider().overlay(Theme.lineSoft)
             if txns.isEmpty {
                 Text("Nothing in Money is linked to this project yet. In Money, pick this project on a payment or expense to see it here.")
                     .font(Theme.font(size: 14)).foregroundStyle(Theme.muted)

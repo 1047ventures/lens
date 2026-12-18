@@ -338,10 +338,99 @@ final class MoneyStore: ObservableObject {
         save()
     }
 
-    private func forget(_ txn: Txn) {
+    private func forget(_ txn: Txn, keepFiles: Bool = false) {
         data.txns.removeAll { $0.id == txn.id }
         if txn.isFreshBooks, let note = txn.note { data.removedNotes = (data.removedNotes ?? []) + [note] }
-        if let file = txn.receiptFile { try? FileManager.default.removeItem(at: Self.receiptsFolder.appendingPathComponent(file)) }
+        if !keepFiles, let file = txn.receiptFile { try? FileManager.default.removeItem(at: Self.receiptsFolder.appendingPathComponent(file)) }
+    }
+
+    // MARK: - Fixing a project's money by hand (each one can be undone)
+
+    /// What one change touched, as it was before, so it can be taken back.
+    struct Undo {
+        fileprivate var txns: [UUID: Txn?] = [:]            // nil: the line didn't exist before
+        fileprivate var receivables: [UUID: Receivable?] = [:]
+        fileprivate var removedNotes: [String]?
+        var isEmpty: Bool { txns.isEmpty && receivables.isEmpty }
+    }
+
+    /// Runs a change and keeps what it touched, for Undo.
+    func recording(_ change: () -> Void) -> Undo {
+        let before = data
+        change()
+        var undo = Undo(removedNotes: before.removedNotes)
+        let oldT = Dictionary(before.txns.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let newT = Dictionary(data.txns.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for (id, t) in oldT where newT[id] != t { undo.txns.updateValue(t, forKey: id) }
+        for id in newT.keys where oldT[id] == nil { undo.txns.updateValue(nil, forKey: id) }
+        let oldR = Dictionary(before.receivables.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let newR = Dictionary(data.receivables.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for (id, r) in oldR where newR[id] != r { undo.receivables.updateValue(r, forKey: id) }
+        for id in newR.keys where oldR[id] == nil { undo.receivables.updateValue(nil, forKey: id) }
+        return undo
+    }
+
+    /// Puts back what a change touched. Anything else that happened since stays as it is.
+    func undo(_ undo: Undo) {
+        for (id, old) in undo.txns {
+            if let old {
+                if let i = data.txns.firstIndex(where: { $0.id == id }) { data.txns[i] = old } else { data.txns.append(old) }
+            } else {
+                data.txns.removeAll { $0.id == id }
+            }
+        }
+        for (id, old) in undo.receivables {
+            if let old {
+                if let i = data.receivables.firstIndex(where: { $0.id == id }) { data.receivables[i] = old } else { data.receivables.append(old) }
+            } else {
+                data.receivables.removeAll { $0.id == id }
+            }
+        }
+        data.removedNotes = undo.removedNotes
+        save()
+    }
+
+    /// Puts an invoice on a project, or takes it off every project (nil). The payments for it go with it, so
+    /// they always count on the same project as the invoice they pay.
+    func setInvoiceProject(_ invoiceID: UUID, to projectID: UUID?) {
+        guard let i = data.receivables.firstIndex(where: { $0.id == invoiceID }) else { return }
+        data.receivables[i].projectID = projectID
+        let paying = Set(data.txns.filter { $0.invoiceID == invoiceID }.map(\.id))
+        for j in data.txns.indices where paying.contains(data.txns[j].id) || data.txns[j].sameAs.map(paying.contains) == true {
+            data.txns[j].projectID = projectID
+        }
+        linkSamePayments()
+        save()
+    }
+
+    /// She says an invoice wasn't paid after all: it's open again, and any payments linked to it come off it
+    /// (the money stays where it is, so she can move it to the project it was for).
+    func reopenInvoice(_ invoiceID: UUID) {
+        guard let i = data.receivables.firstIndex(where: { $0.id == invoiceID }) else { return }
+        data.receivables[i].paidOn = nil
+        for j in data.txns.indices where data.txns[j].invoiceID == invoiceID {
+            data.txns[j].invoiceID = nil
+            data.txns[j].notInvoices = Array(Set((data.txns[j].notInvoices ?? []) + [invoiceID]))
+        }
+        save()
+    }
+
+    /// Removes a payment that's wrong or recorded twice. One she or Lens added goes away; a line from her bank
+    /// statement stays in the books and just comes off the project and its invoice.
+    func removePayment(_ txn: Txn) {
+        guard let i = data.txns.firstIndex(where: { $0.id == txn.id }) else { return }
+        let invoice = data.txns[i].invoiceID
+        for j in data.txns.indices where data.txns[j].sameAs == txn.id { data.txns[j].sameAs = nil }
+        if data.txns[i].addedByHand == true {
+            forget(data.txns[i], keepFiles: true)
+        } else {
+            data.txns[i].projectID = nil
+            data.txns[i].invoiceID = nil
+            data.txns[i].sameAs = nil
+        }
+        if let invoice { settle(invoice, reopen: true) }
+        linkSamePayments()
+        save()
     }
 
     // MARK: - One payment, recorded twice
@@ -643,7 +732,8 @@ final class MoneyStore: ObservableObject {
     private func attach(_ i: Int, to r: Receivable) {
         data.txns[i].invoiceID = r.id
         data.txns[i].notInvoices?.removeAll { $0 == r.id }
-        if data.txns[i].projectID == nil { data.txns[i].projectID = r.projectID }
+        // A payment counts on the project its invoice is for, so Paid on one project never holds another's money.
+        if let pid = r.projectID { data.txns[i].projectID = pid } else if data.txns[i].projectID == nil { data.txns[i].projectID = r.projectID }
         if data.txns[i].category.group != .income { data.txns[i].category = incomeCategory(for: data.txns[i].projectID) }
     }
 

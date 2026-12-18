@@ -16,6 +16,10 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
+        ("2.0.35", [
+            Item(icon: "dollarsign.circle", title: "Each project's money adds up",
+                 detail: "On a project, Invoiced and Paid now count only that project's invoices and payments, not everything for the client. Click Fix on the Money card to link or unlink an invoice, mark it paid or not paid, add a payment, remove one that's wrong or there twice, or move it to another project. Each fix has Undo and shows in the timeline. Moving a project to Wrapping up or Past projects never marks it paid: what's still owed keeps showing, in coral once it's late."),
+        ]),
         ("2.0.34", [
             Item(icon: "square.grid.2x2", title: "Projects at a glance",
                  detail: "Projects opens on four numbers (this week, owed to you, waiting on you, booked this month) and a card for each client with every live project and its eight steps. The client who needs you most lights up in coral and says why. Switch to Board to see every project by step, with what each column is worth."),

@@ -51,6 +51,23 @@ final class ProjectStore: ObservableObject {
         update(updated)
     }
 
+    /// Adds a line to a project's timeline and returns it, so it can come off again with Undo.
+    @discardableResult
+    func logEvent(_ text: String, to projectID: UUID) -> ProjectEvent? {
+        guard var updated = self.project(id: projectID) else { return nil }
+        let event = ProjectEvent(text: text)
+        updated.events.append(event)
+        update(updated)
+        return event
+    }
+
+    /// Takes a timeline line off (the change it described was undone).
+    func removeEvent(_ eventID: UUID, from projectID: UUID) {
+        guard var updated = self.project(id: projectID), updated.events.contains(where: { $0.id == eventID }) else { return }
+        updated.events.removeAll { $0.id == eventID }
+        update(updated)
+    }
+
     func addEvent(_ text: String, to project: Project) {
         guard var updated = self.project(id: project.id) else { return }
         updated.events.append(ProjectEvent(text: text))
