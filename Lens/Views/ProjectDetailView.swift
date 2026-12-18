@@ -99,7 +99,9 @@ struct ProjectDetailView: View {
             .help("Ask Lens anything about this project: how it's going, what's next, what the client said")
             Menu {
                 Button("Edit details…") { editing = true }
-                Button(project.reflection?.isEmpty == false ? "Change how it went…" : "Notes on how it went…") { reflecting = true }
+                Button(project.reflection?.isEmpty == false ? "Change how it went…" : "Notes on how it went…") {
+                    if appearance.simple { reflecting = true } else { place = .tab(.howItWent) }
+                }
                 Divider()
                 ProjectMoveItems(project: project)
             } label: {
@@ -333,7 +335,7 @@ struct ProjectDetailView: View {
             VStack(alignment: .leading, spacing: 20) {
                 ProjectPeopleCard(project: project) { addingPerson = true }
                 if project.stage.order >= ProjectStage.delivered.order || !(project.reflection ?? "").isEmpty {
-                    reflectionBox.panel(padding: 20)
+                    reflectionBox().panel(padding: 20)
                 }
             }
             .frame(width: 320)
@@ -363,7 +365,7 @@ struct ProjectDetailView: View {
                     ProjectPeopleCard(project: project) { place = .tab(.people) }
                     footagePanel
                     AutoFiledPanel(project: project)
-                    reflectionBox.panel(padding: 20)
+                    reflectionBox { place = .tab(.howItWent) }.panel(padding: 20)
                 }
                 .frame(width: 340)
             }
@@ -382,6 +384,8 @@ struct ProjectDetailView: View {
                 ProjectMoneyPanel(project: project, books: books)
                 ProjectMoneyTab(project: project)
             }
+        case .tab(.howItWent):
+            ProjectHowItWentTab(project: project)
         }
     }
 
@@ -392,7 +396,7 @@ struct ProjectDetailView: View {
         case .emails: return project.emails?.count ?? 0
         case .proposal:
             return (project.documents?.count ?? 0) + (deals.deals.contains { $0.projectID == project.id } ? 1 : 0)
-        case .timeline, .hours, .money: return nil
+        case .timeline, .hours, .money, .howItWent: return nil
         }
     }
 
@@ -445,7 +449,8 @@ struct ProjectDetailView: View {
     }
 
     /// Her notes on how it went, kept for pricing the next one.
-    private var reflectionBox: some View {
+    /// `open` is where Add or Change notes goes: the How it went tab when there is one, otherwise the notes sheet.
+    private func reflectionBox(open: (() -> Void)? = nil) -> some View {
         let note = (project.reflection ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(alignment: .leading, spacing: 10) {
             SectionLabel("How it went")
@@ -454,7 +459,7 @@ struct ProjectDetailView: View {
                 .font(Theme.font(size: 14))
                 .foregroundStyle(note.isEmpty ? Theme.muted : Theme.text2)
                 .fixedSize(horizontal: false, vertical: true)
-            Button(note.isEmpty ? "+ Add notes" : "Change notes") { reflecting = true }
+            Button(note.isEmpty ? "+ Add notes" : "Change notes") { if let open { open() } else { reflecting = true } }
                 .buttonStyle(.plain)
                 .font(Theme.font(size: 13, weight: .semibold)).foregroundStyle(Theme.teal)
         }

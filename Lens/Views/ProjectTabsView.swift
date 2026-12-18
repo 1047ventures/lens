@@ -10,8 +10,79 @@ enum ProjectTab: String, CaseIterable, Identifiable {
     case proposal = "Proposal and files"
     case hours = "Hours"
     case money = "Money"
+    case howItWent = "How it went"
 
     var id: String { rawValue }
+}
+
+/// Her notes on how a project went (what she quoted, what it really took, what she'd do differently),
+/// right next to the money. Saves as she types; Ask Lens reads them when she prices similar work.
+struct ProjectHowItWentTab: View {
+    let project: Project
+    @EnvironmentObject private var projects: ProjectStore
+    @State private var text = ""
+    @State private var loadedFor: UUID?
+    @State private var pending: Task<Void, Never>?
+    @State private var saved = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                SectionLabel("How it went")
+                Spacer()
+                if saved {
+                    Text("Saved").font(Theme.font(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
+                }
+            }
+            Text("What you quoted, what it really took, where the time went, and what you'd charge or do differently next time. It saves as you type, and Ask Lens reads it when you price similar work.")
+                .font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            TextEditor(text: $text)
+                .font(Theme.font(size: 14))
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: 320)
+                .padding(8)
+                .background(Theme.raised.opacity(0.5))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .onChange(of: text) { _, _ in
+                    guard loadedFor == project.id else { return }
+                    saved = false
+                    pending?.cancel()
+                    pending = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 600_000_000)
+                        if !Task.isCancelled { save() }
+                    }
+                }
+        }
+        .panel(padding: 20)
+        .onAppear { load() }
+        .onChange(of: project.id) { old, _ in
+            pending?.cancel()
+            save(old)
+            load()
+        }
+        .onDisappear {
+            pending?.cancel()
+            save()
+        }
+    }
+
+    private func load() {
+        text = projects.project(id: project.id)?.reflection ?? project.reflection ?? ""
+        loadedFor = project.id
+        saved = false
+    }
+
+    /// Writes the notes to the project she was typing in, only when they changed.
+    private func save(_ id: UUID? = nil) {
+        guard let id = id ?? loadedFor, id == loadedFor, var p = projects.project(id: id) else { return }
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let new: String? = t.isEmpty ? nil : t
+        guard p.reflection != new else { return }
+        p.reflection = new
+        projects.update(p)
+        saved = true
+    }
 }
 
 extension ProjectStore {
