@@ -11,15 +11,10 @@ Extras: `[Who or kind]` at the start (Needs you, Tech debt, Areas), a date at th
 Never put client names, people or prices here: this repo is public.
 
 ## Now
-- The Library keeps each shoot in one piece: Camera, card and day folders fold into the shoot they belong to, so a place or a drive shows shoots, not dozens of stray folders. (#98) @library
-- Every drive in one picture: A shoot that sits on two drives shows once, with a warning when a shoot has no backup. Each drive's page shows what's only on it, and a new page gets everything ready for the move to one shared storage box (a NAS). (#102) @library
-- Read a drive in seconds: Lens uses the Mac's own index instead of opening every file, shows how far it has got, and says when the drive is safe to unplug. @library
-- Organise Lens by client: Each client gets a home, with their people and project notes linked. (#100) @projects
+- Every project at a glance: Each project card shows its stage, the next date, who's on it, what's paid and what's left to deliver, so Emma sees her whole workload in one look, client by client. @projects
 - Zoom stays connected: The Zoom card said Connected, then said the sign-in had expired. (#99) @inbox
 
 ## Up next
-- Every project at a glance: Each project card shows its stage, the next date, who's on it, what's paid and what's left to deliver, so Emma sees her whole workload in one look, client by client. @projects
-- A person page that tells the whole story: Click anyone to see every way they connect to Emma: projects together, emails, calls, payments, who introduced them and what's next, on one timeline. @people
 - Old shoots become past projects: Lens suggests which client and project each shoot belongs to, from folder names, dates, email and the calendar, and Emma approves them in batches. @library
 - Shoots on the map without GPS: Most cameras don't record a location, so Lens places shoots from folder names (a city, a school, a venue) or from the project they belong to. @library
 - Quick update on a project: A quick-update box on the project page replaces "Talk to Claude about this project". (#78) @projects
