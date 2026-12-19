@@ -608,13 +608,11 @@ struct ProjectProposalTab: View {
         deals.setPrice(amount, for: project.id, projects: projects)
     }
 
-    /// A new quote for this project: a deal tied to it, with one starter option, opened in the proposal builder.
+    /// A new quote for this project: a deal tied to it, opened in the proposal builder to pick her offers.
     private func buildQuote() {
         var deal = Deal(client: project.client.isEmpty ? project.name : project.client, title: project.name, source: "Project",
                         stage: .talking, lastTouch: Date(), createdAt: Date())
-        var option = ScopeOption.starter()
-        option.interviewees = 0
-        deal.options = [option]
+        deal.options = []
         deal.projectID = project.id
         deal.eventDate = project.shootDate
         deal.contacts = (project.people ?? []).filter { !$0.email.isEmpty }.map { Contact(name: $0.name, role: $0.role, email: $0.email) }

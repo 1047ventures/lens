@@ -158,7 +158,9 @@ struct Estimate {
     var total: Double { quote + travelAllowance }
     var takeHome: Double { quote - collaboratorCost - hardCosts - handOffCost }
     var takeHomePerHour: Double { emmaHours > 0 ? takeHome / emmaHours : 0 }
-    var difference: Double { calculated > 0 ? (quote - calculated) / calculated : 0 }
+    var difference: Double { calculated > 0 && quote > 0 ? (quote - calculated) / calculated : 0 }
+    /// False until she picks a price for the option.
+    var hasPrice: Bool { quote > 0 }
     var teamHoursLow: Double { workload.reduce(0) { $0 + $1.low } }
     var teamHoursHigh: Double { workload.reduce(0) { $0 + $1.high } }
 
@@ -230,8 +232,9 @@ enum Estimator {
         let hourCost = r.shootHourly + Double(o.localCrew) * r.collaboratorDayRate / 8 * 1.25
         let production = local * localDayCost + travel * travelDayCost * (1 + r.travelPrepDayFactor)
             + half * halfDayCost + hourly * hourCost
-        let equipment = o.gearCostSet ?? (r.equipmentBase + r.equipmentPerShootDay * filmDays)
-                      + r.equipmentPerInterviewee * Double(o.interviewees)
+        // A package from her offers carries no gear line unless she types one in.
+        let equipment = o.gearCostSet ?? (o.isPackage ? 0 : (r.equipmentBase + r.equipmentPerShootDay * filmDays)
+                      + r.equipmentPerInterviewee * Double(o.interviewees))
 
         var shootParts: [String] = []
         if o.localDays > 0 { shootParts.append("\(o.localDays) local day\(o.localDays == 1 ? "" : "s")") }
@@ -270,7 +273,9 @@ enum Estimator {
         }
         let sum = lines.reduce(0) { $0 + $1.amount }
         let calculated = typed.isEmpty ? (sum / r.roundTo).rounded() * r.roundTo : sum
-        let quote = o.quote ?? calculated
+        // Lens never fills in a price on its own: an option has a price only once she picks one.
+        // The day-rate math above stays as a guide (`calculated`).
+        let quote = o.quote ?? (typed.isEmpty ? 0 : calculated)
 
         // Workload table, same shape as the one in her proposal
         var workload = [
@@ -345,9 +350,9 @@ enum Estimator {
 
         let takeHome = quote - collaboratorCost - hardCosts - handOffCost
         var checks: [String] = []
-        let diff = calculated > 0 ? (quote - calculated) / calculated : 0
-        if diff < -0.05 { checks.append("Quoted \(Int((-diff * 100).rounded()))% under your rates (\(Money.string(calculated))). On purpose?") }
-        if emmaHours > 0, takeHome / emmaHours < r.targetHourly {
+        let diff = calculated > 0 && quote > 0 ? (quote - calculated) / calculated : 0
+        if quote > 0, !o.isPackage, diff < -0.05 { checks.append("Quoted \(Int((-diff * 100).rounded()))% under your rates (\(Money.string(calculated))). On purpose?") }
+        if quote > 0, emmaHours > 0, takeHome / emmaHours < r.targetHourly {
             checks.append("You'd clear about \(Money.string(takeHome / emmaHours))/hr, under your \(Money.string(r.targetHourly)) target.")
         }
         if o.travelDays > 0 && o.travelAllowance == 0 { checks.append("Out-of-state days but no travel allowance.") }
@@ -369,7 +374,7 @@ enum Estimator {
     /// "Protect the price, scale the scope": when an option is quoted under the user's rates,
     /// find scope to take out until her rates match the quote, instead of discounting.
     static func suggestCuts(_ option: ScopeOption, rates: RateCard) -> (cuts: [String], option: ScopeOption)? {
-        guard let target = option.quote else { return nil }
+        guard let target = option.quote, !option.isPackage else { return nil }
         guard estimate(option, rates: rates).calculated > target * 1.05 else { return nil }
 
         typealias Cut = (inout ScopeOption) -> String?

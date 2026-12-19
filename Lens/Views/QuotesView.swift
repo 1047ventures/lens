@@ -49,15 +49,15 @@ struct QuotesPanel: View {
                 .buttonStyle(SecondaryButtonStyle())
                 .help("Enter the price, lines and options of a quote yourself")
                 if dealID != nil {
-                    Button("Talk pricing with Lens") { pricing = true }
+                    Button("Work out a price with Lens") { pricing = true }
                         .buttonStyle(SecondaryButtonStyle())
                         .disabled(!ai.hasKey)
-                        .help(ai.hasKey ? "Ask what this job is worth: going rates where it's happening, your own prices, and Low, Medium and High options" : "Connect Claude in Log-ins first")
+                        .help(ai.hasKey ? "Lens asks what it needs one question at a time, checks what others nearby publish for similar work, and suggests low, fair and high. You pick." : "Connect Claude in Log-ins first")
                     Button(drafting ? "Lens is writing it…" : "Have Lens make one") { draft() }
                         .buttonStyle(SecondaryButtonStyle())
                         .disabled(drafting || !ai.hasKey)
                         .help(ai.hasKey
-                              ? "Lens drafts the proposal from the emails, calls and notes on this job, sized like your past work and priced from your rate card. Anything you already wrote stays."
+                              ? "Lens drafts the proposal from the emails, calls and notes on this job, starting from your own offers. It never fills in prices: you pick each one. Anything you already wrote stays."
                               : "Connect Claude in Log-ins first")
                 }
                 if drafting { ProgressView().controlSize(.small) }
@@ -435,6 +435,8 @@ struct QuoteEditor: View {
 /// options can go straight onto the proposal.
 struct PricingChatSheet: View {
     let dealID: UUID
+    /// The option she opened this from: a price she picks goes there.
+    var optionID: UUID? = nil
     @EnvironmentObject private var ai: LensAI
     @EnvironmentObject private var deals: DealStore
     @EnvironmentObject private var quotes: QuoteStore
@@ -453,7 +455,8 @@ struct PricingChatSheet: View {
     @State private var draft = ""
     @State private var thinking = false
     @State private var problem: String?
-    @State private var used: UUID?
+    /// Prices she put on the proposal, by price option id.
+    @State private var used: Set<UUID> = []
     @State private var attached: [URL] = []
     @State private var status: String?
     @StateObject private var voice = VoiceInput()
@@ -462,17 +465,17 @@ struct PricingChatSheet: View {
     private var deal: Deal? { deals.deal(id: dealID) }
 
     private let starters = [
-        "Interview me about this job, then tell me what to charge.",
-        "Give me 3 options for this job, low, medium and high. What would you charge?",
-        "What's the going rate for this kind of work where this job is?",
-        "Am I charging enough compared to my past jobs?",
+        "Ask me what you need to know about this job, one question at a time, then suggest a price.",
+        "Price it now: low, fair and high, with what I'd keep per hour.",
+        "What do skilled photographers and videographers near this job charge for work like this?",
+        "Am I charging enough compared to my past quotes?",
     ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Talk pricing with Lens").font(Theme.font(size: 22, weight: .bold)).foregroundStyle(Theme.text)
+                    Text("Work out a price with Lens").font(Theme.font(size: 22, weight: .bold)).foregroundStyle(Theme.text)
                     Text(deal.map { "\($0.client)\($0.title.isEmpty ? "" : " · \($0.title)")\($0.location.isEmpty ? "" : " · \($0.location)")" } ?? "")
                         .font(Theme.font(size: 13)).foregroundStyle(Theme.muted)
                 }
@@ -485,7 +488,7 @@ struct PricingChatSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if turns.isEmpty {
-                            Text("This is Claude, researching on the web. Tell it about the job, or let it interview you. It looks up going rates where the job is (or in any cities you name), shows where the numbers came from, compares them with your own prices and past jobs, and gives you Low, Medium and High options to put on the proposal.")
+                            Text("Tell Lens about the job in your own words, like \"a nonprofit wants a 2-minute film and 30 photos in Boulder.\" It asks what it still needs, one question at a time, looks up what skilled photographers and videographers there publish for similar work, shows its sources, compares them with your offers and past quotes, and suggests low, fair and high prices with what you'd keep per hour. Nothing goes on the proposal until you pick a number.")
                                 .font(Theme.font(size: 14)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                             ForEach(starters, id: \.self) { s in
                                 Button(s) { send(s) }.buttonStyle(SecondaryButtonStyle())
@@ -597,18 +600,23 @@ struct PricingChatSheet: View {
                             Text(Money.string(o.price)).font(Theme.font(size: 20, weight: .bold)).foregroundStyle(Theme.text)
                             Text(o.includes).font(Theme.font(size: 13)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                             Text(o.why).font(Theme.font(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                            if let perHour = o.keepPerHour {
+                                let goal = deals.rates.targetHourly
+                                Text("You'd keep about \(Money.string(perHour))/hr over \(Int(o.hours.rounded())) hours\(o.costs > 0 ? ", after \(Money.string(o.costs)) in costs" : "")")
+                                    .font(Theme.font(size: 12, weight: .semibold))
+                                    .foregroundStyle(perHour >= goal ? Theme.teal : Theme.amber)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(perHour >= goal ? "At or above your \(Money.string(goal))/hr goal" : "Under your \(Money.string(goal))/hr goal")
+                                    .font(Theme.font(size: 11)).foregroundStyle(Theme.muted)
+                            }
+                            pickButton(o)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .panel(padding: 14)
                     }
                 }
-                HStack(spacing: 10) {
-                    Button(used == turn.id ? "On your proposal" : "Use these on my proposal") { use(turn) }
-                        .buttonStyle(PrimaryButtonStyle())
-                        .disabled(used == turn.id)
-                    Text("They become Option A, B and C. You can change anything in the proposal.")
-                        .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
-                }
+                Text("Pick the number you want. It goes on the proposal option you choose, and you can still change it there.")
+                    .font(Theme.font(size: 12)).foregroundStyle(Theme.muted)
             }
         }
         .frame(maxWidth: .infinity, alignment: turn.fromHer ? .trailing : .leading)
@@ -662,23 +670,45 @@ struct PricingChatSheet: View {
         if panel.runModal() == .OK { attached.append(contentsOf: panel.urls.filter { !attached.contains($0) }) }
     }
 
-    /// The three options become the proposal's options, each at Lens's suggested price.
-    private func use(_ turn: Turn) {
+    /// Puts the price she picked on one option: the one she opened this from, one she chooses, or a new one.
+    @ViewBuilder private func pickButton(_ o: LensAI.PriceOption) -> some View {
+        let options = deal?.options ?? []
+        if used.contains(o.id) {
+            Text("On your proposal").font(Theme.font(size: 12, weight: .semibold)).foregroundStyle(Theme.teal)
+        } else if let optionID, let target = options.first(where: { $0.id == optionID }) {
+            Button("Use \(Money.string(o.price)) for \(target.name)") { put(o, on: optionID) }
+                .buttonStyle(PrimaryButtonStyle())
+        } else if options.isEmpty {
+            Button("Use \(Money.string(o.price))") { put(o, on: nil) }
+                .buttonStyle(PrimaryButtonStyle())
+        } else {
+            Menu("Use \(Money.string(o.price))") {
+                ForEach(options) { option in
+                    Button(option.name + (option.tagline.isEmpty ? "" : " · " + option.tagline)) { put(o, on: option.id) }
+                }
+                Divider()
+                Button("As a new option") { put(o, on: nil) }
+            }
+            .menuStyle(.button)
+            .fixedSize()
+        }
+    }
+
+    private func put(_ o: LensAI.PriceOption, on optionID: UUID?) {
         guard var d = deal else { return }
-        let letters = ["A", "B", "C", "D"]
-        let base = d.options.first ?? ScopeOption.starter()
-        // Highest first, so Option A is the full version, like her usual proposals.
-        d.options = turn.options.sorted { $0.price > $1.price }.prefix(4).enumerated().map { i, o -> ScopeOption in
-            var opt = base
-            opt.id = UUID()
-            opt.name = "Option \(letters[i])"
+        if let optionID, let i = d.options.firstIndex(where: { $0.id == optionID }) {
+            d.options[i].quote = o.price
+            d.options[i].priceFrom = "calculator"
+        } else {
+            var opt = ScopeOption.sized(.halfDay, name: ScopeOption.nextName(after: d.options))
             opt.tagline = o.tier
             opt.pitch = o.includes
+            opt.includes = [o.includes]
             opt.quote = o.price
-            return opt
+            opt.priceFrom = "calculator"
+            d.options.append(opt)
         }
-        d.chosenOptionID = nil
         deals.update(d)
-        used = turn.id
+        used.insert(o.id)
     }
 }

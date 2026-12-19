@@ -88,6 +88,12 @@ enum ProposalRenderer {
         var owner: String { r.ownerName.isEmpty ? "Your name" : r.ownerName }
         var leadName: String { r.ownerName.isEmpty ? "Lead filmmaker" : r.ownerName }
         var est: Estimate { store.estimate(lead) }
+        /// Options built from her offers list what's included in her words, not a film-day breakdown.
+        var packaged: Bool { deal.options.contains(where: \.isPackage) }
+
+        /// The price she picked, or "Price to come" while she hasn't.
+        func price(_ est: Estimate) -> String { est.hasPrice ? Money.string(est.quote) : "Price to come" }
+        func totalText(_ est: Estimate) -> String { est.hasPrice ? Money.string(est.total) : "Price to come" }
 
         init(deal: Deal, lead: ScopeOption, store: DealStore, projects: ProjectStore) {
             self.deal = deal; self.lead = lead; self.store = store; self.projects = projects
@@ -259,7 +265,10 @@ enum ProposalRenderer {
                 func row(_ label: String, _ cell: (ScopeOption) -> String, cls: String = "") -> String {
                     "<tr class='\(cls)'><th>\(e(label))</th>\(options.map { "<td>\(cell($0))</td>" }.joined())</tr>"
                 }
-                var rows = [
+                var rows = packaged ? [
+                    row("What it is", { e($0.pitch.isEmpty ? $0.tagline : $0.pitch) }, cls: "pitch"),
+                    row("What's included", { o in ProposalRenderer.included(o, store: store).map { e($0) }.joined(separator: "<br>") }),
+                ] : [
                     row("Pitch", { e($0.pitch) }, cls: "pitch"),
                     row("Filming days", { o in "\(o.shootDays)" + (o.travelDays > 0 ? " (\(o.travelDays) out of state)" : "") }),
                     row("Interviewees", { "Up to \($0.interviewees)" }),
@@ -267,7 +276,7 @@ enum ProposalRenderer {
                     row("Crew", { "\(e(leadName)) + \($0.localCrew)" }),
                     row("Revisions", { "\($0.revisionRounds) round\($0.revisionRounds == 1 ? "" : "s")" }),
                 ]
-                for x in allExtras {
+                for x in allExtras where !packaged {
                     rows.append(row(x.shortLabel, { o in o.extras.contains(x) ? e(x.deliverable(o.quantity(x))) : "<span class=no>Not included</span>" }))
                 }
                 if options.contains(where: { !$0.clientTakesOn.isEmpty }) {
@@ -275,7 +284,7 @@ enum ProposalRenderer {
                 }
                 rows.append(row("Investment", { o in
                     let est = store.estimate(o)
-                    return Money.string(est.quote) + (est.travelAllowance > 0 ? "<small>+ \(Money.string(est.travelAllowance)) travel</small>" : "")
+                    return price(est) + (est.travelAllowance > 0 ? "<small>+ \(Money.string(est.travelAllowance)) travel</small>" : "")
                 }, cls: "fee"))
                 html += """
                 <section class=page>\(label("Packages"))<h1>\(options.count == 3 ? "Three" : "\(options.count)") ways to tell this story.</h1>
@@ -303,11 +312,14 @@ enum ProposalRenderer {
         func shortPackages() -> String {
             let options = deal.options
             let estimates = options.map { store.estimate($0) }
-            let categories = estimates.first?.clientLines.map(\.category) ?? []
+            let categories = packaged ? [] : estimates.first?.clientLines.map(\.category) ?? []
             func row(_ label: String, _ cells: [String], cls: String = "") -> String {
                 "<tr class='\(cls)'><th>\(e(label))</th>\(cells.map { "<td>\($0)</td>" }.joined())</tr>"
             }
-            var rows = [
+            var rows = packaged ? [
+                row("What it is", options.map { e($0.pitch.isEmpty ? $0.tagline : $0.pitch) }, cls: "pitch"),
+                row("What's included", options.map { o in ProposalRenderer.included(o, store: store).map { e($0) }.joined(separator: "<br>") }),
+            ] : [
                 row("What it is", options.map { e($0.pitch.isEmpty ? $0.tagline : $0.pitch) }, cls: "pitch"),
                 row("Filming", options.map { o in "\(o.shootDays) day\(o.shootDays == 1 ? "" : "s"), \(e(leadName)) + \(o.localCrew)" }),
                 row("Film", options.map { "Up to \($0.filmMinutes) min, \($0.revisionRounds) revision round\($0.revisionRounds == 1 ? "" : "s")" }),
@@ -319,7 +331,7 @@ enum ProposalRenderer {
             if estimates.contains(where: { $0.travelAllowance > 0 }) {
                 rows.append(row("Travel allowance", estimates.map { $0.travelAllowance > 0 ? Money.string($0.travelAllowance) : "<span class=no>None</span>" }, cls: "line"))
             }
-            rows.append(row("Total", estimates.map { Money.string($0.total) }, cls: "fee"))
+            rows.append(row("Total", estimates.map { totalText($0) }, cls: "fee"))
             return """
             <section class=page>\(label("Packages"))<h1>\(options.count > 1 ? "Choose the level that fits." : "The investment, line by line.")</h1>
               <table class=compare><thead><tr><th></th>\(options.map { "<th>\(e($0.name))<span>\(e($0.tagline))</span></th>" }.joined())</tr></thead>
@@ -352,16 +364,16 @@ enum ProposalRenderer {
             let missing = allExtras.filter { !option.extras.contains($0) }.map(\.label)
             return """
             <section class=page>
-              <div class=opt-head><div><div class=sec-label>\(e(option.name)) / \(e(option.tagline))</div><h1>\(e(option.pitch.isEmpty ? deal.title : option.pitch))</h1></div><div class=amount>\(Money.string(est.quote))</div></div>
+              <div class=opt-head><div><div class=sec-label>\(e(option.name)) / \(e(option.tagline))</div><h1>\(e(option.pitch.isEmpty ? deal.title : option.pitch))</h1></div><div class=amount>\(price(est))</div></div>
               <div class=grid2 style="gap:36px">
                 <div><div class=col-label>What's included</div><ul>\(ProposalRenderer.included(option, store: store).map { "<li>\(e($0))</li>" }.joined())</ul>
                   \(option.clientTakesOn.isEmpty ? "" : "<div class=col-label style='margin-top:20px'>You take on</div><ul>\(option.clientTakesOn.map { "<li>\(e($0))</li>" }.joined())</ul>")
-                  \(missing.isEmpty ? "" : "<div class=col-label style='margin-top:20px'>Not in this option</div><ul class=minus>\(missing.map { "<li>\(e($0))</li>" }.joined())</ul>")
+                  \(missing.isEmpty || option.isPackage ? "" : "<div class=col-label style='margin-top:20px'>Not in this option</div><ul class=minus>\(missing.map { "<li>\(e($0))</li>" }.joined())</ul>")
                   \(option.note.isEmpty ? "" : "<p class=fine>\(e(option.note))</p>")</div>
                 <div><div class=col-label>Budget</div><table class=budgett><tbody>
-                  \(est.clientLines.map { "<tr><th>\(e($0.category))</th><td>\(e($0.covers))\($0.detail.isEmpty ? "" : "<small>\(e($0.detail))</small>")</td><td class=amt>\(Money.string($0.amount))</td></tr>" }.joined())
+                  \((option.isPackage || !est.hasPrice ? [] : est.clientLines).map { "<tr><th>\(e($0.category))</th><td>\(e($0.covers))\($0.detail.isEmpty ? "" : "<small>\(e($0.detail))</small>")</td><td class=amt>\(Money.string($0.amount))</td></tr>" }.joined())
                   \(est.travelAllowance > 0 ? "<tr><th>Travel allowance</th><td>Flights, hotels and per diems, passed through at cost</td><td class=amt>\(Money.string(est.travelAllowance))</td></tr>" : "")
-                  <tr class=total><th>Total</th><td></td><td class=amt>\(Money.string(est.total))</td></tr></tbody></table></div>
+                  <tr class=total><th>Total</th><td></td><td class=amt>\(totalText(est))</td></tr></tbody></table></div>
               </div>
               \(footer(option.name))
             </section>
@@ -387,7 +399,7 @@ enum ProposalRenderer {
                 : "\(lead.revisionRounds) consolidated round\(lead.revisionRounds == 1 ? "" : "s"). Extra rounds are priced as an add-on."
             let turnaround = "Rough cut \(r.roughCutBusinessDays) business days after filming wraps. Your consolidated feedback within \(r.feedbackBusinessDays) business days. Final \(r.finalBusinessDays) business days after that."
             let rows = [
-                ("Deposit", "\(Int(t.depositPercent))% (\(Money.string(deposit)) on \(deal.chosenOption == nil && deal.options.count > 1 ? lead.name : "this scope")) locks the date. No deposit, no booking."),
+                ("Deposit", deposit <= 0 ? "\(Int(t.depositPercent))% of the price locks the date. No deposit, no booking." : "\(Int(t.depositPercent))% (\(Money.string(deposit)) on \(deal.chosenOption == nil && deal.options.count > 1 ? lead.name : "this scope")) locks the date. No deposit, no booking."),
                 ("Payment schedule", t.paymentSchedule), ("Revisions", revisions), ("Turnaround", turnaround),
                 ("Usage rights", t.usageRights), ("Cancellation", t.cancellation), ("Weather", t.weather),
             ].filter { !$0.1.isEmpty }
@@ -421,10 +433,16 @@ enum ProposalRenderer {
 
         func investment(withTimeline: Bool) -> String {
             let options = deal.options
-            let totals = options.map { store.estimate($0).total }
-            let priceText = deal.chosenOption != nil || options.count == 1
-                ? Money.string(est.total)
-                : "\(Money.string(totals.min() ?? 0))–\(Money.string(totals.max() ?? 0))"
+            let priced: [Estimate] = options.map { store.estimate($0) }.filter { $0.hasPrice }
+            let totals: [Double] = priced.map { $0.total }
+            let single: Estimate? = est.hasPrice ? est : priced.first
+            let low = totals.min() ?? 0, high = totals.max() ?? 0
+            let priceText: String
+            if deal.chosenOption != nil || options.count == 1 || totals.count < 2 {
+                priceText = single.map { totalText($0) } ?? "Price to come"
+            } else {
+                priceText = low == high ? Money.string(low) : "\(Money.string(low))–\(Money.string(high))"
+            }
             let accept = deal.acceptHow ?? r.acceptHow
             let expires = deal.expiresOn.map { "This proposal is valid until \($0.formatted(date: .long, time: .omitted))." } ?? ""
             return """
@@ -456,6 +474,7 @@ enum ProposalRenderer {
     }
 
     static func included(_ o: ScopeOption, store: DealStore) -> [String] {
+        if o.isPackage { return o.includedItems }
         let est = store.estimate(o)
         let planning = est.workload.first?.hoursText ?? ""
         let post = est.workload.first { $0.label.hasPrefix("Main film") }?.hoursText ?? ""

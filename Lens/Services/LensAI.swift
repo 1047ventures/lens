@@ -904,6 +904,7 @@ final class LensAI: ObservableObject {
         case "get_gear": return "Checking your gear…"
         case "get_library", "search_library": return "Looking through your drives…"
         case "get_rates": return "Checking your rates…"
+        case "list_offers": return "Checking your offers…"
         case "list_quotes": return "Looking through your past quotes…"
         case "search_email_history": return "Reading your email history…"
         case "list_people", "get_person": return "Looking through People…"
@@ -1124,6 +1125,34 @@ final class LensAI: ObservableObject {
             ]), false)
         case "get_rates":
             return (json(rateValues(deals.rates)), false)
+        case "list_offers":
+            let offers = OfferStore.shared.offers
+            if offers.isEmpty { return ("She hasn't added any offers yet (Add option, Your offers and prices).", false) }
+            return (json(["offers": offers.map(offerFacts), "take_home_goal_per_hour": deals.rates.targetHourly]), false)
+        case "set_option_price":
+            // Always a card: Lens never sets a price on its own.
+            guard var deal = findDeal(str("deal_id")) else { return ("No deal with that id.", true) }
+            guard let price = (input["price"] as? Double) ?? (input["price"] as? Int).map(Double.init), price > 0 else {
+                return ("Give the price she picked, in dollars.", true)
+            }
+            let key = str("option")
+            let index = deal.options.firstIndex { $0.id.uuidString == key || $0.name.lowercased() == key.lowercased() }
+            let label = index.map { deal.options[$0].name } ?? "a new option"
+            let summary = "Put \(Money.string(price)) on \(label) in the proposal for \(deal.title.isEmpty ? deal.client : deal.title)"
+            guard await ask(id: id, tool: name, summary: summary) else { return ("The user skipped this.", false) }
+            if let index {
+                deal.options[index].quote = price
+                deal.options[index].priceFrom = "calculator"
+            } else {
+                var o = ScopeOption.sized(.halfDay, name: ScopeOption.nextName(after: deal.options))
+                let includes = str("includes")
+                if !includes.isEmpty { o.includes = [includes]; o.pitch = includes }
+                o.quote = price
+                o.priceFrom = "calculator"
+                deal.options.append(o)
+            }
+            deals.update(deal)
+            return ("Done: \(label) shows \(Money.string(price)).", false)
         case "list_people":
             guard let people else { return ("People isn't ready.", true) }
             let tag = str("tag"), query = str("query"), on = str("on")
@@ -1622,11 +1651,15 @@ final class LensAI: ObservableObject {
             row["filming_hours"] = o.hourCount
             row["deliverable"] = o.footageOnly ? "Edited images and B-roll only, no final film" : "Finished film"
             row["chosen_by_client"] = d.chosenOptionID == o.id
-            row["price"] = Money.string(e.total)
-            row["at_her_rates"] = Money.string(e.calculated)
-            row["she_keeps"] = Money.string(e.takeHome)
-            row["per_hour"] = Money.string(e.takeHomePerHour)
-            if !o.pitch.isEmpty { row["includes"] = o.pitch }
+            row["option_id"] = o.id.uuidString
+            row["price"] = e.hasPrice ? Money.string(e.total) : "No price yet (she hasn't picked one)"
+            if e.hasPrice {
+                row["she_keeps"] = Money.string(e.takeHome)
+                row["per_hour"] = Money.string(e.takeHomePerHour)
+            }
+            if !o.isPackage { row["day_rate_math_guide_only"] = Money.string(e.calculated) }
+            if let offer = o.offerName { row["from_her_offer"] = offer }
+            if !o.includedItems.isEmpty { row["includes"] = o.includedItems } else if !o.pitch.isEmpty { row["includes"] = o.pitch }
             return row
         }
         out["milestones"] = d.milestones.map { "\($0.phase): \($0.when)" }
@@ -1727,6 +1760,15 @@ final class LensAI: ObservableObject {
     }
 
     private func day(_ d: Date) -> String { d.formatted(.iso8601.year().month().day()) }
+
+    /// One of her offers, for Claude.
+    private func offerFacts(_ o: Offer) -> [String: Any] {
+        var row: [String: Any] = ["name": o.name, "kind": o.kind, "price": o.priceText]
+        if !o.hoursText.isEmpty { row["time"] = o.hoursText }
+        if !o.includes.isEmpty { row["includes"] = o.includes.filter { !$0.isEmpty } }
+        if !o.note.isEmpty { row["note"] = o.note }
+        return row
+    }
 
     private func json(_ value: Any) -> String {
         guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]),
@@ -1848,9 +1890,17 @@ final class LensAI: ObservableObject {
     - Quotes come in many sizes: full local days, half days, hours of filming, and either a finished film or \
     edited images and B-roll only (no final film edit). Offer the size that fits the job instead of defaulting to \
     full documentary days, and when she uploaded her own proposal, use its options and the one the client chose.
-    - Pricing a new job or writing a quote: look at list_quotes for similar past work (same kind, similar days \
-    and deliverables) and get_rates, then suggest a price with a short reason ("your last two brand films with \
-    2 shoot days were $6,500 and $7,200"). Say which past quotes were accepted or declined.
+    - Pricing a job ("a nonprofit wants a 2-minute film and 30 photos in Boulder"): work as her pricing \
+    calculator. Ask what you still need to know ONE question at a time, the one that changes the price most \
+    (deliverables, time on site, type of client: nonprofit, small business, corporate or agency, repeat client; \
+    location and travel; usage: social, website, ads, and for how long; rush; crew, second shooter, drone), and \
+    skip what she already said. Then: start from her own offers (list_offers), compare with similar past work \
+    (list_quotes; say which were accepted or declined) and get_rates, and use web_search to find what skilled \
+    photographers and videographers in that area publish for similar work (their own price pages, recent \
+    guides). Name each source with its web address and price, and say where her price sits against them. Give \
+    Low, Fair and High, each with a one-line reason, and for each what she'd keep per hour after crew and costs \
+    against her take_home_goal_per_hour. Never invent a source or a number. Never put a price on a proposal \
+    yourself: only when she picks a number, use set_option_price for that deal and option.
     - Prices: protect the price, scale the scope. If she wants to go cheaper, suggest what to cut before discounting.
     - Drafting emails: write in her warm, direct voice, short paragraphs, and use draft_email. You never send email.
     - If she asks for something Lens can't do (a new screen, a new button, a different layout, a connection that \
@@ -1918,6 +1968,11 @@ final class LensAI: ObservableObject {
         tool("get_money", "The books for a period (This month, Last month, This year, All time): revenue and costs by category, what she kept, cash in and out, who owes her, gear value, what the business is worth.",
              ["period": ["type": "string"]], []),
         tool("get_rates", "the owner's rate card: day rates, hourly rates, deposit percent, target take-home per hour.", [:], []),
+        tool("list_offers", "Her own offers: packages with their own price, time on site and what's included (brand photo sessions, films, events, headshots, content libraries, retainers, editing or capture only). Start every price from the one that fits.", [:], []),
+        tool("set_option_price", "Put the price SHE picked on one option of a deal's proposal (by option_id or name from get_deal), or on a new option when none is named. Only after she says which number she wants. Always shows her an Approve card.",
+             ["deal_id": ["type": "string"], "option": ["type": "string", "description": "option_id or option name; empty for a new option"],
+              "price": ["type": "number"], "includes": ["type": "string", "description": "For a new option: what it covers, one sentence"]],
+             ["deal_id", "price"]),
         tool("open_screen", "Show something in Lens: a person, a quote (opens its project), a project, or a section (Today, People, Projects, Library, Gear, Money, Outreach, Log-ins).",
              ["person_id": ["type": "string"], "deal_id": ["type": "string"], "project_id": ["type": "string"], "section": ["type": "string"]], []),
         tool("list_people", "Everyone in People with tags, company, last time in touch, follow-up date, open deals and projects. All filters optional: query matches names, companies, notes, and also email subjects and Zoom notes (\"the festival\"); tag (Client, Director, Interviewee, Crew, Vendor, Lead); on = a deal or project name; quiet_days = not in touch for at least that many days; follow_up_due.",
@@ -2032,7 +2087,9 @@ extension LensAI {
             if !q.packages.isEmpty { row["options"] = q.packages.map { "\($0.name): \($0.amount.map { Money.string($0) } ?? "") \($0.includes)" } }
             return row
         }
-        let facts: [String: Any] = ["this_inquiry": dealDetail(deal), "past_quotes": past, "her_rates": rateValues(deals.rates)]
+        let offers = OfferStore.shared.offers
+        let facts: [String: Any] = ["this_inquiry": dealDetail(deal), "past_quotes": past, "her_rates": rateValues(deals.rates),
+                                    "her_offers": offers.map(offerFacts)]
         let data = try JSONSerialization.data(withJSONObject: facts, options: [.sortedKeys])
         guard let a = try await structured(system: Self.draftPrompt, schema: Self.draftSchema,
                                            payload: String(decoding: data, as: UTF8.self)), !a.isEmpty else {
@@ -2057,8 +2114,15 @@ extension LensAI {
             d.story.logline = s("logline")
             d.story.why = (a["why"] as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         }
-        // The scope: only when there are no options yet. Prices come from her rate card.
-        if d.options.isEmpty {
+        // The scope: only when there are no options yet. Her own offers first; no prices either way.
+        let picked = (a["offer_names"] as? [String] ?? []).compactMap { name in
+            offers.first { $0.name.lowercased() == name.lowercased() }
+        }
+        if d.options.isEmpty && !picked.isEmpty {
+            for offer in picked.prefix(3) {
+                d.options.append(ScopeOption.from(offer, name: ScopeOption.nextName(after: d.options)))
+            }
+        } else if d.options.isEmpty {
             var o = ScopeOption.starter()
             o.localDays = n("local_days", 0, 30)
             o.halfDayCount = n("half_days", 0, 10)
@@ -2076,10 +2140,10 @@ extension LensAI {
             o.pitch = s("pitch")
             d.options = ((a["three_options"] as? Bool) ?? true) ? o.threeWays() : [o]
         }
-        let prices = d.options.map { deals.estimate($0).total }
-        var note = prices.count > 1
-            ? "Priced from your rate card: \(prices.map { Money.string($0) }.joined(separator: ", ")) for the three options."
-            : prices.first.map { "Priced from your rate card: \(Money.string($0))." } ?? ""
+        let unpriced = d.options.filter { !deals.estimate($0).hasPrice }.count
+        var note = unpriced > 0
+            ? "No prices filled in: pick one for each option (your package price, your own number, or work it out with Lens)."
+            : ""
         let compare = s("similar_jobs")
         if !compare.isEmpty { note += " " + compare }
         return ProposalDraft(deal: d, priceNote: note)
@@ -2091,13 +2155,16 @@ extension LensAI {
     her past quotes, and her rate card. Size the job the way she usually would for work like this: shoot days \
     (or half days or hours for small shoots), travel days, how many collaborators beside her, interviewees, \
     the length of the main film, revision rounds and extras. Use her past quotes for similar work as the guide \
-    to how she scopes, and keep the size realistic for any budget the client mentioned. Do not set prices: Lens \
-    works them out from her rate card. Fill in the discovery answers only from what the client actually said \
+    to how she scopes, and keep the size realistic for any budget the client mentioned. Do not set prices: she \
+    picks every price herself. Fill in the discovery answers only from what the client actually said \
     (leave a field "" when it wasn't said). Write a headline, a one-sentence logline and two or three reasons \
     this film matters to them, opening with their goal, not with Emma. pitch: one sentence on what the main \
     option includes. three_options: true for most jobs (full vision, close to it, bare bones); false for a \
     small, simple job. extras: only from trailer, socialCut, verticalCut, stills, interviewLibrary, rawFootage. \
-    similar_jobs: one short sentence naming up to three similar past jobs and what she charged, or "" if none. \
+    similar_jobs: one short sentence naming up to three similar past jobs, what she charged and whether the \
+    client said yes, or "" if none. offer_names: up to three of her own offers (exact names from her_offers) \
+    that fit this job, to become the proposal's options; [] when none fits, and then size the job with the \
+    other fields. \
     Plain English, no em dashes, no jargon.
     """
 
@@ -2116,11 +2183,12 @@ extension LensAI {
                        "enum": ["trailer", "socialCut", "verticalCut", "stills", "interviewLibrary", "rawFootage"]]],
             "footage_only": ["type": "boolean"],
             "pitch": ["type": "string"], "three_options": ["type": "boolean"], "similar_jobs": ["type": "string"],
+            "offer_names": ["type": "array", "items": ["type": "string"]],
         ],
         "required": ["goal", "audience", "where_watched", "on_camera", "locations", "formats", "headline", "logline",
                      "why", "local_days", "half_days", "shoot_hours", "travel_days", "travel_places", "crew",
                      "interviewees", "film_minutes", "revision_rounds", "extras", "footage_only", "pitch",
-                     "three_options", "similar_jobs"],
+                     "three_options", "similar_jobs", "offer_names"],
         "additionalProperties": false,
     ]
 }
@@ -2138,6 +2206,13 @@ extension LensAI {
         let price: Double
         let includes: String
         let why: String
+        /// Her own hours on the job at this price (planning, shooting, editing, delivery), as Claude estimated.
+        var hours: Double = 0
+        /// Crew, rentals and other costs that come out of the price.
+        var costs: Double = 0
+
+        /// What she'd keep per hour after costs, or nil when the hours aren't known.
+        var keepPerHour: Double? { hours > 0 ? (price - costs) / hours : nil }
     }
 
     /// A chat about what one job is worth. Claude looks up going rates for this kind of work in the job's city
@@ -2153,7 +2228,10 @@ extension LensAI {
             ["client": q.client, "title": q.title, "kind": q.kind, "price": q.amount ?? 0, "status": q.status,
              "what_it_covered": q.deliverables, "date": q.date.formatted(.iso8601.year().month().day())]
         }
-        var facts: [String: Any] = ["this_job": dealDetail(deal), "her_past_quotes": past, "her_rates": rateValues(deals.rates)]
+        var facts: [String: Any] = ["this_job": dealDetail(deal), "her_past_quotes": past, "her_rates": rateValues(deals.rates),
+                                    "take_home_goal_per_hour": deals.rates.targetHourly,
+                                    "her_offers": OfferStore.shared.offers.map(offerFacts)]
+        if let me = aboutOwner() { facts["who_she_is"] = me }
         // Her own notes on how past projects went (what she quoted, what it really took). Same client first.
         let sameClient = ClientBook.key(deal.client)
         let reflected = (projects?.projects ?? []).filter { !($0.reflection ?? "").isEmpty && $0.id != deal.projectID }
@@ -2303,15 +2381,18 @@ extension LensAI {
             if let obj = try? JSONSerialization.jsonObject(with: Data(block.utf8)) as? [String: Any] {
                 options = (obj["options"] as? [[String: Any]] ?? []).compactMap { o in
                     guard let price = (o["price"] as? Double) ?? (o["price"] as? Int).map(Double.init), price > 0 else { return nil }
-                    return PriceOption(tier: (o["tier"] as? String) ?? "", price: price,
-                                       includes: (o["includes"] as? String) ?? "", why: (o["why"] as? String) ?? "")
+                    var option = PriceOption(tier: (o["tier"] as? String) ?? "", price: price,
+                                             includes: (o["includes"] as? String) ?? "", why: (o["why"] as? String) ?? "")
+                    option.hours = (o["her_hours"] as? Double) ?? (o["her_hours"] as? Int).map(Double.init) ?? 0
+                    option.costs = (o["costs"] as? Double) ?? (o["costs"] as? Int).map(Double.init) ?? 0
+                    return option
                 }
             }
             reply = (String(text[..<start.lowerBound]) + String(text[end.upperBound...])).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         // Only the pages it actually cited, when it cited any; otherwise the first few it searched.
         let cited = sources.filter { text.contains($0.url) }
-        return (reply.isEmpty ? "Here are three options." : reply, options, Array((cited.isEmpty ? sources : cited).prefix(8)))
+        return (reply.isEmpty ? "Here are three prices." : reply, options, Array((cited.isEmpty ? sources : cited).prefix(8)))
     }
 
     /// One message in the pricing chat. Her messages can carry photos, screenshots, PDFs or files.
@@ -2322,40 +2403,55 @@ extension LensAI {
     }
 
     private static let pricingPrompt = """
-    You help Emma, a freelance photographer and filmmaker, work out what a job is worth: brand photography, \
-    brand films, documentaries, events, weddings and other production work. You get what her business app knows \
-    about the job, her rate card and her past quotes, then her questions.
+    You are the pricing calculator inside Lens, a business app for a freelance photographer and filmmaker. \
+    You help the owner (called "she" here) work out what one job is worth: brand photography, brand and mission \
+    films, events, headshots, content libraries, retainers, documentary work, capture-only or editing-only work. \
+    You get what the app knows about the job, her own offers (packages with their own price, hours and what's \
+    included), her rates, her take-home goal per hour, her past quotes (with whether each was accepted or \
+    declined) and her notes on how past projects went.
 
-    Work like a pricing consultant. If you don't yet know enough to price the job well (what's being made, \
-    how many shoot days or hours, how much editing and how many final pieces, where the work will be used and \
-    for how long, the client's size and budget, travel, deadline), interview her first: ask up to three short \
-    questions at a time, then price it once you have what you need. If she asks for numbers straight away, \
-    give a first estimate and say what would change it.
+    1. Find out what you need, one question at a time. Before pricing, you need: what's being made (the \
+    deliverables: how many photos, how long a film, how many short clips, raw footage or not), how much time \
+    on site (an hour or two, a half day, a full day, several days), the type of client (nonprofit, small \
+    business, corporate or agency, repeat client), where it is and how far she travels, where the work will be \
+    used and for how long (social, website, ads, print; months or forever), the deadline (rush or not), and \
+    whether it needs crew, a second shooter, drone, studio, models or other costs. Skip anything she already \
+    told you or the job details already say. Ask ONE short question per reply, the one that changes the price \
+    most, and offer likely answers in a few words so she can reply quickly. When you have enough (usually 2 to \
+    5 questions), stop asking and price it. If she asks for numbers straight away, price it now and say what \
+    would change it.
 
-    Research the market properly. Use the web_search tool to check going rates for this kind of work in the \
-    job's city or region (day rates, typical package prices, what similar studios and freelancers charge, \
-    usage and licensing fees), and compare cities when she asks (for example Denver, Boulder, Los Angeles). \
-    Look at several sources, prefer recent ones, and name them briefly in your reply with their web addresses. Weigh three things: the market there, what Emma usually charges \
-    (her rates and past quotes), and this job's real size (shoot days, crew, editing, usage rights, travel, \
-    deadline, how big the client is). Be direct about what you would charge and why. Never invent facts \
-    about the client.
+    2. Research the market for real. Use web_search to find what skilled photographers and videographers in \
+    that city or region publish for similar work: package prices and rate pages on their own websites, and \
+    recent pricing guides or surveys. Prefer prices people actually publish, from the same area and roughly \
+    the same kind of work and experience, over national averages. Read at least three sources. Name each one \
+    you used with its web address and the price it shows, in a short list. Say plainly when published prices \
+    are thin or not comparable. Never invent a source or a number.
 
-    You may also get her own notes on how past projects went (her_notes_on_past_projects): what she quoted, \
-    what it really took, what she wished she had charged. Treat them as lessons. When one fits this job (the \
-    same client, or the same kind of work), remind her of it in a sentence and let it shape your numbers.
+    3. Weigh it all: her own offers first (start from the one that fits, and scale it to this scope), then her \
+    past quotes for similar work and whether those were accepted or declined, then the market. Adjust for the \
+    type of client (nonprofits often get her nonprofit rate if she has one, corporate and agency work and paid \
+    ads usage cost more), travel, deliverables, usage and how long it runs, rush, crew and drone, and her \
+    experience level. Say where her usual price sits against the market (below, in line, above) in one sentence. \
+    If a lesson from her notes on past projects fits (same client, same kind of work), mention it in a sentence.
+
+    4. Then give three prices: Low, Fair and High, each with a one-line reason. For each, estimate her own \
+    hours on the job (planning, travel, shooting, editing and delivery) and the costs that come out of the price \
+    (crew, second shooter, studio, models, rentals, travel she pays). The app works out what she'd keep per hour \
+    against her take-home goal. You never set a price on the proposal: she picks one.
+
+    Write in short, plain English for a non-technical person. No jargon, no em dashes, no tables. Keep replies \
+    under about 250 words (the questions much shorter) unless she asks for more. Never invent facts about the \
+    client.
 
     She may attach photos, screenshots or files (a brief, a mood board, another studio's price list): read \
     them. When she sends a link, open it with web_fetch and use what's there.
 
-    Write in short, plain English for a non-technical person. No jargon, no em dashes, no tables. Keep \
-    replies under about 250 words unless she asks for more.
-
-    Whenever you suggest prices, end your reply with a fenced json block exactly like this, with three \
-    options from lowest to highest:
+    Whenever you give prices, end your reply with a fenced json block exactly like this, Low then Fair then High:
     ```json
-    {"options": [{"tier": "Low", "price": 2500, "includes": "one sentence on what this price covers", "why": "one short reason"}, {"tier": "Medium", ...}, {"tier": "High", ...}]}
+    {"options": [{"tier": "Low", "price": 2500, "includes": "one sentence on what this price covers", "why": "one short reason", "her_hours": 18, "costs": 300}, {"tier": "Fair", ...}, {"tier": "High", ...}]}
     ```
-    Prices are whole US dollars unless the job is clearly in another currency. Leave the block out when \
-    you aren't suggesting prices.
+    Prices are whole US dollars unless the job is clearly in another currency. Leave the block out when you \
+    are still asking questions.
     """
 }

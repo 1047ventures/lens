@@ -421,8 +421,9 @@ struct ProposalBuilderView: View {
     private func optionsRow(offerThree: Bool) -> some View {
         if deal.options.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Text("No scope yet.").font(Theme.font(size: 14)).foregroundStyle(Theme.text3)
-                Button("Start from a one-day shoot") { edit { $0.options = [.starter()]; $0.noPrice = nil } }.buttonStyle(PrimaryButtonStyle())
+                Text("No options yet. Start from one of your offers, or pick a size of job: an hour or two, a half day, a full day, a finished film, or edited images and B-roll only. Each option waits for you to pick its price.")
+                    .font(Theme.font(size: 14)).foregroundStyle(Theme.text3).fixedSize(horizontal: false, vertical: true)
+                AddOptionMenu(dealID: dealID, label: "Add the first option", primary: true)
             }
             .panel()
         } else {
@@ -430,10 +431,11 @@ struct ProposalBuilderView: View {
                 HStack {
                     SectionLabel(deal.options.count > 1 ? "Options · \(deal.options.count)" : "Scope")
                     Spacer()
-                    if offerThree && deal.options.count == 1 {
+                    if offerThree && deal.options.count == 1 && !deal.options[0].isPackage {
                         Button("Offer three options") { edit { $0.options = $0.options[0].threeWays() } }
                             .buttonStyle(SecondaryButtonStyle())
                     }
+                    AddOptionMenu(dealID: dealID)
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 12) {
@@ -607,6 +609,7 @@ struct ProposalBuilderView: View {
     private var packagesStep: some View {
         VStack(alignment: .leading, spacing: 18) {
             optionsRow(offerThree: true)
+            SimilarQuotesPanel(dealID: dealID)
 
             ForEach(deal.options) { option in
                 if let suggestion = Estimator.suggestCuts(option, rates: deals.rates) {
@@ -682,7 +685,8 @@ struct ProposalBuilderView: View {
                     Dial("Deposit %", Binding(get: { Int(deal.termsValue.depositPercent) },
                                               set: { v in edit { $0.termsValue.depositPercent = Double(v) } }), 0...100, step: 5)
                         .frame(width: 240)
-                    Text("\(Money.string(deposit)) on \(lead?.name ?? "the lead option") locks the date. No deposit, no booking.")
+                    Text(deposit > 0 ? "\(Money.string(deposit)) on \(lead?.name ?? "the lead option") locks the date. No deposit, no booking."
+                         : "The deposit shows here once you pick a price.")
                         .font(Theme.font(size: 13)).foregroundStyle(Theme.text3)
                 }
                 .panel(padding: 16)
@@ -834,7 +838,11 @@ struct ProposalBuilderView: View {
     private var checks: [Check] {
         let d = deal
         let discounted = d.options.contains { deals.estimate($0).difference < -0.05 }
+        let unpriced = d.options.filter { !deals.estimate($0).hasPrice }.map(\.name)
         return [
+            Check(ok: !d.options.isEmpty && unpriced.isEmpty,
+                  text: unpriced.isEmpty ? "Every option has the price you picked" : "Pick a price for \(unpriced.joined(separator: ", "))",
+                  fix: .packages),
             Check(ok: !d.disc.goal.isEmpty && !d.opensWithSelf, text: "Opens with their goal, not your story", fix: .summary),
             Check(ok: !(d.exclusions ?? []).isEmpty, text: "Says what isn't included", fix: .scope),
             Check(ok: !(d.formats ?? []).isEmpty, text: "Lists every file they'll receive", fix: .deliverables),

@@ -35,16 +35,16 @@ final class DealStore: ObservableObject {
     /// A relationship, or a deal whose price she cleared, has no price.
     func value(of deal: Deal) -> Double? {
         if deal.isRelationship || deal.noPrice == true { return nil }
-        if let chosen = deal.chosenOption { return estimate(chosen).total }
-        return deal.options.map { estimate($0).total }.max() ?? deal.ownPrice
+        if let chosen = deal.chosenOption, estimate(chosen).hasPrice { return estimate(chosen).total }
+        return deal.options.map { estimate($0) }.filter(\.hasPrice).map(\.total).max() ?? deal.ownPrice
     }
 
     func valueText(of deal: Deal) -> String {
         if deal.isRelationship { return "Relationship" }
         if deal.noPrice == true { return "No price" }
         if deal.options.isEmpty, let own = deal.ownPrice { return Money.short(own) }
-        let totals = deal.options.map { estimate($0).total }
-        if let chosen = deal.chosenOption { return Money.short(estimate(chosen).total) }
+        let totals = deal.options.map { estimate($0) }.filter(\.hasPrice).map(\.total)
+        if let chosen = deal.chosenOption, estimate(chosen).hasPrice { return Money.short(estimate(chosen).total) }
         guard let low = totals.min(), let high = totals.max() else { return deal.budgetHint.isEmpty ? "No price yet" : deal.budgetHint }
         return low == high ? Money.short(low) : "\(Money.short(low))–\(Money.short(high))"
     }
@@ -187,7 +187,7 @@ final class DealStore: ObservableObject {
                      location: project.location, eventDate: project.shootDate, lastTouch: Date(), createdAt: Date())
         d.projectID = project.id
         d.contacts = (project.people ?? []).map { Contact(name: $0.name, role: $0.role, email: $0.email) }
-        d.options = [ScopeOption.starter()]
+        d.options = []
         d.events = [ProjectEvent(text: "Quote started")]
         add(d)
         return d
@@ -225,7 +225,7 @@ final class DealStore: ObservableObject {
         var project = Project(name: d.title, client: d.client, shootDate: d.eventDate, location: d.location, stage: .booked)
         project.events = d.events
             + d.milestones.map { ProjectEvent(text: "Planned: \($0.phase) · \($0.when)") }
-            + [ProjectEvent(text: "Booked: \(option.name) (\(option.tagline)) at \(Money.string(estimate.total))")]
+            + [ProjectEvent(text: "Booked: \(option.name) (\(option.tagline))" + (estimate.hasPrice ? " at \(Money.string(estimate.total))" : ""))]
         project.emails = d.emails
         project.meetingNotes = d.meetingNotes
         projects.add(project)
@@ -234,7 +234,7 @@ final class DealStore: ObservableObject {
         d.chosenOptionID = option.id
         d.projectID = project.id
         d.lastTouch = Date()
-        d.events.append(ProjectEvent(text: "Won with \(option.name) · \(Money.string(estimate.total))"))
+        d.events.append(ProjectEvent(text: "Won with \(option.name)" + (estimate.hasPrice ? " · \(Money.string(estimate.total))" : "")))
         update(d)
         return project.id
     }
@@ -254,7 +254,8 @@ final class DealStore: ObservableObject {
         d.stage = .won
         if let chosen { d.chosenOptionID = chosen.id }
         d.lastTouch = Date()
-        let price = d.noPrice == true || d.isRelationship ? nil : chosen.map { estimate($0).total } ?? d.ownPrice
+        let chosenPrice: Double? = chosen.flatMap { o in estimate(o).hasPrice ? estimate(o).total : nil }
+        let price = d.noPrice == true || d.isRelationship ? nil : chosenPrice ?? d.ownPrice
         d.events.append(ProjectEvent(text: "Booked into its project" + (price.map { " · \(Money.string($0))" } ?? "")))
         update(d)
         for n in d.meetingNotes ?? [] { projects.attachNote(n, to: projectID) }
@@ -336,6 +337,29 @@ final class DealStore: ObservableObject {
             do { deals = try decoder.decode([Deal].self, from: data) }
             catch { NSLog("Lens: couldn't read deals.json: \(error)") }
         }
+        loadRates(decoder)
+        keepSentPrices()
+    }
+
+    /// Lens used to fill in a price from day rates whenever an option had none. It no longer does, so the
+    /// options on quotes that already went out keep the price the client saw, written in as her price.
+    /// Quotes not sent yet are left without a price until she picks one. Runs once.
+    private func keepSentPrices() {
+        let key = "pricesKeptFromDayRates"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        var changed = false
+        for i in deals.indices where deals[i].stage != .inquiry {
+            for j in deals[i].options.indices where deals[i].options[j].quote == nil {
+                deals[i].options[j].quote = Estimator.estimate(deals[i].options[j], rates: rates).calculated
+                deals[i].options[j].priceFrom = "typed"
+                changed = true
+            }
+        }
+        if changed { save() }
+        UserDefaults.standard.set(true, forKey: key)
+    }
+
+    private func loadRates(_ decoder: JSONDecoder) {
         // Merge the saved card over the defaults, so fields added in later versions keep their defaults.
         if let data = try? Data(contentsOf: Self.url("rate_card.json")),
            let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
