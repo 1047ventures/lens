@@ -32,16 +32,87 @@ final class DealStore: ObservableObject {
     }
 
     /// The chosen option's price, or the most expensive one while the client is still deciding.
+    /// A relationship, or a deal whose price she cleared, has no price.
     func value(of deal: Deal) -> Double? {
+        if deal.isRelationship || deal.noPrice == true { return nil }
         if let chosen = deal.chosenOption, estimate(chosen).hasPrice { return estimate(chosen).total }
-        return deal.options.map { estimate($0) }.filter(\.hasPrice).map(\.total).max()
+        return deal.options.map { estimate($0) }.filter(\.hasPrice).map(\.total).max() ?? deal.ownPrice
     }
 
     func valueText(of deal: Deal) -> String {
+        if deal.isRelationship { return "Relationship" }
+        if deal.noPrice == true { return "No price" }
+        if deal.options.isEmpty, let own = deal.ownPrice { return Money.short(own) }
         let totals = deal.options.map { estimate($0) }.filter(\.hasPrice).map(\.total)
         if let chosen = deal.chosenOption, estimate(chosen).hasPrice { return Money.short(estimate(chosen).total) }
         guard let low = totals.min(), let high = totals.max() else { return deal.budgetHint.isEmpty ? "No price yet" : deal.budgetHint }
         return low == high ? Money.short(low) : "\(Money.short(low))–\(Money.short(high))"
+    }
+
+    // MARK: - Price and relationships
+
+    /// What a project at Quoting is quoted at: the price she set on it, otherwise its quote's value.
+    /// A relationship has none.
+    func quotedValue(for project: Project) -> Double? {
+        if project.isRelationship { return nil }
+        if let own = project.price, own > 0 { return own }
+        return quote(for: project).flatMap { value(of: $0) }
+    }
+
+    /// The same, as words for a card ("$4.5k", "$3k–$6k"), or nil when there's no price.
+    func quotedText(for project: Project) -> String? {
+        if project.isRelationship { return nil }
+        if let own = project.price, own > 0 { return Money.short(own) }
+        guard let q = quote(for: project), value(of: q) != nil else { return nil }
+        return valueText(of: q)
+    }
+
+    /// Emma set or cleared a project's price (on the project, in Money, or through Ask Lens). The project takes it,
+    /// and so does its deal, so the proposal option never puts the old number back. Nil clears it.
+    func setPrice(_ amount: Double?, for projectID: UUID, projects: ProjectStore) {
+        let amount = amount.flatMap { $0 > 0 ? $0 : nil }
+        if var d = deals.first(where: { $0.projectID == projectID }) {
+            if let amount {
+                d.noPrice = nil
+                if let i = d.options.firstIndex(where: { $0.id == d.chosenOptionID }) ?? d.options.indices.first {
+                    d.options[i].quote = amount
+                    d.options[i].lineSet = nil
+                    d.chosenOptionID = d.options[i].id
+                    d.ownPrice = nil
+                } else {
+                    d.ownPrice = amount
+                }
+            } else {
+                d.noPrice = true
+                d.ownPrice = nil
+            }
+            update(d)
+        }
+        projects.edit(projectID) { $0.price = amount }
+    }
+
+    /// Marks a lead as a relationship (a connection she's building, no quote) or back to a job she'd quote.
+    /// Its emails, people and history all stay; only the price and the quote follow-ups go.
+    func setRelationship(_ on: Bool, for projectID: UUID, projects: ProjectStore) {
+        if var d = deals.first(where: { $0.projectID == projectID }) {
+            d.relationship = on ? true : nil
+            d.events.append(ProjectEvent(text: on ? "Marked as a relationship, no quote" : "Back to quoting"))
+            update(d)
+        }
+        projects.edit(projectID) { p in
+            p.relationship = on ? true : nil
+            if on { p.price = nil }
+            p.events.append(ProjectEvent(text: on ? "Marked as a relationship, no quote" : "Back to quoting"))
+        }
+    }
+
+    /// She took an option out. With none left, the proposal has no price at all.
+    func removeOption(_ optionID: UUID, from dealID: UUID) {
+        guard var d = deal(id: dealID) else { return }
+        d.options.removeAll { $0.id == optionID }
+        if d.chosenOptionID == optionID { d.chosenOptionID = nil }
+        if d.options.isEmpty { d.ownPrice = nil }
+        update(d)
     }
 
     // MARK: - Changes
@@ -183,7 +254,8 @@ final class DealStore: ObservableObject {
         d.stage = .won
         if let chosen { d.chosenOptionID = chosen.id }
         d.lastTouch = Date()
-        let price: Double? = chosen.flatMap { o in estimate(o).hasPrice ? estimate(o).total : nil }
+        let chosenPrice: Double? = chosen.flatMap { o in estimate(o).hasPrice ? estimate(o).total : nil }
+        let price = d.noPrice == true || d.isRelationship ? nil : chosenPrice ?? d.ownPrice
         d.events.append(ProjectEvent(text: "Booked into its project" + (price.map { " · \(Money.string($0))" } ?? "")))
         update(d)
         for n in d.meetingNotes ?? [] { projects.attachNote(n, to: projectID) }

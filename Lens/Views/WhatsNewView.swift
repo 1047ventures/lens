@@ -16,13 +16,23 @@ enum WhatsNew {
 
     /// Newest first. `since` is the first version the lines apply to.
     static let notes: [(since: String, items: [Item])] = [
-        ("2.0.38", [
+        ("2.0.39", [
             Item(icon: "tag", title: "Proposals start from your own offers",
-                 detail: "Add option now lists your own packages, each with its price, hours and what's included, or a size of job: an hour, two hours, a half day, a full day, a finished film, or edited images and B-roll only. Lens never fills in a price: each option says No price yet until you pick one, with one click for your package price. You can remove any option, even the first. Your offers live under Add option, Your offers and prices."),
+                 detail: "Add option now lists your own packages, each with its price, hours and what's included, or a size of job: an hour, two hours, a half day, a full day, a finished film, or edited images and B-roll only. Lens never fills in a price: each option says No price yet until you pick one, with one click for your package price. Your offers live under Add option, Your offers and prices."),
             Item(icon: "clock.arrow.circlepath", title: "Your similar past quotes, with yes or no",
                  detail: "On every quote and in the proposal's Packages step, Lens shows your past quotes most like this job, what each one cost and whether the client said yes, as a guide."),
             Item(icon: "bubble.left.and.text.bubble.right", title: "A pricing calculator you can talk to",
                  detail: "Click Work out a price with Lens on any option, or tell Ask Lens about a job in your own words. It asks what it still needs one question at a time, looks up what skilled photographers and videographers nearby publish for similar work and shows those sites, then gives low, fair and high with a reason each and what you'd keep per hour against your goal. Pick a number and it goes on the option you choose."),
+        ]),
+        ("2.0.38", [
+            Item(icon: "person.2", title: "Relationships, not quotes",
+                 detail: "Not every lead is a job. On a project at Quoting, click Relationship on the Money card (or Edit, then Mark as a relationship). The price goes, it isn't counted in your quotes or Open deals, and Lens suggests a friendly check-in now and then instead of quote follow-ups. Its emails and history all stay."),
+            Item(icon: "dollarsign.circle", title: "Change or clear any price",
+                 detail: "Click Price on a project's Money card, or Change next to the price on its Money tab, to set a new price or clear it. A cleared price stays empty, and Ask Lens can set or clear a price for you too. You can also delete any proposal option, even the first one."),
+            Item(icon: "mic", title: "The mic keeps listening",
+                 detail: "Start the microphone in Ask Lens and move to any page: it keeps listening until you tap stop. The Ask Lens button says Listening so you always know."),
+            Item(icon: "sun.max", title: "A brighter, calmer Today",
+                 detail: "Today now goes from your highlights to Money in and Where your jobs are, then what needs you, your time, the week ahead and a small snapshot of the month. Each section has its own colour and more room to breathe."),
         ]),
         ("2.0.37", [
             Item(icon: "text.book.closed", title: "How it went, next to Money",

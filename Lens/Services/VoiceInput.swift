@@ -11,6 +11,9 @@ import Speech
 /// and a new session starts in the background until she taps stop (or sends).
 @MainActor
 final class VoiceInput: ObservableObject {
+    /// Ask Lens's microphone. One for the whole app, so it keeps listening on every page until she stops it.
+    static let askLens = VoiceInput()
+
     @Published private(set) var listening = false
     @Published private(set) var text = ""
     @Published var problem: String?

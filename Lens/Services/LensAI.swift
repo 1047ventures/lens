@@ -1283,8 +1283,16 @@ final class LensAI: ObservableObject {
             if !str("name").isEmpty { p.name = str("name"); changes.append("name") }
             if !str("client").isEmpty { p.client = str("client"); changes.append("client") }
             if !str("location").isEmpty { p.location = str("location"); changes.append("location \(str("location"))") }
-            if let price = input["price"] as? Double ?? (input["price"] as? Int).map(Double.init), price > 0 {
-                p.price = price; changes.append("price \(format(price))")
+            // A price set or cleared goes on the project's quote too (after the card), so its option can't put the old one back.
+            var newPrice: Double?? = nil
+            if input["clear_price"] as? Bool == true {
+                newPrice = .some(nil); changes.append("no price")
+            } else if let price = input["price"] as? Double ?? (input["price"] as? Int).map(Double.init) {
+                newPrice = .some(price > 0 ? price : nil); changes.append(price > 0 ? "price \(format(price))" : "no price")
+            }
+            let relationship = input["relationship"] as? Bool
+            if let relationship, relationship != before.isRelationship {
+                changes.append(relationship ? "a relationship, no quote" : "a job to quote")
             }
             if !str("stage").isEmpty {
                 let wanted = str("stage").lowercased()
@@ -1314,8 +1322,14 @@ final class LensAI: ObservableObject {
             guard !changes.isEmpty else { return ("Nothing to change.", true) }
             let summary = "Update \(before.name): \(changes.joined(separator: ", "))"
             guard await confirm(id: id, tool: name, summary: summary) else { return ("The user skipped this.", false) }
+            let dealBefore = deals.quote(for: before)
             projects.update(p)
-            receipt(id, summary) { [weak projects] in projects?.update(before) }
+            if let relationship, relationship != before.isRelationship { deals.setRelationship(relationship, for: p.id, projects: projects) }
+            if let newPrice { deals.setPrice(newPrice, for: p.id, projects: projects) }
+            receipt(id, summary) { [weak projects, weak deals] in
+                projects?.update(before)
+                if let dealBefore { deals?.update(dealBefore) }
+            }
             return ("Updated.", false)
 
         case "create_inquiry":
@@ -1712,6 +1726,7 @@ final class LensAI: ObservableObject {
             if let price = b.price { d["price"] = price }
             if let keep = b.keep { d["what_she_keeps"] = keep }
         }
+        if p.isRelationship { d["relationship"] = "A connection she's building, not a job to quote. No price." }
         return d
     }
 
@@ -1994,9 +2009,12 @@ final class LensAI: ObservableObject {
               "start_time": ["type": "string", "description": "Like 14:30 or 2:30pm"], "end_time": ["type": "string"],
               "minutes": ["type": "integer", "description": "Length when there's no end_time (default 60)"],
               "location": ["type": "string"], "notes": ["type": "string"]], ["title", "date"]),
-        tool("update_project", "Change a booked project or one at Quoting: its name, client, location, price, step, a note in its history, a key date, or someone on its People list. Only the fields given change.",
+        tool("update_project", "Change a booked project or one at Quoting: its name, client, location, price (or clear it), whether it's a relationship with no quote, step, a note in its history, a key date, or someone on its People list. Only the fields given change. A price set or cleared here also goes on the project's proposal, so it sticks.",
              ["project_id": ["type": "string"], "name": ["type": "string"], "client": ["type": "string"], "location": ["type": "string"],
-              "price": ["type": "number"], "stage": ["type": "string", "description": "The step's name as Lens shows it (from get_project's stage)"],
+              "price": ["type": "number", "description": "What she's charging. Use clear_price to take the price off instead."],
+              "clear_price": ["type": "boolean", "description": "True to leave the project with no price at all"],
+              "relationship": ["type": "boolean", "description": "True for a connection she's building, not a job to quote (no price, check-ins instead of quote follow-ups). False to make it a job to quote again."],
+              "stage": ["type": "string", "description": "The step's name as Lens shows it (from get_project's stage)"],
               "note": ["type": "string", "description": "A line for the project's history"],
               "add_date": ["type": "string", "description": "YYYY-MM-DD"],
               "date_type": ["type": "string", "description": "discovery, shoot, delivery, review, revision, event, payment or other"],

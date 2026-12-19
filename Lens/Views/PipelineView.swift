@@ -308,6 +308,9 @@ struct DealCard: View {
     static func nextMove(_ deal: Deal) -> String {
         let days = deal.daysSinceTouch()
         let ago = days == 0 ? "today" : days == 1 ? "yesterday" : "\(days) days ago"
+        if deal.isRelationship && deal.stage.isOpen {
+            return "A relationship · last in touch \(ago)" + (deal.isStale ? ". A friendly hello keeps it warm" : "")
+        }
         switch deal.stage {
         case .inquiry:
             if let due = deal.proposalDue {

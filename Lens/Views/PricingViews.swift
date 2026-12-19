@@ -54,6 +54,7 @@ struct AddOptionMenu: View {
         guard var d = deals.deal(id: dealID) else { return }
         let option = make(ScopeOption.nextName(after: d.options))
         d.options.append(option)
+        d.noPrice = nil
         deals.update(d)
         onAdded(option.id)
     }

@@ -33,46 +33,25 @@ struct TodayView: View {
         let numbers = TodayNumbers(money: money, deals: deals, projects: projects)
         let all = items
         return ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 30) {
                 header(all)
-                ArrangeablePage("today", columns: true, boxes: everythingBoxes(numbers, all))
+                ArrangeablePage("today.v2", columns: true, spacing: 28, boxes: everythingBoxes(numbers, all))
             }
-            .padding(.horizontal, 40)
-            .padding(.vertical, 34)
+            .padding(.horizontal, 48)
+            .padding(.vertical, 40)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .task { await loadEvents() }
     }
 
-    /// Today's boxes in their usual order; she can rearrange, resize or hide them.
+    /// Today's boxes in their usual order; she can rearrange, resize or hide them. Top to bottom: the
+    /// highlights, where the money and the jobs are, what needs her, where her time went, the week ahead,
+    /// and a small snapshot of the month. Each section has its own colour.
     private func everythingBoxes(_ numbers: TodayNumbers, _ all: [Item]) -> [PageBox] {
         var boxes: [PageBox] = []
         boxes.append(PageBox("cheer", "You're doing great", color: Palette.mint,
                              about: "Your wins this week and a little encouragement.") { CheerCard() })
-        if logins.googleCalendarReady {
-            boxes.append(PageBox("calendar", "Today's calendar", color: Palette.blue) {
-                // Click anywhere on it for the full calendar; click an event for its details.
-                DashCard(title: "Today", color: Palette.blue, open: { navigator.open(.calendar) }) {
-                    DayTimeline(events: events, loaded: eventsLoaded)
-                }
-                .contentShape(Rectangle())
-                .onTapGesture { navigator.open(.calendar) }
-                .help("Open your calendar")
-            })
-        }
         boxes += [
-            PageBox("needsYou", "A few things for you", color: Theme.coral) { needsYou(all) },
-            PageBox("time", "Where your time went", color: Palette.orchid, half: true) {
-                DashCard(title: "Where your time went", color: Palette.orchid, action: { navigator.open(.projects) },
-                         takeaway: numbers.timeTakeaway) {
-                    HoursDonut(slices: numbers.hoursThisMonth)
-                }
-            },
-            PageBox("week", "The week ahead", color: Theme.teal, half: true) {
-                DashCard(title: "The week ahead", color: Theme.teal, takeaway: weekTakeaway) {
-                    WeekStrip(projects: projects.active) { navigator.openProject($0) }
-                }
-            },
             PageBox("moneyIn", "Money in", color: Palette.lime, half: true) {
                 DashCard(title: "Money in", color: Palette.lime, open: { navigator.open(.money) },
                          takeaway: numbers.moneyTakeaway) {
@@ -85,13 +64,43 @@ struct TodayView: View {
                     StageFunnel(steps: numbers.funnel)
                 }
             },
-            PageBox("numbers", "Key numbers", color: Palette.lime) { tiles(numbers).padding(.top, 14) },
-            PageBox("monthGoal", "This month's goal", color: Palette.lime, half: true,
-                    about: "How much you've kept this month next to a goal you set, and where the month is heading.") {
-                MonthGoalBox(money: money, navigator: navigator)
+            PageBox("needsYou", "A few things for you", color: Theme.coral) { needsYou(all) },
+            PageBox("time", "Where your time went", color: Palette.orchid, half: true) {
+                DashCard(title: "Where your time went", color: Palette.orchid, action: { navigator.open(.projects) },
+                         takeaway: numbers.timeTakeaway) {
+                    HoursDonut(slices: numbers.hoursThisMonth)
+                }
+            },
+            PageBox("week", "The week ahead", color: Theme.teal, half: true) {
+                DashCard(title: "The week ahead", color: Theme.teal, takeaway: weekTakeaway) {
+                    WeekStrip(projects: projects.active) { navigator.openProject($0) }
+                }
+            },
+        ]
+        if logins.googleCalendarReady {
+            boxes.append(PageBox("calendar", "Today's calendar", color: Palette.blue, half: true) {
+                // Click anywhere on it for the full calendar; click an event for its details.
+                DashCard(title: "Today", color: Palette.blue, open: { navigator.open(.calendar) }) {
+                    DayTimeline(events: events, loaded: eventsLoaded)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { navigator.open(.calendar) }
+                .help("Open your calendar")
+            })
+        }
+        boxes += [
+            PageBox("monthSnapshot", "This month", color: Palette.gold, half: logins.googleCalendarReady,
+                    about: "Owed to you, kept this month, open deals and your goal, in one small card.") {
+                monthSnapshot(numbers)
             },
             PageBox("autoFiled", "Filed by Lens this week", color: Theme.amber, half: true) {
                 AutoFiledToday().frame(maxWidth: 720, alignment: .leading)
+            },
+            // The bigger number tiles and goal box are still here to switch on from "Choose boxes".
+            PageBox("numbers", "Key numbers", color: Palette.lime, off: true) { tiles(numbers).padding(.top, 14) },
+            PageBox("monthGoal", "This month's goal", color: Palette.lime, half: true, off: true,
+                    about: "How much you've kept this month next to a goal you set, and where the month is heading.") {
+                MonthGoalBox(money: money, navigator: navigator)
             },
         ]
         // Extras she can switch on from "Choose boxes".
@@ -99,6 +108,42 @@ struct TodayView: View {
         boxes.append(PageBox("ask", "Ask Lens", color: Palette.violet, off: true,
                              about: "Ask Lens a question about your business, right from Today.") { askBox })
         return boxes
+    }
+
+    /// The month in one small card: owed to her, kept so far, open deals and the goal, side by side.
+    private func monthSnapshot(_ n: TodayNumbers) -> some View {
+        let pace = MonthPace(money: money)
+        let kept = n.thisMonth?.net ?? 0
+        let keptText = kept < 0 ? "-\(Money.short(-kept))" : Money.short(kept)
+        return DashCard(title: "This month", color: Palette.gold, action: { navigator.open(.money) }) {
+            HStack(alignment: .top, spacing: 0) {
+                snapNumber("Owed to you", Money.short(n.owed),
+                           n.owedCount == 0 ? "nobody owes you" : n.overdueCount > 0 ? "\(n.overdueCount) late" : "\(n.owedCount) on the way",
+                           noteColor: n.overdueCount > 0 ? Theme.coral : Theme.muted)
+                snapDivider
+                snapNumber("Kept", keptText, "after costs")
+                snapDivider
+                snapNumber("Open deals", Money.short(n.openDealsValue), n.openDealsCount == 0 ? "none in play" : "\(n.openDealsCount) in play")
+                snapDivider
+                snapNumber("Goal", pace.goal == nil ? "Not set" : "\(Int((pace.fraction * 100).rounded()))%",
+                           pace.goal.map { g in pace.reached ? "reached!" : "of \(Money.short(g))" } ?? "set one in Money",
+                           noteColor: pace.reached ? Palette.lime : Theme.muted)
+            }
+        }
+    }
+
+    private func snapNumber(_ label: String, _ value: String, _ note: String, noteColor: Color = Theme.muted) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(Theme.font(size: 11.5, weight: .semibold)).foregroundStyle(Theme.muted).lineLimit(1)
+            Text(value).font(Theme.font(size: 20, weight: .bold)).foregroundStyle(Theme.text)
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            Text(note).font(Theme.font(size: 11.5)).foregroundStyle(noteColor).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var snapDivider: some View {
+        Rectangle().fill(Theme.lineSoft).frame(width: 1, height: 44).padding(.horizontal, 12)
     }
 
     private func loadEvents() async {
@@ -293,8 +338,8 @@ struct TodayView: View {
         let top = Array(all.prefix(4))
         let rest = Array(all.dropFirst(4))
         let mail = gmail.needsYou
-        return VStack(alignment: .leading, spacing: 12) {
-            ColorLabel(all.isEmpty && mail == 0 ? "Nothing needs you" : "A few things for you", Palette.violet)
+        return VStack(alignment: .leading, spacing: 14) {
+            ColorLabel(all.isEmpty && mail == 0 ? "Nothing needs you" : "A few things for you", Theme.coral)
             EmailPointer()
             if all.isEmpty && mail == 0 {
                 HStack(spacing: 10) {
@@ -318,6 +363,8 @@ struct TodayView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .sectionTint(Theme.coral)
     }
 
     /// "And 8 more that can wait": opens or folds away everything after the first four.
@@ -552,6 +599,8 @@ struct TodayView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .sectionTint(Theme.coral)
     }
 
     private var restOfWeek: some View {
@@ -571,6 +620,8 @@ struct TodayView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .sectionTint(Theme.teal)
     }
 
     private func weekDay(_ day: Date) -> some View {

@@ -551,9 +551,7 @@ struct OptionColumn: View {
                     }
                     if canRemove {
                         Button {
-                            guard var d = deals.deal(id: dealID) else { return }
-                            d.options.removeAll { $0.id == optionID }
-                            deals.update(d)
+                            deals.removeOption(optionID, from: dealID)
                         } label: { Image(systemName: "xmark").font(Theme.font(size: 10)) }
                         .buttonStyle(.plain)
                         .foregroundStyle(Theme.muted)
@@ -735,6 +733,8 @@ struct OptionColumn: View {
     private func update(_ change: (inout ScopeOption) -> Void) {
         guard var d = deals.deal(id: dealID), let i = d.options.firstIndex(where: { $0.id == optionID }) else { return }
         change(&d.options[i])
+        // She typed a price on the option: a price she cleared earlier comes back as this one.
+        if d.options[i].quote != nil { d.noPrice = nil }
         deals.update(d)
     }
 

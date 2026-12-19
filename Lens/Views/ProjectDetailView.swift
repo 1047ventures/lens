@@ -99,6 +99,11 @@ struct ProjectDetailView: View {
             .help("Ask Lens anything about this project: how it's going, what's next, what the client said")
             Menu {
                 Button("Edit details…") { editing = true }
+                if project.stage == .lead {
+                    Button(project.isRelationship ? "Make it a job to quote" : "Mark as a relationship, no quote") {
+                        deals.setRelationship(!project.isRelationship, for: project.id, projects: projects)
+                    }
+                }
                 Button(project.reflection?.isEmpty == false ? "Change how it went…" : "Notes on how it went…") {
                     if appearance.simple { reflecting = true } else { place = .tab(.howItWent) }
                 }
@@ -137,6 +142,7 @@ struct ProjectDetailView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     let meta = [project.client.isEmpty ? "Your own project" : project.client,
                                 project.location,
+                                project.isRelationship ? "Relationship" : "",
                                 project.stage == .lead && !(quote?.source ?? "").isEmpty && quote?.source != "Added by hand" ? "came in by \(quote!.source.lowercased())" : ""]
                         .filter { !$0.isEmpty }
                     Text(meta.joined(separator: " · "))
@@ -161,9 +167,12 @@ struct ProjectDetailView: View {
 
     /// The price: what's being quoted while it's at Quoting, what it's booked at after.
     private var headerPrice: String? {
-        if project.stage == .lead, let quote {
+        if project.isRelationship { return nil }
+        if project.stage == .lead {
+            if let own = project.price, own > 0 { return Money.short(own) }
+            guard let quote else { return nil }
             let text = deals.valueText(of: quote)
-            return text == "No price yet" || text.isEmpty ? nil : text
+            return text == "No price yet" || text == "No price" || text.isEmpty ? nil : text
         }
         return books.price.map { Money.short($0) }
     }
