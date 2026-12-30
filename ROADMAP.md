@@ -52,6 +52,7 @@ Never put client names, people or prices here: this repo is public.
 - [Emma] Use Email and Outreach for a day: They haven't run on real mail yet. Note anything filed in the wrong place. @inbox
 
 ## Tech debt
+- [Upkeep] Changes made in the cloud aren't built until late: A self-check now catches most mistakes without a Mac, but nothing builds the app on GitHub before a change is merged. A build-only check on every pull request would close that. It needs Skelly's OK. @basics
 - [Out of date] Meeting notes change needs rebuilding: It conflicts with newer work and has to be brought up to date before it can ship. (#82) @inbox
 - [Releases] A release can stall: Once GitHub had no Mac free to build an update, and it needed a manual re-run. Releases should notice and retry. @basics
 - [Untested] Email and Outreach on real Gmail: Built and checked with sample mail only. @inbox
