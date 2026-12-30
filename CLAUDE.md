@@ -35,6 +35,14 @@ A privacy check on every pull request blocks email addresses and a private list 
   Her "Ask before changes" setting can make every change ask. Nothing is ever sent to anyone from Ask Lens.
 - Secrets go in the Keychain (`Keychain` in `Services/Connections.swift`), never in JSON or code.
 
+## Before a pull request is ready
+- What to build and how it should feel: `docs/PRODUCT.md`, `docs/DESIGN.md`. What to protect: `docs/SECURITY.md`.
+- Run the `verify` skill, then `/code-review`, and fix what they find. The review reads `REVIEW.md`.
+- **In a cloud session** there's no Xcode. Everything else can be checked; write "Not compiled yet: needs a Mac" in the
+  pull request so nobody merges it blind.
+- **Merging any pull request sends the owner an update,** even one that changes only docs. Batch small upkeep into one,
+  and leave merging to Skelly unless it ships on its own as described below.
+
 ## Map
 - `Lens/Views/ContentView.swift`: sidebar, navigation (`Navigator`), app-wide wiring.
 - Pipeline: `Models/Deal.swift`, `Services/DealStore.swift`, `Services/Estimator.swift` (pricing),
